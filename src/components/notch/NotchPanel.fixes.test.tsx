@@ -333,6 +333,34 @@ describe("NotchPanel after review round 1", () => {
     });
   });
 
+  describe("a second drag before the first one's end is answered (M2)", () => {
+    it("keeps the layout held until the second drag is over", async () => {
+      const ends: Array<(status: NotchStatus) => void> = [];
+      mocks.notchDragEnd.mockImplementation(() => new Promise((resolve) => ends.push(resolve)));
+      const { rerender } = await mount();
+      mocks.notchSetMode.mockClear();
+
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 1 });
+      fireEvent.pointerUp(grip(), { pointerId: 1 });
+      await act(async () => {});
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 2 });
+      await act(async () => {});
+      mocks.status = warning();
+      rerender(<NotchPanel />);
+
+      // The first end is answered in the middle of the second drag.
+      await act(async () => ends[0]?.(mocks.notchStatus!));
+      expect(mode()).toBe("collapsed");
+      expect(mocks.notchSetMode).not.toHaveBeenCalled();
+
+      fireEvent.pointerUp(grip(), { pointerId: 2 });
+      await act(async () => {});
+      await act(async () => ends[1]?.(mocks.notchStatus!));
+
+      expect(mode()).toBe("peek");
+    });
+  });
+
   describe("the native pointer (M4)", () => {
     it("does not peek while the native pointer is over the grip", async () => {
       await mount();
@@ -508,6 +536,158 @@ describe("NotchPanel after review round 1", () => {
       act(() => mocks.menuClosed?.());
 
       expect(mode()).toBe("expanded");
+    });
+  });
+
+  describe("a menu that fails to open (M6)", () => {
+    /** The next `notchShowMenu` call stays pending until the test settles it. */
+    function pendingMenu() {
+      let reject: (reason: Error) => void = () => {};
+      mocks.notchShowMenu.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
+      return { fail: () => reject(new Error("no window")) };
+    }
+
+    it("folds a peek the pointer left, when the request is rejected afterwards", async () => {
+      const menu = pendingMenu();
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.pointerLeave(root());
+      advance(2000);
+      expect(mode()).toBe("peek");
+
+      await act(async () => menu.fail());
+      advance(COLLAPSE_DELAY_MS);
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("folds an expanded notch that lost focus while the request was out", async () => {
+      const menu = pendingMenu();
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.blur(window);
+      expect(mode()).toBe("expanded");
+
+      await act(async () => menu.fail());
+
+      expect(mode()).toBe("collapsed");
+      expect(screen.queryByRole("button", { name: /^More/, expanded: true })).toBeNull();
+    });
+
+    it("leaves a notch alone that nothing moved away from", async () => {
+      const menu = pendingMenu();
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+      await act(async () => menu.fail());
+
+      expect(mode()).toBe("expanded");
+    });
+
+    it("forgets a blur that happened during an earlier menu", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.blur(window); // ignored while the first menu is held, but remembered
+      fireEvent.pointerDown(root()); // ends the first hold without a close event
+
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      act(() => mocks.menuClosed?.());
+
+      // The blur belonged to the first menu: this one closed with focus in place.
+      expect(mode()).toBe("expanded");
+    });
+
+    it("does not let an old rejection end a newer menu's hold", async () => {
+      const first = pendingMenu();
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.pointerDown(root());
+      fireEvent.click(screen.getByRole("button", { name: /^More/ })); // a second menu, held
+
+      await act(async () => first.fail());
+      fireEvent.blur(window);
+
+      // The second menu still holds, so this blur is owed, not acted on.
+      expect(mode()).toBe("expanded");
+    });
+  });
+
+  describe("the notch's size while the native menu is open (M6)", () => {
+    it("does not open the peek that a hover was about to open", async () => {
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+
+      advance(PEEK_DELAY_MS * 3);
+
+      expect(mode()).toBe("collapsed");
+      expect(mocks.notchSetMode).not.toHaveBeenCalledWith("peek", expect.anything());
+    });
+
+    it("keeps the size when a switch is armed meanwhile, and takes the auto-peek once the menu closes", async () => {
+      const { rerender } = await mount();
+      mocks.notchSetMode.mockClear();
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+
+      mocks.status = warning();
+      rerender(<NotchPanel />);
+
+      expect(mode()).toBe("collapsed");
+      expect(mocks.notchSetMode).not.toHaveBeenCalled();
+
+      act(() => mocks.menuClosed?.());
+
+      expect(mode()).toBe("peek");
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("peek", expect.any(Number));
+    });
+
+    it("drops a deferred peek when the warning is over before the menu closes", async () => {
+      const { rerender } = await mount();
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+      mocks.status = warning();
+      rerender(<NotchPanel />);
+      mocks.status = daemon({ kind: "monitoring" }, 2);
+      rerender(<NotchPanel />);
+
+      act(() => mocks.menuClosed?.());
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("lets a click through that ends the hold, and the size with it", async () => {
+      await mount();
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+
+      fireEvent.pointerDown(root());
+      fireEvent.click(ringsButton()!);
+
+      expect(mode()).toBe("expanded");
+    });
+  });
+
+  describe("a short work area (M3)", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("caps the collapsed notch at the work area, with the grip after the rings", async () => {
+      vi.spyOn(window.screen, "availHeight", "get").mockReturnValue(240);
+      mocks.snapshot = snapshotOf(Array.from({ length: 5 }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
+
+      await mount();
+
+      expect(root().style.getPropertyValue("--notch-max-h")).toBe("224px");
+      const shell = root().querySelector(".notch-shell")!;
+      const children = Array.from(shell.children);
+      expect(children[0]).toBe(ringsButton());
+      expect(children[children.length - 1]).toBe(grip());
+      expect(within(root()).queryByText(/^\+\d/)).toBeNull();
     });
   });
 

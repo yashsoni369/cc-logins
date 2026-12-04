@@ -160,6 +160,17 @@ body,
   width: 100%;
   padding: 11px 0 4px;
   cursor: pointer;
+  /* On a work area too short for every ring, the rings give way and scroll
+     (wheel or touch; Enter opens them all); the grip below never does (M3).
+     A flex item's minimum is its content unless told otherwise. */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.notch .notch-hit::-webkit-scrollbar {
+  display: none;
 }
 .notch .notch-hit:focus-visible {
   outline: 2px solid var(--interact);

@@ -567,15 +567,21 @@ function AppContent() {
     if (!mutationInFlight) {
       list.push({ id: "add-current", group: "Actions", label: "Add the account Claude Code is signed into", run: handleAddAccount });
       list.push({ id: "add-signin", group: "Actions", label: "Sign in to another account", run: handleInteractiveLogin });
-      list.push({
-        id: "add-token",
-        group: "Actions",
-        label: "Paste a setup token",
-        run: () => {
-          setScreen("home");
-          setShowToken(true);
-        },
-      });
+      // The token form belongs to Home with accounts. The first-run screen,
+      // the loading pane and the retry view do not render it, so offering the
+      // action there would close the palette and show nothing; first run keeps
+      // its two actions (O4), which the entries above already cover.
+      if (hasAccounts) {
+        list.push({
+          id: "add-token",
+          group: "Actions",
+          label: "Paste a setup token",
+          run: () => {
+            setScreen("home");
+            setShowToken(true);
+          },
+        });
+      }
     }
     list.push({ id: "theme-day", group: "Actions", label: "Theme: Day", run: () => theme.setTheme("day") });
     list.push({ id: "theme-night", group: "Actions", label: "Theme: Night", run: () => theme.setTheme("night") });
