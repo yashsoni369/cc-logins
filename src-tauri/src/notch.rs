@@ -291,6 +291,20 @@ fn near_right_edge(work: PhysicalRect, scale: f64, x: f64) -> bool {
     x >= work.right() as f64 - 64.0 * sane_scale(scale)
 }
 
+/// The macOS pointer watch reports in these modes. Not while expanded: a
+/// focused window gets its hover events itself.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn pointer_watch_applies(mode: NotchMode) -> bool {
+    matches!(mode, NotchMode::Collapsed | NotchMode::Peek)
+}
+
+/// Poll quickly near the edge, and while the pointer is inside so that
+/// leaving is noticed at once.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn pointer_poll_fast(near_edge: bool, inside: bool) -> bool {
+    near_edge || inside
+}
+
 /// Linux draws an opaque rectangle (D5); everywhere else the shoulders curve.
 fn shell_shape() -> NotchShape {
     if cfg!(target_os = "linux") {
@@ -345,7 +359,8 @@ fn sync_offset(app: &AppHandle, state: &mut NotchState) {
     }
 }
 
-fn notch_enabled(app: &AppHandle) -> bool {
+/// The "Show the notch" setting. `true` when settings are not available yet.
+pub fn notch_enabled(app: &AppHandle) -> bool {
     app.try_state::<AppState>()
         .is_none_or(|state| state.settings.snapshot().settings.notch_enabled)
 }
@@ -437,6 +452,21 @@ pub fn supported() -> Result<(), NotchReason> {
     } else {
         Ok(())
     }
+}
+
+/// A drag is in progress. The watchdog must not re-place the notch meanwhile:
+/// it would fight the cursor.
+pub fn is_dragging() -> bool {
+    lock_state().grab.is_some()
+}
+
+/// Back to the collapsed size, for a close request on the notch window (W5):
+/// closing it must never make the app invisible, so it shrinks instead.
+pub fn collapse(app: &AppHandle) {
+    if let Err(error) = set_mode(app, NotchMode::Collapsed, 0.0) {
+        log::warn!("notch: could not collapse on a close request: {error:?}");
+    }
+    emit_status(app);
 }
 
 /// Place the notch at the saved position in the current mode and show it,
@@ -749,9 +779,11 @@ pub fn notch_commit_offset(
 /// Start the task that reports the pointer entering and leaving the notch.
 /// One task at most; it ends by itself once the notch is hidden.
 ///
-/// Polls only while the notch is collapsed, at 10 Hz when the cursor is within
-/// 64 logical px of the right edge and at 2 Hz otherwise, so an idle notch
-/// costs next to nothing (P-4).
+/// Polls only while the notch is collapsed or peeking (a peek opened by this
+/// fallback must also see the pointer leave) and not at all while expanded. It
+/// polls at 10 Hz when the cursor is within 64 logical px of the right edge or
+/// inside the notch, and at 2 Hz otherwise, so an idle notch costs next to
+/// nothing (P-4).
 #[cfg(target_os = "macos")]
 fn start_pointer_watch(app: &AppHandle) {
     if POINTER_WATCH_RUNNING.swap(true, Ordering::SeqCst) {
@@ -775,7 +807,7 @@ fn pointer_tick(app: &AppHandle, inside: &mut bool) -> Option<std::time::Duratio
     if !window.is_visible().unwrap_or(false) {
         return None;
     }
-    if lock_state().mode != NotchMode::Collapsed {
+    if !pointer_watch_applies(lock_state().mode) {
         *inside = false;
         return Some(POINTER_POLL_IDLE);
     }
@@ -794,7 +826,7 @@ fn pointer_tick(app: &AppHandle, inside: &mut bool) -> Option<std::time::Duratio
             log::warn!("notch: could not emit the pointer event: {error}");
         }
     }
-    Some(if near_right_edge(work, scale, cursor.x) {
+    Some(if pointer_poll_fast(near_right_edge(work, scale, cursor.x), now_inside) {
         POINTER_POLL_NEAR
     } else {
         POINTER_POLL_IDLE
@@ -1048,6 +1080,21 @@ mod tests {
         assert!(!near_right_edge(FHD, 1.0, 1855.0));
         assert!(near_right_edge(FHD, 2.0, 1920.0 - 128.0));
         assert!(!near_right_edge(FHD, 2.0, 1920.0 - 129.0));
+    }
+
+    #[test]
+    fn the_pointer_watch_runs_while_collapsed_or_peeking_but_not_expanded() {
+        assert!(pointer_watch_applies(NotchMode::Collapsed));
+        assert!(pointer_watch_applies(NotchMode::Peek));
+        assert!(!pointer_watch_applies(NotchMode::Expanded));
+    }
+
+    #[test]
+    fn the_pointer_watch_polls_fast_near_the_edge_or_while_inside() {
+        assert!(pointer_poll_fast(true, false));
+        assert!(pointer_poll_fast(false, true));
+        assert!(pointer_poll_fast(true, true));
+        assert!(!pointer_poll_fast(false, false));
     }
 
     // ── wire format ─────────────────────────────────────────────────────────
