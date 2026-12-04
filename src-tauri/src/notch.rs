@@ -44,6 +44,11 @@ pub const STATUS_EVENT: &str = "notch://status";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const POINTER_EVENT: &str = "notch://pointer";
 
+/// Emitted to every window, with no payload, once the notch's native menu has
+/// gone away (an item was chosen or it was dismissed). The notch UI uses it to
+/// leave the state it held while the menu was open.
+pub const MENU_CLOSED_EVENT: &str = "notch://menu-closed";
+
 /// Logical widths of the three sizes. The height is whatever the content needs.
 const WIDTH_COLLAPSED: f64 = 44.0;
 const WIDTH_PEEK: f64 = 248.0;
@@ -564,6 +569,13 @@ pub fn status(app: &AppHandle) -> NotchStatus {
         shape: shell_shape(),
         offset,
         mode,
+    }
+}
+
+/// Tell the UI the native menu is gone.
+pub fn emit_menu_closed(app: &AppHandle) {
+    if let Err(error) = app.emit(MENU_CLOSED_EVENT, ()) {
+        log::warn!("notch: could not emit the menu-closed event: {error}");
     }
 }
 
@@ -1156,5 +1168,12 @@ mod tests {
             NotchShape::Curved
         };
         assert_eq!(shell_shape(), expected);
+    }
+
+    #[test]
+    fn the_event_names_match_what_the_ui_listens_for() {
+        assert_eq!(STATUS_EVENT, "notch://status");
+        assert_eq!(POINTER_EVENT, "notch://pointer");
+        assert_eq!(MENU_CLOSED_EVENT, "notch://menu-closed");
     }
 }
