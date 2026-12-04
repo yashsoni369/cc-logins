@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { appVersion, dataLocations, openExternal } from "../lib/api";
+import { appVersion, dataLocations, openExternal, quitApp } from "../lib/api";
 import { Loading } from "./Loading";
 import UpdateCheck from "./UpdateCheck";
 import type { UseUpdateResult } from "../lib/useUpdate";
@@ -207,6 +207,22 @@ export default function AboutSection({
             {binaryStatus && !binaryStatus.found && (
               <span className="about-note">{binaryStatus.message}</span>
             )}
+          </div>
+        </div>
+
+        <div className="field">
+          <div className="k">
+            Quit
+            <i>Stops CC Logins completely, including the notch and auto-switch.</i>
+          </div>
+          <div className="v">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => quitApp().catch(() => setLinkError("Couldn't quit CC Logins."))}
+            >
+              Quit CC Logins
+            </button>
           </div>
         </div>
 

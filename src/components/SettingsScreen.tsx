@@ -5,13 +5,13 @@ import Toggle from "./Toggle";
 import RulePreview from "./settings/RulePreview";
 import Segmented, { type SegOption } from "./ui/Segmented";
 import type { UseUpdateResult } from "../lib/useUpdate";
-import { claudeBinaryStatus, IpcError } from "../lib/api";
+import { claudeBinaryStatus, getNotchStatus, IpcError, onNotchStatus } from "../lib/api";
 import { ensureNotificationPermission, useAutostart } from "../lib/notifications";
 import { useNow, type ClockFormat } from "../lib/time";
 import { useBurnSamples } from "../lib/useBurnSamples";
 import type { UseSettingsResult } from "../lib/useSettings";
 import type { Theme } from "../lib/useTheme";
-import type { ClaudeBinaryStatus, Settings, Snapshot } from "../types";
+import type { ClaudeBinaryStatus, NotchStatus, Settings, Snapshot } from "../types";
 
 /** `undefined` while still fetching; `null` once known unavailable (no backend). */
 type Loadable<T> = T | null | undefined;
@@ -139,6 +139,39 @@ export default function SettingsScreen({
   const { activeSamples } = useBurnSamples(accounts, snapshot);
   const persistStartAtLogin = useCallback((enabled: boolean) => update({ startAtLogin: enabled }), [update]);
   const autostart = useAutostart(persistStartAtLogin);
+
+  // What the notch is doing right now. Only a real backend reports it, so a
+  // browser showing sample data never claims the notch failed.
+  const [notch, setNotch] = useState<NotchStatus | null>(null);
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    getNotchStatus()
+      .then((result) => {
+        if (active && result.live) setNotch(result.data);
+      })
+      .catch(() => {});
+    onNotchStatus((next) => {
+      if (active) setNotch(next);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+  const notchNote =
+    notch === null
+      ? null
+      : notch.reason === "wayland"
+        ? "Not available on Wayland; using the tray icon."
+        : notch.enabled && !notch.active
+          ? "Couldn't show the notch; using the tray icon."
+          : null;
 
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -427,7 +460,7 @@ export default function SettingsScreen({
           <div className="field">
             <div className="k">
               Open at login
-              <i>Start CC Logins in the tray when you sign in to this computer.</i>
+              <i>Start CC Logins when you sign in to this computer.</i>
             </div>
             <div className="v">
               <Toggle
@@ -483,6 +516,25 @@ export default function SettingsScreen({
                 onChange={(v) => commitField("clockFormat", v)}
                 options={CLOCK_FORMAT_OPTIONS}
               />
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="k">
+              Show the notch
+              <i>A small dock on the right edge of the screen. While it is on, the tray icon is hidden.</i>
+            </div>
+            <div className="v">
+              <Toggle
+                checked={settings.notchEnabled}
+                ariaLabel="Show the notch"
+                onChange={(v) => commitField("notchEnabled", v)}
+              />
+              {notchNote && (
+                <span role="status" style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {notchNote}
+                </span>
+              )}
             </div>
           </div>
         </div>
