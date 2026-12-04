@@ -17,7 +17,9 @@
 //! - A shown notch is not trusted until its page says `notch_ready` (C1): a
 //!   transparent window passes every geometry check even when nothing was
 //!   drawn, so the tray icon stays until that call arrives, and comes back if
-//!   it does not arrive within [`READY_DEADLINE`].
+//!   it does not arrive within [`READY_DEADLINE`]. The page repeats the call
+//!   every [`HB_INTERVAL`] (C1b), and the tray comes back too if the beats stop
+//!   for [`HB_TIMEOUT`]: a page that died after drawing leaves a frozen notch.
 //! - The position is saved as a fraction of the travel range, once per drag or
 //!   nudge burst, through the notch-only settings path so it never cancels an
 //!   armed auto-switch (S1).
@@ -59,6 +61,18 @@ pub const MENU_CLOSED_EVENT: &str = "notch://menu-closed";
 /// How long a shown notch may take to report ready (`notch_ready`) before it
 /// counts as failed: the tray icon stays and the status says `showFailed`.
 pub const READY_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How often the notch's page repeats `notch_ready` while it is mounted (the
+/// heartbeat, C1b). The page is the only side that knows it is still alive.
+pub const HB_INTERVAL: Duration = Duration::from_secs(10);
+/// How long a shown notch may go without a beat before it counts as failed:
+/// the tray icon comes back and the status says `showFailed`. Nine beats: a
+/// browser engine may throttle the timers of a window it considers hidden
+/// (WebKit aligns them to 1 s, Chromium to 1 min after five minutes), and a
+/// healthy idle notch must never false-alarm (research-fix-r.md). The wait
+/// starts again from each show, so a page that was suspended while hidden gets
+/// one full timeout to resume.
+pub const HB_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Logical widths of the three sizes. The height is whatever the content needs.
 const WIDTH_COLLAPSED: f64 = 44.0;
@@ -366,13 +380,15 @@ fn read_pointer(
 /// Whether the notch's page has said it is ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readiness {
-    /// `notch_ready` arrived and the page has not started loading since.
+    /// `notch_ready` arrived, the page has not started loading since, and (if
+    /// it is on screen) its last beat is younger than [`HB_TIMEOUT`].
     Ready,
     /// Not ready, and nobody is waiting: the notch is hidden.
     NotWaiting,
     /// Not ready yet, with this much of the deadline left.
     Pending(Duration),
-    /// Shown for [`READY_DEADLINE`] and still not ready.
+    /// Shown for [`READY_DEADLINE`] and still not ready, or ready once and
+    /// silent for [`HB_TIMEOUT`] since.
     TimedOut,
 }
 
@@ -385,6 +401,16 @@ pub fn readiness_after(ready: bool, waited: Option<Duration>) -> Readiness {
         None => Readiness::NotWaiting,
         Some(waited) if waited >= READY_DEADLINE => Readiness::TimedOut,
         Some(waited) => Readiness::Pending(READY_DEADLINE - waited),
+    }
+}
+
+/// Readiness of a page that said it is ready, from the age of its last sign of
+/// life (its last beat, or the last show if that is later). `None` means the
+/// window is not on screen, so there is nothing to wait for. Pure.
+pub fn heartbeat_readiness(age: Option<Duration>) -> Readiness {
+    match age {
+        Some(age) if age >= HB_TIMEOUT => Readiness::TimedOut,
+        _ => Readiness::Ready,
     }
 }
 
@@ -479,6 +505,11 @@ struct NotchState {
     ready: bool,
     /// Since when a shown, not-ready notch has been waiting for `ready`.
     waiting_since: Option<Instant>,
+    /// When the notch was last shown, while it is on screen (C1b). A page that
+    /// was hidden gets one full [`HB_TIMEOUT`] from here to beat again.
+    shown_at: Option<Instant>,
+    /// When the page last called `notch_ready` (C1b).
+    last_beat: Option<Instant>,
 }
 
 impl NotchState {
@@ -492,6 +523,8 @@ impl NotchState {
             parked: None,
             ready: false,
             waiting_since: None,
+            shown_at: None,
+            last_beat: None,
         }
     }
 
@@ -526,6 +559,7 @@ impl NotchState {
     fn page_started(&mut self, visible: bool, now: Instant) {
         self.ready = false;
         self.waiting_since = visible.then_some(now);
+        self.last_beat = None;
     }
 
     fn page_ready(&mut self) {
@@ -533,23 +567,65 @@ impl NotchState {
         self.waiting_since = None;
     }
 
+    /// The page called `notch_ready`: ready, and alive at `now`. Returns
+    /// whether the entry points need re-evaluating, which is when the page was
+    /// not counted ready until now (a first call, a reload, a lapsed beat). A
+    /// beat that only repeats a healthy one changes nothing and needs none.
+    fn beat(&mut self, now: Instant) -> bool {
+        let was_ready = self.readiness(now) == Readiness::Ready;
+        self.page_ready();
+        self.last_beat = Some(now);
+        !was_ready
+    }
+
     /// The window was asked to show: a page that is not ready starts waiting.
     fn shown(&mut self, now: Instant) {
         if !self.ready && self.waiting_since.is_none() {
             self.waiting_since = Some(now);
+        }
+        if self.shown_at.is_none() {
+            self.shown_at = Some(now);
         }
     }
 
     fn hidden(&mut self) {
         self.grab = None;
         self.waiting_since = None;
+        self.shown_at = None;
+    }
+
+    /// The beat deadline passed: stop counting the page as ready, so that its
+    /// next `notch_ready` is a first one again and brings the notch back.
+    fn lapsed(&mut self) {
+        self.ready = false;
+        self.waiting_since = None;
+        self.last_beat = None;
+    }
+
+    /// How long since the page last showed a sign of life, while the window
+    /// is on screen.
+    fn beat_age(&self, now: Instant) -> Option<Duration> {
+        let shown = self.shown_at?;
+        let latest = self.last_beat.map_or(shown, |beat| beat.max(shown));
+        Some(now.saturating_duration_since(latest))
     }
 
     fn readiness(&self, now: Instant) -> Readiness {
+        if self.ready {
+            return heartbeat_readiness(self.beat_age(now));
+        }
         readiness_after(
-            self.ready,
+            false,
             self.waiting_since.map(|since| now.saturating_duration_since(since)),
         )
+    }
+
+    /// For a ready, shown page: how long until its beat is overdue.
+    fn beat_left(&self, now: Instant) -> Option<Duration> {
+        if !self.ready {
+            return None;
+        }
+        self.beat_age(now).map(|age| HB_TIMEOUT.saturating_sub(age))
     }
 }
 
@@ -739,6 +815,30 @@ pub fn hide(app: &AppHandle) {
 /// The notch's page has said it is ready, and has not started loading since.
 pub fn readiness() -> Readiness {
     lock_state().readiness(Instant::now())
+}
+
+/// For a ready notch on screen: how long until its next beat is overdue. The
+/// deadline task sleeps exactly this long. `None` when nothing is on screen.
+pub fn beat_left() -> Option<Duration> {
+    lock_state().beat_left(Instant::now())
+}
+
+/// Whether a deadline is running: the notch is on screen and either waiting
+/// for its first `notch_ready` or waiting for its next beat.
+pub fn needs_watching() -> bool {
+    let state = lock_state();
+    let now = Instant::now();
+    match state.readiness(now) {
+        Readiness::Pending(_) | Readiness::TimedOut => true,
+        Readiness::Ready => state.beat_left(now).is_some(),
+        Readiness::NotWaiting => false,
+    }
+}
+
+/// The beat deadline passed or the notch was given up on: its page no longer
+/// counts as ready. Its next `notch_ready` is then a recovery.
+pub fn lapse() {
+    lock_state().lapsed();
 }
 
 /// The notch is visible **and** ready (C1) **and** overlaps the primary
@@ -932,23 +1032,36 @@ fn set_mode(app: &AppHandle, mode: NotchMode, content_height: f64) -> Result<(),
     Ok(())
 }
 
-/// The notch's UI has mounted and can be used (C1). Until this arrives the
-/// tray icon stays; once it does, the entry points are re-evaluated, which is
-/// also how a notch that was given up on comes back.
+/// The notch's UI has mounted and can be used (C1), and it says so again every
+/// [`HB_INTERVAL`] while it is (C1b). Until the first call the tray icon
+/// stays; once it arrives the entry points are re-evaluated, which is also how
+/// a notch that was given up on comes back. A repeated call from a healthy
+/// notch only refreshes the beat time.
 #[tauri::command]
 pub fn notch_ready(app: AppHandle) -> Result<(), IpcError> {
-    lock_state().page_ready();
-    entry_points::apply_soon(&app);
+    let changed = lock_state().beat(Instant::now());
+    if changed {
+        entry_points::apply_soon(&app);
+    }
     Ok(())
 }
 
 /// The notch's page started (re)loading: it is not ready until it says so.
 /// `visible` is whether its window is on screen; a visible notch that reloads
 /// puts the tray back at once.
+///
+/// The readiness reset is immediate, inside the callback. The re-check is
+/// posted just after it: `run_on_main_thread` runs its closure inline when the
+/// caller already is the main thread, which is where this callback runs, so
+/// the check is handed to a task first and the callback has returned by the
+/// time it runs. It reads the state again then, so it cannot race the reset.
 pub fn page_load_started(app: &AppHandle, visible: bool) {
     lock_state().page_started(visible, Instant::now());
     if visible {
-        entry_points::apply_soon(app);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            entry_points::apply_soon(&app);
+        });
     }
 }
 
@@ -1724,6 +1837,198 @@ mod tests {
 
         assert_eq!(waiting.readiness(now + SECOND * 60), Readiness::NotWaiting);
         assert_eq!(ready.readiness(now), Readiness::Ready);
+    }
+
+    // ── the heartbeat (C1b) ─────────────────────────────────────────────────
+
+    #[test]
+    fn the_beat_timing_leaves_room_for_throttled_timers() {
+        // Nine beats fit in the timeout, and the first-show deadline is untouched.
+        assert!(HB_TIMEOUT >= HB_INTERVAL * 3);
+        assert_eq!(HB_TIMEOUT, Duration::from_secs(90));
+        assert_eq!(READY_DEADLINE, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_page_that_keeps_beating_stays_ready_for_ever() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+
+        for n in 1..=100u32 {
+            let now = start + HB_INTERVAL * n;
+            assert_eq!(state.readiness(now), Readiness::Ready, "before beat {n}");
+            state.beat(now);
+        }
+    }
+
+    #[test]
+    fn a_stale_beat_times_out_so_the_tray_comes_back_and_the_status_is_show_failed() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+
+        let late = start + HB_TIMEOUT;
+        assert_eq!(state.readiness(late - SECOND), Readiness::Ready);
+        let readiness = state.readiness(late);
+        assert_eq!(readiness, Readiness::TimedOut);
+
+        // Not confirmed: the tray stays visible. And the status says why.
+        assert!(!is_confirmed(true, readiness));
+        assert_eq!(
+            status_reason(true, Ok(()), Ok(()), true, true, readiness),
+            Some(NotchReason::ShowFailed)
+        );
+        assert_eq!(readiness_check(readiness), Err(NotchReason::ShowFailed));
+    }
+
+    #[test]
+    fn a_late_beat_recovers_a_lapsed_notch() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        let late = start + HB_TIMEOUT + SECOND;
+        // The deadline task gave up on it and hid it.
+        state.lapsed();
+        state.hidden();
+
+        // The page's next beat counts as a first one and asks for an update.
+        assert!(state.beat(late));
+        // The update shows the notch again, and it is ready.
+        state.shown(late);
+        assert_eq!(state.readiness(late), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_late_beat_also_recovers_a_notch_that_was_stale_but_not_yet_given_up_on() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        let late = start + HB_TIMEOUT + SECOND;
+        assert_eq!(state.readiness(late), Readiness::TimedOut);
+
+        assert!(state.beat(late));
+        assert_eq!(state.readiness(late), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_beat_of_a_healthy_notch_asks_for_no_update() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+
+        assert!(state.beat(start), "the first call is a change");
+        assert!(!state.beat(start + HB_INTERVAL), "a repeat is not");
+        assert!(!state.beat(start + HB_INTERVAL * 2));
+    }
+
+    #[test]
+    fn a_hidden_notch_never_goes_stale_and_its_beats_ask_for_no_update() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+
+        assert_eq!(state.readiness(start + HB_TIMEOUT * 10), Readiness::Ready);
+        assert_eq!(state.beat_left(start + HB_TIMEOUT * 10), None);
+        assert!(!state.beat(start + HB_TIMEOUT * 10));
+    }
+
+    #[test]
+    fn showing_again_gives_a_silent_page_one_full_timeout_from_the_show() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+
+        // Hidden for ten minutes, its timers throttled or suspended.
+        let back = start + SECOND * 600;
+        state.shown(back);
+
+        assert_eq!(state.readiness(back), Readiness::Ready);
+        assert_eq!(state.readiness(back + HB_TIMEOUT - SECOND), Readiness::Ready);
+        assert_eq!(state.readiness(back + HB_TIMEOUT), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn showing_a_visible_notch_again_does_not_refresh_the_beat() {
+        // The watchdog calls show every 30 s; that must not hide a dead page.
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+
+        for n in 1..=3u32 {
+            state.shown(start + SECOND * 30 * n);
+        }
+
+        assert_eq!(state.readiness(start + HB_TIMEOUT), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn the_beat_deadline_moves_with_each_beat() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+
+        assert_eq!(state.beat_left(start), Some(HB_TIMEOUT));
+        assert_eq!(state.beat_left(start + SECOND * 30), Some(HB_TIMEOUT - SECOND * 30));
+        state.beat(start + SECOND * 30);
+        assert_eq!(state.beat_left(start + SECOND * 30), Some(HB_TIMEOUT));
+        assert_eq!(state.beat_left(start + HB_TIMEOUT * 5), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_page_that_never_says_ready_still_times_out_after_five_seconds() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+
+        assert_eq!(state.readiness(start + READY_DEADLINE - SECOND), Readiness::Pending(SECOND));
+        assert_eq!(state.readiness(start + READY_DEADLINE), Readiness::TimedOut);
+        assert_eq!(state.beat_left(start), None);
+    }
+
+    #[test]
+    fn a_reload_clears_the_beat_at_once() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+
+        state.page_started(true, start + SECOND);
+
+        assert_eq!(state.readiness(start + SECOND), Readiness::Pending(READY_DEADLINE));
+        assert_eq!(state.beat_left(start + SECOND), None);
+    }
+
+    // ── the page-load re-check (P) ──────────────────────────────────────────
+
+    #[test]
+    fn the_reset_is_in_place_before_a_posted_recheck_can_read_it() {
+        // The re-check is posted after the callback; it reads the state then.
+        // So all it can see is the reset: not ready, not confirmed.
+        let now = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(now);
+        state.beat(now);
+        assert!(is_confirmed(true, state.readiness(now)));
+
+        state.page_started(true, now);
+
+        assert!(!is_confirmed(true, state.readiness(now)));
+        assert_eq!(
+            status_reason(true, Ok(()), Ok(()), true, true, state.readiness(now)),
+            None,
+            "starting up is not a failure"
+        );
     }
 
     // ── showing without taking focus (B3) ───────────────────────────────────

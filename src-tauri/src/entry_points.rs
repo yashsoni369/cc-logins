@@ -127,9 +127,9 @@ fn run(app: &AppHandle) {
         false
     };
 
-    // Shown but not confirmed yet: if its page does not say it is ready in
-    // time, this gives up on it and the tray stays for good.
-    if enabled && supported && !confirmed {
+    // Shown: if its page does not say it is ready in time, or stops saying so
+    // afterwards (C1b), this gives up on it and the tray stays.
+    if enabled && supported {
         arm_ready_deadline(app);
     }
 
@@ -150,28 +150,45 @@ fn run(app: &AppHandle) {
 
 static DEADLINE_ARMED: AtomicBool = AtomicBool::new(false);
 
-/// Wait for the notch's page to say it is ready, once at a time. If it has not
-/// by [`notch::READY_DEADLINE`], hide the notch and keep the tray. Any thread.
+/// Watch the notch's page, once at a time: wait for it to say it is ready
+/// (by [`notch::READY_DEADLINE`]) and, once it is, for its next beat (by
+/// [`notch::HB_TIMEOUT`] after the last one). If either deadline passes, hide
+/// the notch and keep the tray. Sleeps until the next deadline, never polls.
+/// Any thread.
 fn arm_ready_deadline(app: &AppHandle) {
     if DEADLINE_ARMED.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let timed_out = loop {
-            match notch::readiness() {
-                Readiness::Pending(left) => {
-                    tokio::time::sleep(left + Duration::from_millis(50)).await;
+        loop {
+            let timed_out = loop {
+                match notch::readiness() {
+                    Readiness::Pending(left) => {
+                        tokio::time::sleep(left + Duration::from_millis(50)).await;
+                    }
+                    Readiness::TimedOut => break true,
+                    Readiness::NotWaiting => break false,
+                    // Ready: sleep to the beat deadline, which each beat moves.
+                    Readiness::Ready => match notch::beat_left() {
+                        Some(left) => tokio::time::sleep(left + Duration::from_millis(50)).await,
+                        None => break false,
+                    },
                 }
-                Readiness::TimedOut => break true,
-                Readiness::Ready | Readiness::NotWaiting => break false,
+            };
+            DEADLINE_ARMED.store(false, Ordering::SeqCst);
+            if timed_out {
+                let handle = app.clone();
+                if let Err(error) = app.run_on_main_thread(move || give_up_not_ready(&handle)) {
+                    log::warn!("entry points: the readiness deadline could not run: {error}");
+                }
+                return;
             }
-        };
-        DEADLINE_ARMED.store(false, Ordering::SeqCst);
-        if timed_out {
-            let handle = app.clone();
-            if let Err(error) = app.run_on_main_thread(move || give_up_not_ready(&handle)) {
-                log::warn!("entry points: the readiness deadline could not run: {error}");
+            // A show that came in after the last look but before the flag was
+            // cleared found the task armed and did not start another: look
+            // again, so that no shown notch is left unwatched.
+            if !notch::needs_watching() || DEADLINE_ARMED.swap(true, Ordering::SeqCst) {
+                return;
             }
         }
     });
@@ -192,7 +209,10 @@ fn give_up_not_ready(app: &AppHandle) {
     if notch::readiness() != Readiness::TimedOut {
         return;
     }
-    log::warn!("entry points: the notch did not become ready in time; the tray icon stays");
+    log::warn!("entry points: the notch is not ready or stopped beating; the tray icon stays");
+    // A page that stopped beating no longer counts as ready: its next
+    // `notch_ready` is a recovery that comes through `apply`.
+    notch::lapse();
     lock_watchdog().give_up();
     run(app);
 }
