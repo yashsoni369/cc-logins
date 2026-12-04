@@ -1123,7 +1123,8 @@ async fn sample_on_main_thread(app: &AppHandle) -> Option<PointerSample> {
     receiver.await.ok()
 }
 
-/// One look at the cursor. **Main thread only**: `primary_monitor` is AppKit.
+/// One look at the cursor. **Main thread only**: `primary_monitor` and
+/// `cursor_position` both reach `NSScreen` (tao `ns_screen`, `scale_factor`).
 #[cfg(target_os = "macos")]
 fn sample_pointer(app: &AppHandle) -> PointerSample {
     let Some(window) = window(app) else {

@@ -496,8 +496,10 @@ pub fn run() {
 
             Ok(())
         })
-        // The notch's page is not ready again whenever it (re)loads (C1). Tauri
-        // has no hook for a lost renderer; a reload is how that is recovered.
+        // The notch's page is not ready again whenever it (re)loads (C1). On
+        // macOS a lost web-content process is reloaded by tauri-runtime-wry, so
+        // this fires. wry has no such hook on Windows or Linux: a crash after
+        // `notch_ready` is not seen there (research-fix-r.md).
         .on_page_load(|webview, payload| {
             if webview.label() == notch::NOTCH_LABEL
                 && payload.event() == tauri::webview::PageLoadEvent::Started
