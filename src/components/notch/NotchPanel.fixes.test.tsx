@@ -832,6 +832,165 @@ describe("NotchPanel after review round 1", () => {
       });
     });
 
+    describe("the strict menu hold (R5, fix round 4b)", () => {
+      /** The next menu request stays pending until the test settles it. */
+      function pendingMenu() {
+        let fail: (reason: Error) => void = () => {};
+        mocks.notchShowMenu.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+        return { fail: () => act(async () => fail(new Error("no menu"))) };
+      }
+
+      /** The notch is as tall as `height.value` says. */
+      function tallAs(height: { value: number }) {
+        return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+          const h = this.classList.contains("notch") ? height.value : 0;
+          return { x: 0, y: 0, top: 0, left: 0, right: 44, bottom: h, width: 44, height: h, toJSON: () => ({}) };
+        });
+      }
+
+      /** A menu is requested (and, for `open`, is up) and a switch warning waits for its peek. */
+      async function menuAndAWaitingPeek() {
+        const menu = pendingMenu();
+        const view = await mount();
+        mocks.notchSetMode.mockClear();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+        expect(mode()).toBe("collapsed");
+        return { ...menu, view };
+      }
+
+      const passive: Array<[string, () => void]> = [
+        ["a DOM pointer enter", () => fireEvent.pointerEnter(root())],
+        ["a DOM pointer move", () => fireEvent.pointerMove(root())],
+        ["a pointer down on the notch", () => fireEvent.pointerDown(root())],
+        ["the window's focus", () => fireEvent.focus(window)],
+        ["a polled pointer sample inside", () => mocks.pointer?.({ inside: true, overGrip: false })],
+        ["a polled pointer sample over the grip", () => mocks.pointer?.({ inside: true, overGrip: true })],
+        ["a polled pointer sample outside", () => mocks.pointer?.({ inside: false, overGrip: false })],
+        ["the pointer leaving", () => fireEvent.pointerLeave(root())],
+      ];
+
+      for (const [name, event] of passive) {
+        it(`is not ended by ${name}, while the request is still pending`, async () => {
+          await menuAndAWaitingPeek();
+
+          act(() => event());
+          advance(PEEK_DELAY_MS * 3);
+
+          expect(mode()).toBe("collapsed");
+          expect(mocks.notchSetMode).not.toHaveBeenCalled();
+        });
+      }
+
+      it("does not resize under an open menu whatever the pointer and focus do, and sends the last height once", async () => {
+        const height = { value: 200 };
+        tallAs(height);
+        const menu = pendingMenu();
+        const view = await mount();
+        mocks.notchSetMode.mockClear();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+
+        height.value = 260;
+        mocks.snapshot = snapshotOf([...THREE(), account(4, "extra", 5)]);
+        view.rerender(<NotchPanel />);
+        for (const [, event] of passive) act(() => event());
+        height.value = 280;
+        mocks.snapshot = snapshotOf([...THREE(), account(4, "extra", 5), account(5, "more", 5)]);
+        view.rerender(<NotchPanel />);
+        expect(mocks.notchSetMode).not.toHaveBeenCalled();
+
+        await menu.fail();
+
+        expect(mocks.notchSetMode).toHaveBeenCalledTimes(1);
+        expect(mocks.notchSetMode).toHaveBeenCalledWith("collapsed", 280);
+      });
+
+      it("is ended by the current menu's own close, and the waiting peek opens", async () => {
+        await menuAndAWaitingPeek();
+        act(() => fireEvent.pointerEnter(root()));
+        expect(mode()).toBe("collapsed");
+
+        act(() => mocks.menuClosed?.());
+
+        expect(mode()).toBe("peek");
+        expect(mocks.notchSetMode).toHaveBeenLastCalledWith("peek", expect.any(Number));
+      });
+
+      it("is ended by the current menu's own rejection, and the waiting peek opens", async () => {
+        const menu = await menuAndAWaitingPeek();
+        act(() => fireEvent.focus(window));
+        expect(mode()).toBe("collapsed");
+
+        await menu.fail();
+
+        expect(mode()).toBe("peek");
+      });
+
+      it("is not ended by an earlier request's rejection once a newer menu holds", async () => {
+        const first = pendingMenu();
+        const view = await mount();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+        fireEvent.contextMenu(root(), { clientX: 6, clientY: 6 }); // a second request, the first still out
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+
+        await first.fail();
+        act(() => fireEvent.pointerEnter(root()));
+
+        expect(mode()).toBe("collapsed");
+        expect(mocks.notchSetMode).not.toHaveBeenCalledWith("peek", expect.anything());
+      });
+
+      it("keeps an expanded notch open when the window is blurred, focused and entered during the menu, until it ends", async () => {
+        const menu = pendingMenu();
+        await mount();
+        fireEvent.click(ringsButton()!);
+        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+        fireEvent.blur(window);
+        fireEvent.pointerEnter(root());
+        fireEvent.blur(window);
+        expect(mode()).toBe("expanded");
+
+        await menu.fail();
+
+        // The blur was owed, and falls due when the menu ends.
+        expect(mode()).toBe("collapsed");
+      });
+
+      it("lets Escape end the hold during a pending request, and the request's late close changes nothing", async () => {
+        pendingMenu();
+        const view = await mount();
+        fireEvent.click(ringsButton()!);
+        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(mode()).toBe("collapsed");
+
+        // The hold is gone: a warning now opens its peek without waiting for the menu.
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+        expect(mode()).toBe("peek");
+        const calls = mocks.notchSetMode.mock.calls.length;
+
+        act(() => mocks.menuClosed?.());
+
+        expect(mode()).toBe("peek");
+        expect(mocks.notchSetMode.mock.calls.length).toBe(calls);
+      });
+
+      it("still lets an explicit Escape or click act at once", async () => {
+        pendingMenu();
+        await mount();
+        fireEvent.click(ringsButton()!);
+        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+        fireEvent.keyDown(window, { key: "Escape" });
+
+        expect(mode()).toBe("collapsed");
+      });
+    });
+
     describe("what ends a menu's hold (R5)", () => {
       /** A menu is up and a switch warning arrives: the peek it opens is put off. */
       async function menuWithAWaitingPeek() {

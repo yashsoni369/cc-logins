@@ -688,15 +688,13 @@ export default function NotchPanel() {
 
   /**
    * The pointer is on the notch. `onGrip` is true over the drag grip, which
-   * never peeks. `polled` marks a sample from the backend's pointer watch
-   * (macOS): unlike a DOM event, which the window gets itself and so only once
-   * the modal native menu is gone, a sample says where the cursor is, menu or
-   * no menu, so it must not end the hold (R5).
+   * never peeks. It only records where the pointer is: while a native menu is
+   * pending or open, only that menu's own end releases the hold (R5), and the
+   * recorded position is what that end reconciles with.
    */
   const pointerEnter = useCallback(
-    (onGrip: boolean, polled = false) => {
+    (onGrip: boolean) => {
       insideRef.current = true;
-      if (!polled) releaseMenuHold();
       clearCollapseTimer();
       if (draggingRef.current) return;
       if (onGrip) {
@@ -712,7 +710,7 @@ export default function NotchPanel() {
         }
       }, PEEK_DELAY_MS);
     },
-    [releaseMenuHold, clearCollapseTimer, clearPeekTimer, setMode],
+    [clearCollapseTimer, clearPeekTimer, setMode],
   );
 
   const pointerLeave = useCallback(() => {
@@ -806,10 +804,9 @@ export default function NotchPanel() {
       if (modeRef.current === "expanded") collapse();
     },
     () => {
+      // Focus is back, so no blur is owed. It does not end a menu's hold (R5):
+      // that is the menu's own end, which reconciles with what was recorded.
       blurredInMenuRef.current = false;
-      if (!menuHoldRef.current) return;
-      releaseMenuHold();
-      if (!insideRef.current && modeRef.current === "peek" && !autoPeekRef.current) scheduleCollapse();
     },
   );
 
@@ -853,7 +850,7 @@ export default function NotchPanel() {
       onNotchPointer(({ inside, overGrip }) => {
         if (!active) return;
         // The grip never opens the peek, here as in the DOM events (M4).
-        if (inside) pointerEnter(overGrip === true, true);
+        if (inside) pointerEnter(overGrip === true);
         else pointerLeave();
       }),
     );
@@ -1002,7 +999,6 @@ export default function NotchPanel() {
         onPointerEnter={hover}
         onPointerOver={hover}
         onPointerMove={hover}
-        onPointerDown={releaseMenuHold}
         onPointerLeave={pointerLeave}
         onContextMenu={onContextMenu}
       >

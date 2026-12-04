@@ -541,7 +541,8 @@ describe("NotchPanel", () => {
       expect(mocks.notchShowMenu).toHaveBeenCalledWith(undefined, undefined);
     });
 
-    it("keeps an expanded notch open on blur while the menu is up, until the pointer is back", async () => {
+    it("keeps an expanded notch open on blur while the menu is up, until the menu ends", async () => {
+      const menu = pendingMenu();
       await mount();
       fireEvent.click(ringsButton()!);
       fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
@@ -551,10 +552,21 @@ describe("NotchPanel", () => {
 
       fireEvent.pointerEnter(root());
       fireEvent.blur(window);
+      expect(mode()).toBe("expanded");
+
+      await menu.end();
       expect(mode()).toBe("collapsed");
     });
 
+    /** The next menu request stays pending until the test ends the menu by rejecting it. */
+    function pendingMenu() {
+      let fail: (reason: Error) => void = () => {};
+      mocks.notchShowMenu.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+      return { end: () => act(async () => fail(new Error("menu over"))) };
+    }
+
     it("keeps a peek open when the pointer leaves for the menu", async () => {
+      const menu = pendingMenu();
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
@@ -564,14 +576,19 @@ describe("NotchPanel", () => {
       advance(2000);
       expect(mode()).toBe("peek");
 
-      // Back on the notch, then away again: the normal rules apply.
+      // Back on the notch, then away again: only the menu's own end ends its hold (R5).
       fireEvent.pointerEnter(root());
       leaveNotch();
+      advance(COLLAPSE_DELAY_MS);
+      expect(mode()).toBe("peek");
+
+      await menu.end();
       advance(COLLAPSE_DELAY_MS);
       expect(mode()).toBe("collapsed");
     });
 
-    it("folds a peek that the pointer left for the menu once the window is focused again", async () => {
+    it("folds a peek that the pointer left for the menu once the menu ends, not when the window is focused again", async () => {
+      const menu = pendingMenu();
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
@@ -579,6 +596,11 @@ describe("NotchPanel", () => {
       leaveNotch();
 
       fireEvent.focus(window);
+      advance(COLLAPSE_DELAY_MS);
+
+      expect(mode()).toBe("peek");
+
+      await menu.end();
       advance(COLLAPSE_DELAY_MS);
 
       expect(mode()).toBe("collapsed");
