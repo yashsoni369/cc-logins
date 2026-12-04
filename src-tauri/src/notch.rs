@@ -427,6 +427,43 @@ fn read_pointer_in_shell(
     }
 }
 
+/// The part of the window the notch's content fills: the window cut to the
+/// height the UI last asked for, `content_h` logical px. The shell, and so the
+/// grip, is drawn at the bottom of the content, not of the window, and the
+/// window is taller than the content whenever it has not caught up with a
+/// shorter one (a short notch, a resize waiting out a drag) (R4). It never grows
+/// the window, and a bad height means the default one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn content_rect(rect: PhysicalRect, content_h: f64, scale: f64) -> PhysicalRect {
+    let content_h = if content_h.is_finite() && content_h >= 1.0 {
+        content_h
+    } else {
+        DEFAULT_CONTENT_HEIGHT
+    };
+    let h = (content_h * sane_scale(scale)).round().max(1.0) as u32;
+    PhysicalRect {
+        h: rect.h.min(h),
+        ..rect
+    }
+}
+
+/// [`read_pointer_in_shell`] on the part of the window the content fills, so
+/// that the grip zone is the drawn grip of a short notch (one ring, the first
+/// run's "+") and the transparent rest of a taller window is not the notch.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn read_pointer_over_content(
+    shape: NotchShape,
+    window: PhysicalRect,
+    content_h: f64,
+    work: PhysicalRect,
+    scale: f64,
+    x: f64,
+    y: f64,
+) -> PointerReading {
+    let content = content_rect(window, content_h, scale);
+    read_pointer_in_shell(shape, content, work, scale, x, y)
+}
+
 // ── Readiness (C1) ──────────────────────────────────────────────────────────
 
 /// Whether the notch's page has said it is ready.
@@ -457,8 +494,8 @@ pub fn readiness_after(ready: bool, waited: Option<Duration>) -> Readiness {
 }
 
 /// Readiness of a page that said it is ready, from the age of its last sign of
-/// life (its last beat, or the last show if that is later). `None` means the
-/// window is not on screen, so there is nothing to wait for. Pure.
+/// life (its last beat; a show is not one). `None` means the window is not on
+/// screen, so there is nothing to wait for. Pure.
 pub fn heartbeat_readiness(age: Option<Duration>) -> Readiness {
     match age {
         Some(age) if age >= HB_TIMEOUT => Readiness::TimedOut,
@@ -660,22 +697,51 @@ impl NotchState {
         self.last_beat = None;
     }
 
-    /// How long since the page last showed a sign of life, while the window
-    /// is on screen.
+    /// How long since the page last showed a sign of life, while the window is
+    /// on screen. A show is **not** a sign of life: it only says when the
+    /// window came up. (A page that is ready but has no beat on record, which
+    /// only a test can arrange, is dated from the show.)
     fn beat_age(&self, now: Instant) -> Option<Duration> {
         let shown = self.shown_at?;
-        let latest = self.last_beat.map_or(shown, |beat| beat.max(shown));
-        Some(now.saturating_duration_since(latest))
+        let alive = self.last_beat.unwrap_or(shown);
+        Some(now.saturating_duration_since(alive))
+    }
+
+    /// Whether the page is ready and the window is on screen, and the evidence
+    /// of life that counts ran out *before* the window was shown (the page was
+    /// hidden, or silent, for [`HB_TIMEOUT`] or more). It is asked again then,
+    /// and gets [`READY_DEADLINE`] from the show to answer.
+    fn ran_out_before_show(&self) -> bool {
+        match (self.shown_at, self.last_beat.or(self.shown_at)) {
+            (Some(shown), Some(alive)) => {
+                alive.checked_add(HB_TIMEOUT).is_some_and(|end| shown >= end)
+            }
+            _ => false,
+        }
     }
 
     fn readiness(&self, now: Instant) -> Readiness {
-        if self.ready {
-            return heartbeat_readiness(self.beat_age(now));
+        if !self.ready {
+            return readiness_after(
+                false,
+                self.waiting_since.map(|since| now.saturating_duration_since(since)),
+            );
         }
-        readiness_after(
-            false,
-            self.waiting_since.map(|since| now.saturating_duration_since(since)),
-        )
+        let Some(age) = self.beat_age(now) else {
+            // Not on screen: nothing to confirm.
+            return Readiness::Ready;
+        };
+        if heartbeat_readiness(Some(age)) == Readiness::Ready {
+            return Readiness::Ready;
+        }
+        if self.ran_out_before_show() {
+            // Shown again after a long silence: only a new beat can confirm it,
+            // and it has the five seconds of a first show to send one.
+            let waited = self.shown_at.map(|shown| now.saturating_duration_since(shown));
+            return readiness_after(false, waited);
+        }
+        // The beats stopped while the window was up.
+        Readiness::TimedOut
     }
 
     /// For a ready, shown page: how long until its beat is overdue.
@@ -881,6 +947,14 @@ pub fn beat_left() -> Option<Duration> {
     lock_state().beat_left(Instant::now())
 }
 
+/// Both of the above under one lock, so that the deadline task never mixes a
+/// readiness from before a reload with a beat deadline from after it.
+pub fn liveness() -> (Readiness, Option<Duration>) {
+    let state = lock_state();
+    let now = Instant::now();
+    (state.readiness(now), state.beat_left(now))
+}
+
 /// Whether a deadline is running: the notch is on screen and either waiting
 /// for its first `notch_ready` or waiting for its next beat.
 pub fn needs_watching() -> bool {
@@ -975,9 +1049,23 @@ pub fn status(app: &AppHandle) -> NotchStatus {
     }
 }
 
-/// Tell the UI the native menu is gone.
-pub fn emit_menu_closed(app: &AppHandle) {
-    if let Err(error) = app.emit(MENU_CLOSED_EVENT, ()) {
+/// The header the UI tags a `notch_show_menu` call with: the id of that menu
+/// request, a counter in the page. Sent as an invoke header, so the command's
+/// arguments, and every caller that sends none, stay as they were.
+pub const MENU_REQUEST_HEADER: &str = "x-notch-menu-request";
+
+/// The id a request's [`MENU_REQUEST_HEADER`] carries, if it carries a whole
+/// number. A request without one, or with anything else, has no id. Pure.
+pub fn menu_request_id(header: Option<&str>) -> Option<u64> {
+    header?.trim().parse().ok()
+}
+
+/// Tell the UI the native menu is gone. The payload is the id of the request
+/// that opened it, or `null` for one that sent none, which is what the event
+/// always carried: a UI that ignores the payload works as before. A UI that
+/// reads it can tell the end of its current menu from a late one's (R5).
+pub fn emit_menu_closed(app: &AppHandle, request: Option<u64>) {
+    if let Err(error) = app.emit(MENU_CLOSED_EVENT, request) {
         log::warn!("notch: could not emit the menu-closed event: {error}");
     }
 }
@@ -1116,6 +1204,9 @@ pub fn notch_ready(app: AppHandle) -> Result<(), IpcError> {
 pub fn page_load_started(app: &AppHandle, visible: bool) {
     lock_state().page_started(visible, Instant::now());
     if visible {
+        // A task asleep on the old (up to 90 s) beat deadline must look again:
+        // the new page has five seconds.
+        entry_points::wake_deadline();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             entry_points::apply_soon(&app);
@@ -1304,7 +1395,11 @@ fn sample_pointer(app: &AppHandle) -> PointerSample {
     if !window.is_visible().unwrap_or(false) {
         return PointerSample::Gone;
     }
-    if !pointer_watch_applies(lock_state().mode) {
+    let (mode, content_h) = {
+        let state = lock_state();
+        (state.mode, state.content_h)
+    };
+    if !pointer_watch_applies(mode) {
         return PointerSample::Idle;
     }
     let (Ok(cursor), Some(rect), Ok((work, scale))) = (
@@ -1314,9 +1409,10 @@ fn sample_pointer(app: &AppHandle) -> PointerSample {
     ) else {
         return PointerSample::Idle;
     };
-    PointerSample::Reading(read_pointer_in_shell(
+    PointerSample::Reading(read_pointer_over_content(
         shell_shape(),
         rect,
+        content_h,
         work,
         scale,
         cursor.x,
@@ -1394,8 +1490,20 @@ mod tests {
 
     #[test]
     fn dimensions_scale_with_the_display_scale_factor() {
-        let s15 = notch_rect(rect(0, 0, 2880, 1560), 1.5, NotchMode::Collapsed, 204.0, None);
-        let s20 = notch_rect(rect(0, 0, 3840, 2100), 2.0, NotchMode::Collapsed, 204.0, None);
+        let s15 = notch_rect(
+            rect(0, 0, 2880, 1560),
+            1.5,
+            NotchMode::Collapsed,
+            204.0,
+            None,
+        );
+        let s20 = notch_rect(
+            rect(0, 0, 3840, 2100),
+            2.0,
+            NotchMode::Collapsed,
+            204.0,
+            None,
+        );
         let s20_top = notch_rect(
             rect(0, 0, 3840, 2100),
             2.0,
@@ -1553,7 +1661,10 @@ mod tests {
         assert!(a.intersects(&rect(50, 50, 100, 100)));
         assert!(a.intersects(&rect(-50, -50, 100, 100)));
         assert!(a.intersects(&rect(10, 10, 5, 5)));
-        assert!(!a.intersects(&rect(100, 0, 10, 10)), "touching is not overlap");
+        assert!(
+            !a.intersects(&rect(100, 0, 10, 10)),
+            "touching is not overlap",
+        );
         assert!(!a.intersects(&rect(0, 100, 10, 10)));
         assert!(!a.intersects(&rect(-10, 0, 10, 10)));
         assert!(!a.intersects(&rect(3000, 3000, 10, 10)));
@@ -1844,8 +1955,14 @@ mod tests {
             readiness_after(false, Some(Duration::from_millis(4_999))),
             Readiness::Pending(Duration::from_millis(1))
         );
-        assert_eq!(readiness_after(false, Some(READY_DEADLINE)), Readiness::TimedOut);
-        assert_eq!(readiness_after(false, Some(SECOND * 30)), Readiness::TimedOut);
+        assert_eq!(
+            readiness_after(false, Some(READY_DEADLINE)),
+            Readiness::TimedOut,
+        );
+        assert_eq!(
+            readiness_after(false, Some(SECOND * 30)),
+            Readiness::TimedOut,
+        );
     }
 
     #[test]
@@ -1858,7 +1975,10 @@ mod tests {
         assert_eq!(readiness_check(Readiness::Ready), Ok(()));
         assert_eq!(readiness_check(Readiness::NotWaiting), Ok(()));
         assert_eq!(readiness_check(Readiness::Pending(SECOND)), Ok(()));
-        assert_eq!(readiness_check(Readiness::TimedOut), Err(NotchReason::ShowFailed));
+        assert_eq!(
+            readiness_check(Readiness::TimedOut),
+            Err(NotchReason::ShowFailed),
+        );
     }
 
     #[test]
@@ -1916,6 +2036,137 @@ mod tests {
             Some(NotchReason::Offscreen)
         );
         assert_eq!(status_reason(true, Ok(()), Ok(()), true, true, ready), None);
+    }
+
+    // ── the grip of a short notch (R4) ──────────────────────────────────────
+
+    /// The grip plus one 38 px row: a notch with one ring, or with the first
+    /// run's "+" alone. The window is as tall as the content's 120 px floor
+    /// used to make it, or has not shrunk to a shorter notch yet.
+    const ONE_ROW: f64 = 52.0;
+
+    #[test]
+    fn the_content_rect_is_the_window_cut_to_the_content() {
+        let window = rect(1856, 100, 64, 120);
+
+        assert_eq!(content_rect(window, ONE_ROW, 1.0), rect(1856, 100, 64, 52));
+        assert_eq!(content_rect(window, ONE_ROW, 2.0), rect(1856, 100, 64, 104));
+        assert_eq!(content_rect(window, 120.0, 1.0), window, "an exact fit");
+    }
+
+    #[test]
+    fn the_content_rect_never_grows_the_window_and_survives_a_bad_height() {
+        let window = rect(1856, 100, 64, 120);
+
+        assert_eq!(content_rect(window, 600.0, 1.0), window);
+        assert_eq!(content_rect(window, f64::NAN, 1.0).h, 120);
+        assert_eq!(content_rect(window, -5.0, 1.0).h, 120);
+        assert_eq!(content_rect(window, ONE_ROW, f64::NAN).h, 52);
+        assert_eq!(content_rect(rect(0, 0, 64, 300), f64::NAN, 1.0).h, 204);
+    }
+
+    /// What the pointer at `y` reads, over a window `window_h` physical px
+    /// tall whose content is `content_h` logical px tall, at `scale`.
+    fn grip_reading(
+        shape: NotchShape,
+        window_h: u32,
+        content_h: f64,
+        scale: f64,
+        y: f64,
+    ) -> PointerReading {
+        let window = rect(1856, 100, 64, window_h);
+        read_pointer_over_content(shape, window, content_h, FHD, scale, 1890.0, y)
+    }
+
+    #[test]
+    fn the_grip_of_a_one_ring_notch_is_where_it_is_drawn_not_at_the_window_bottom() {
+        // 1x, curved: the shell ends 16 px above the content's bottom (152), so
+        // the grip is y 122 to 136. The 120 px window's bottom is 220.
+        let at = |y| grip_reading(NotchShape::Curved, 120, ONE_ROW, 1.0, y);
+        assert!(at(130.0).over_grip, "on the drawn grip");
+        assert!(!at(121.0).over_grip, "above it");
+        assert!(!at(150.0).over_grip, "on the shoulder, below the grip");
+        assert!(!at(195.0).over_grip, "where the window's own bottom put it");
+        assert!(!at(195.0).inside, "and that is no part of the notch");
+
+        // 2x: everything doubles.
+        let at = |y| grip_reading(NotchShape::Curved, 240, ONE_ROW, 2.0, y);
+        assert!(at(160.0).over_grip);
+        assert!(!at(144.0).over_grip);
+        assert!(!at(185.0).over_grip);
+        assert!(!at(410.0).over_grip);
+    }
+
+    #[test]
+    fn the_grip_of_the_first_run_plus_notch_is_where_it_is_drawn_at_1x_and_2x() {
+        // The same height, in the square shell: the border is 1 px, the grip
+        // is y 137 to 151 at 1x (content bottom 152), 174 to 202 at 2x (204).
+        let at = |y| grip_reading(NotchShape::Square, 120, ONE_ROW, 1.0, y);
+        assert!(at(145.0).over_grip);
+        assert!(!at(136.0).over_grip);
+        assert!(!at(152.0).over_grip);
+        assert!(!at(210.0).over_grip);
+
+        let at = |y| grip_reading(NotchShape::Square, 240, ONE_ROW, 2.0, y);
+        assert!(at(190.0).over_grip);
+        assert!(!at(172.0).over_grip);
+        assert!(!at(203.0).over_grip);
+        assert!(!at(300.0).over_grip);
+    }
+
+    #[test]
+    fn a_notch_as_tall_as_its_window_reads_the_pointer_as_before() {
+        let window = rect(1856, 100, 64, 204);
+        for y in [100.0, 150.0, 250.0, 279.0, 288.0, 300.0] {
+            let old = read_pointer_in_shell(
+                NotchShape::Curved,
+                window,
+                FHD,
+                1.0,
+                1890.0,
+                y,
+            );
+            let new = read_pointer_over_content(
+                NotchShape::Curved,
+                window,
+                204.0,
+                FHD,
+                1.0,
+                1890.0,
+                y,
+            );
+            assert_eq!(new, old, "at y {y}");
+        }
+    }
+
+    // ── the menu's request id (R5) ──────────────────────────────────────────
+
+    #[test]
+    fn a_menu_request_carries_its_id_in_one_header() {
+        assert_eq!(MENU_REQUEST_HEADER, "x-notch-menu-request");
+        assert_eq!(menu_request_id(Some("7")), Some(7));
+        assert_eq!(menu_request_id(Some(" 12 ")), Some(12));
+        assert_eq!(menu_request_id(Some("0")), Some(0));
+    }
+
+    #[test]
+    fn a_request_with_no_usable_id_has_none() {
+        assert_eq!(menu_request_id(None), None);
+        for header in ["", "x", "-1", "1.5", "99999999999999999999999"] {
+            assert_eq!(menu_request_id(Some(header)), None, "header {header:?}");
+        }
+    }
+
+    #[test]
+    fn the_menu_closed_payload_of_an_untagged_request_is_what_it_always_was() {
+        // `()` was the payload before ids: JSON null. An untagged request must
+        // still send exactly that, and a tagged one a plain number.
+        let before = serde_json::to_value(()).unwrap();
+        let untagged = serde_json::to_value(menu_request_id(None)).unwrap();
+        let tagged = serde_json::to_value(menu_request_id(Some("3"))).unwrap();
+
+        assert_eq!(untagged, before);
+        assert_eq!(tagged, serde_json::json!(3));
     }
 
     #[test]
@@ -2088,20 +2339,121 @@ mod tests {
     }
 
     #[test]
-    fn showing_again_gives_a_silent_page_one_full_timeout_from_the_show() {
+    fn showing_again_after_a_long_hide_needs_a_new_beat_before_the_tray_may_go() {
         let start = Instant::now();
         let mut state = NotchState::new();
         state.shown(start);
         state.beat(start);
         state.hidden();
 
-        // Hidden for ten minutes, its timers throttled or suspended.
+        // Hidden for ten minutes, its timers throttled or suspended or dead.
         let back = start + SECOND * 600;
         state.shown(back);
 
+        // A show is not a sign of life: not Ready, so the tray stays visible.
+        let readiness = state.readiness(back);
+        assert_eq!(readiness, Readiness::Pending(READY_DEADLINE));
+        assert!(!is_confirmed(true, readiness));
+        assert_eq!(
+            state.readiness(back + SECOND * 4),
+            Readiness::Pending(SECOND),
+            "the five seconds of a first show, counted from this show"
+        );
+    }
+
+    #[test]
+    fn a_fresh_beat_after_a_long_hide_confirms_the_notch() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+        let back = start + SECOND * 600;
+        state.shown(back);
+
+        // The page answers the show: that is a change, and it confirms.
+        assert!(state.beat(back + SECOND * 2));
+
+        assert_eq!(state.readiness(back + SECOND * 2), Readiness::Ready);
+        assert!(is_confirmed(true, state.readiness(back + SECOND * 3)));
+    }
+
+    #[test]
+    fn a_long_hidden_page_that_stays_silent_times_out_five_seconds_after_the_show() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+        let back = start + SECOND * 600;
+        state.shown(back);
+
+        let readiness = state.readiness(back + READY_DEADLINE);
+
+        assert_eq!(readiness, Readiness::TimedOut);
+        assert_eq!(readiness_check(readiness), Err(NotchReason::ShowFailed));
+        assert!(!is_confirmed(true, readiness));
+    }
+
+    #[test]
+    fn a_recent_beat_before_a_hide_still_counts_after_the_show() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+
+        // Hidden for 30 s: the last beat is 30 s old, which is real evidence.
+        let back = start + SECOND * 30;
+        state.shown(back);
+
         assert_eq!(state.readiness(back), Readiness::Ready);
-        assert_eq!(state.readiness(back + HB_TIMEOUT - SECOND), Readiness::Ready);
-        assert_eq!(state.readiness(back + HB_TIMEOUT), Readiness::TimedOut);
+        // And it ages like any beat: 90 s after it, it is gone. The window was
+        // up when it ran out, so the five seconds do not start over.
+        assert_eq!(state.readiness(start + HB_TIMEOUT), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn a_reload_while_the_notch_is_shown_gives_it_five_seconds_whatever_it_had_left() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        // A deadline task is asleep for another 80 s when the page reloads.
+        let reload = start + SECOND * 10;
+        assert_eq!(state.beat_left(reload), Some(HB_TIMEOUT - SECOND * 10));
+
+        state.page_started(true, reload);
+
+        assert_eq!(state.readiness(reload), Readiness::Pending(READY_DEADLINE));
+        assert_eq!(
+            state.readiness(reload + READY_DEADLINE),
+            Readiness::TimedOut,
+        );
+        assert_eq!(
+            state.beat_left(reload),
+            None,
+            "nothing is waiting for a beat any more",
+        );
+    }
+
+    #[test]
+    fn a_reload_of_a_hidden_notch_starts_no_wait() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+        state.shown(start);
+        state.beat(start);
+        state.hidden();
+
+        state.page_started(false, start + SECOND);
+
+        assert_eq!(state.readiness(start + SECOND * 100), Readiness::NotWaiting);
+        // Shown later, it has five seconds from the show.
+        state.shown(start + SECOND * 100);
+        assert_eq!(
+            state.readiness(start + SECOND * 100),
+            Readiness::Pending(READY_DEADLINE),
+        );
     }
 
     #[test]
@@ -2127,10 +2479,16 @@ mod tests {
         state.beat(start);
 
         assert_eq!(state.beat_left(start), Some(HB_TIMEOUT));
-        assert_eq!(state.beat_left(start + SECOND * 30), Some(HB_TIMEOUT - SECOND * 30));
+        assert_eq!(
+            state.beat_left(start + SECOND * 30),
+            Some(HB_TIMEOUT - SECOND * 30),
+        );
         state.beat(start + SECOND * 30);
         assert_eq!(state.beat_left(start + SECOND * 30), Some(HB_TIMEOUT));
-        assert_eq!(state.beat_left(start + HB_TIMEOUT * 5), Some(Duration::ZERO));
+        assert_eq!(
+            state.beat_left(start + HB_TIMEOUT * 5),
+            Some(Duration::ZERO),
+        );
     }
 
     #[test]
@@ -2139,7 +2497,10 @@ mod tests {
         let mut state = NotchState::new();
         state.shown(start);
 
-        assert_eq!(state.readiness(start + READY_DEADLINE - SECOND), Readiness::Pending(SECOND));
+        assert_eq!(
+            state.readiness(start + READY_DEADLINE - SECOND),
+            Readiness::Pending(SECOND),
+        );
         assert_eq!(state.readiness(start + READY_DEADLINE), Readiness::TimedOut);
         assert_eq!(state.beat_left(start), None);
     }
@@ -2180,7 +2541,10 @@ mod tests {
 
         state.page_started(true, start + SECOND);
 
-        assert_eq!(state.readiness(start + SECOND), Readiness::Pending(READY_DEADLINE));
+        assert_eq!(
+            state.readiness(start + SECOND),
+            Readiness::Pending(READY_DEADLINE),
+        );
         assert_eq!(state.beat_left(start + SECOND), None);
     }
 
@@ -2253,7 +2617,11 @@ mod tests {
         assert!(state.park_mode_request(NotchMode::Expanded, 300.0));
 
         assert_eq!(state.take_parked(), None, "not while the drag goes on");
-        assert_eq!(state.mode, NotchMode::Collapsed, "the window did not change");
+        assert_eq!(
+            state.mode,
+            NotchMode::Collapsed,
+            "the window did not change",
+        );
         state.grab = None;
         assert_eq!(state.take_parked(), Some((NotchMode::Expanded, 300.0)));
         assert_eq!(state.take_parked(), None, "taken once");

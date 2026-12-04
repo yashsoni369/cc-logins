@@ -204,33 +204,84 @@ fn lock_deadline() -> MutexGuard<'static, DeadlineSlot> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What the deadline task does next, from what it sees. Pure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    /// Sleep this long (or until woken), then look again.
+    Sleep(Duration),
+    /// A deadline passed: give up on the notch.
+    GiveUp,
+    /// Nothing on screen to watch.
+    Done,
+}
+
+/// A little past a deadline, so that it has passed when the task looks again.
+const DEADLINE_SLACK: Duration = Duration::from_millis(50);
+
+impl Watch {
+    /// `beat_left` is the time to the next beat deadline of a ready, shown page.
+    fn next(readiness: Readiness, beat_left: Option<Duration>) -> Self {
+        match readiness {
+            Readiness::Pending(left) => Self::Sleep(left + DEADLINE_SLACK),
+            Readiness::TimedOut => Self::GiveUp,
+            Readiness::NotWaiting => Self::Done,
+            // Ready: sleep to the beat deadline, which each beat moves.
+            Readiness::Ready => match beat_left {
+                Some(left) => Self::Sleep(left + DEADLINE_SLACK),
+                None => Self::Done,
+            },
+        }
+    }
+}
+
+/// Wakes the deadline task out of a sleep it no longer needs: the page
+/// reloaded, so the deadline it sleeps to (up to 90 s away) is the old page's.
+static DEADLINE_WAKE: Notify = Notify::const_new();
+
+/// A page that has just (re)started loading wants its own five seconds, and a
+/// task asleep to an older, later deadline would give the dead page that long.
+/// Any thread. A wake with nobody asleep leaves one spare permit, which only
+/// costs the next sleeper one extra look.
+pub fn wake_deadline() {
+    DEADLINE_WAKE.notify_one();
+}
+
+/// Look, and sleep or stop, until there is something to do other than sleep.
+/// A wake ends a sleep early, so the next look sees the state as it is now.
+async fn watch_until_decided(
+    mut look: impl FnMut() -> (Readiness, Option<Duration>),
+    wake: &Notify,
+) -> Watch {
+    loop {
+        let (readiness, beat_left) = look();
+        match Watch::next(readiness, beat_left) {
+            Watch::Sleep(left) => {
+                tokio::select! {
+                    () = tokio::time::sleep(left) => {}
+                    () = wake.notified() => {}
+                }
+            }
+            decided => return decided,
+        }
+    }
+}
+
 /// Watch the notch's page, once at a time: wait for it to say it is ready
 /// (by [`notch::READY_DEADLINE`]) and, once it is, for its next beat (by
 /// [`notch::HB_TIMEOUT`] after the last one). If either deadline passes, hide
-/// the notch and keep the tray. Sleeps until the next deadline, never polls.
-/// Any thread.
+/// the notch and keep the tray. Sleeps until the next deadline, never polls;
+/// a reload wakes it, see [`wake_deadline`]. Any thread.
 fn arm_ready_deadline(app: &AppHandle) {
     if !lock_deadline().arm() {
+        // The task is asleep to a deadline the state may have moved.
+        wake_deadline();
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            let timed_out = loop {
-                match notch::readiness() {
-                    Readiness::Pending(left) => {
-                        tokio::time::sleep(left + Duration::from_millis(50)).await;
-                    }
-                    Readiness::TimedOut => break true,
-                    Readiness::NotWaiting => break false,
-                    // Ready: sleep to the beat deadline, which each beat moves.
-                    Readiness::Ready => match notch::beat_left() {
-                        Some(left) => tokio::time::sleep(left + Duration::from_millis(50)).await,
-                        None => break false,
-                    },
-                }
-            };
-            if timed_out {
+            let step = watch_until_decided(notch::liveness, &DEADLINE_WAKE).await;
+            if step == Watch::GiveUp {
                 lock_deadline().release();
                 let handle = app.clone();
                 if let Err(error) = app.run_on_main_thread(move || give_up_not_ready(&handle)) {
@@ -590,6 +641,142 @@ mod tests {
 
         // A new load while the give-up is queued can start its own deadline.
         assert!(slot.arm());
+    }
+
+    // ── the deadline task and its wake (R2) ─────────────────────────────────
+
+    use crate::notch::{HB_TIMEOUT, READY_DEADLINE};
+
+    #[test]
+    fn the_task_sleeps_to_the_next_deadline_and_stops_when_there_is_none() {
+        let slack = DEADLINE_SLACK;
+        assert_eq!(
+            Watch::next(Readiness::Pending(Duration::from_secs(3)), None),
+            Watch::Sleep(Duration::from_secs(3) + slack)
+        );
+        assert_eq!(
+            Watch::next(Readiness::Ready, Some(Duration::from_secs(80))),
+            Watch::Sleep(Duration::from_secs(80) + slack)
+        );
+        assert_eq!(Watch::next(Readiness::Ready, None), Watch::Done);
+        assert_eq!(Watch::next(Readiness::NotWaiting, None), Watch::Done);
+        assert_eq!(Watch::next(Readiness::TimedOut, None), Watch::GiveUp);
+    }
+
+    /// A page shown with its last beat at `beat`; a reload at `reloaded` makes
+    /// it a page that has five seconds. Time is tokio's, so tests can pause it.
+    struct Page {
+        beat: tokio::time::Instant,
+        reloaded: Option<tokio::time::Instant>,
+    }
+
+    impl Page {
+        fn look(&self) -> (Readiness, Option<Duration>) {
+            let now = tokio::time::Instant::now();
+            match self.reloaded {
+                Some(at) => {
+                    let waited = now.saturating_duration_since(at);
+                    (notch::readiness_after(false, Some(waited)), None)
+                }
+                None => {
+                    let left = (self.beat + HB_TIMEOUT).saturating_duration_since(now);
+                    if left.is_zero() {
+                        (Readiness::TimedOut, None)
+                    } else {
+                        (Readiness::Ready, Some(left))
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_ends_a_long_sleep_at_once() {
+        let wake = Notify::new();
+        let started = tokio::time::Instant::now();
+        let page = std::sync::Mutex::new(Page {
+            beat: started,
+            reloaded: None,
+        });
+
+        let reload = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            // The page reloads with the task asleep to the 90 s deadline.
+            page.lock().unwrap().reloaded = Some(tokio::time::Instant::now());
+            wake.notify_one();
+        };
+        let watching = watch_until_decided(|| page.lock().unwrap().look(), &wake);
+
+        let (step, ()) = tokio::join!(watching, reload);
+
+        // It looked again at the wake (10 s), not at 90 s, and gave up when the
+        // new page's five seconds were over.
+        assert_eq!(step, Watch::GiveUp);
+        let took = started.elapsed();
+        let expected = Duration::from_secs(10) + READY_DEADLINE;
+        assert!(took >= expected, "{took:?}");
+        assert!(took < expected + Duration::from_secs(1), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_deadline_task_wakes_on_a_reload_and_gives_up_after_five_seconds() {
+        let wake = Notify::new();
+        let started = tokio::time::Instant::now();
+        // The page just beat: the task sleeps for the whole 90 s.
+        let page = std::sync::Mutex::new(Page {
+            beat: started,
+            reloaded: None,
+        });
+
+        let reload = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            page.lock().unwrap().reloaded = Some(tokio::time::Instant::now());
+            wake.notify_one();
+        };
+        let watching = watch_until_decided(|| page.lock().unwrap().look(), &wake);
+
+        let (step, ()) = tokio::join!(watching, reload);
+
+        assert_eq!(step, Watch::GiveUp);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed(),
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_wake_the_task_sleeps_to_the_beat_deadline() {
+        let wake = Notify::new();
+        let started = tokio::time::Instant::now();
+        let page = Page {
+            beat: started,
+            reloaded: None,
+        };
+
+        let step = watch_until_decided(|| page.look(), &wake).await;
+
+        assert_eq!(step, Watch::GiveUp);
+        assert!(started.elapsed() >= HB_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_that_changed_nothing_costs_one_more_look() {
+        let wake = Notify::new();
+        let started = tokio::time::Instant::now();
+        let page = Page {
+            beat: started,
+            reloaded: None,
+        };
+        wake.notify_one(); // a spare permit from a wake nobody slept through
+
+        let step = watch_until_decided(|| page.look(), &wake).await;
+
+        assert_eq!(step, Watch::GiveUp);
+        assert!(
+            started.elapsed() >= HB_TIMEOUT,
+            "it went back to sleep to the same deadline",
+        );
     }
 
     // ── decide ──────────────────────────────────────────────────────────────

@@ -77,6 +77,14 @@ import {
 /** Window width per size, in logical px. Mirrors `WIDTH_*` in src-tauri/src/notch.rs. */
 const WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 44, peek: 248, expanded: 364 };
 
+/**
+ * The shortest window the notch reports, in logical px: the grip and one row
+ * is 52. The popover's 120 would make a one-ring notch's window taller than
+ * its shell, and the macOS grip zone, which goes by the shell, would be found
+ * away from where the grip is drawn (R4).
+ */
+export const NOTCH_MIN_HEIGHT = 40;
+
 /** Pointer on the rings this long opens the peek (O3). */
 export const PEEK_DELAY_MS = 120;
 /**
@@ -330,7 +338,7 @@ function CollapsedView({
         );
       })}
       {overflow > 0 && (
-        <span className="nrow" title={`${overflow} more account${overflow === 1 ? "" : "s"}`}>
+        <span className="nrow nrow-more" title={`${overflow} more account${overflow === 1 ? "" : "s"}`}>
           <span className="mark" />
           <span className="nmore">+{overflow}</span>
         </span>
@@ -678,11 +686,17 @@ export default function NotchPanel() {
     }, COLLAPSE_DELAY_MS);
   }, [setMode]);
 
-  /** The pointer is on the notch. `onGrip` is true over the drag grip, which never peeks. */
+  /**
+   * The pointer is on the notch. `onGrip` is true over the drag grip, which
+   * never peeks. `polled` marks a sample from the backend's pointer watch
+   * (macOS): unlike a DOM event, which the window gets itself and so only once
+   * the modal native menu is gone, a sample says where the cursor is, menu or
+   * no menu, so it must not end the hold (R5).
+   */
   const pointerEnter = useCallback(
-    (onGrip: boolean) => {
+    (onGrip: boolean, polled = false) => {
       insideRef.current = true;
-      releaseMenuHold();
+      if (!polled) releaseMenuHold();
       clearCollapseTimer();
       if (draggingRef.current) return;
       if (onGrip) {
@@ -839,7 +853,7 @@ export default function NotchPanel() {
       onNotchPointer(({ inside, overGrip }) => {
         if (!active) return;
         // The grip never opens the peek, here as in the DOM events (M4).
-        if (inside) pointerEnter(overGrip === true);
+        if (inside) pointerEnter(overGrip === true, true);
         else pointerLeave();
       }),
     );
@@ -860,13 +874,25 @@ export default function NotchPanel() {
   // drawing cannot leave a frozen notch as the only way into the app (C1b).
   // This is the one timer that runs at rest, by the owner's decision; it is
   // cleared on unmount, so it never outlives the UI it vouches for.
+  //
+  // A window shown again is not evidence that its page is alive (a page hidden
+  // for minutes may have had its timers suspended), so the backend waits for a
+  // beat after a show. A page that is alive answers at once: it beats when it
+  // becomes visible, instead of at the next tick (R3).
   useEffect(() => {
     const beat = () => {
       notchReady().catch(() => undefined);
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") beat();
+    };
     beat();
     const timer = setInterval(beat, NOTCH_HEARTBEAT_MS);
-    return () => clearInterval(timer);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   // ── size ──
@@ -882,7 +908,11 @@ export default function NotchPanel() {
     },
     [mode, sendSize],
   );
-  const { measure } = useSizeToContent(rootRef, { width: WIDTH[mode], onSize: reportSize });
+  const { measure } = useSizeToContent(rootRef, {
+    width: WIDTH[mode],
+    onSize: reportSize,
+    minHeight: NOTCH_MIN_HEIGHT,
+  });
 
   /** The backend has ended the drag and saved the position: let the held layout through. */
   const settleLayout = useCallback(() => {

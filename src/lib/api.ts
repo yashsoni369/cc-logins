@@ -166,11 +166,16 @@ export function hasBackend(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+  headers?: Record<string, string>,
+): Promise<T> {
   // Imported lazily so a plain-browser session never even loads the Tauri API.
   const { invoke } = await import("@tauri-apps/api/core");
   try {
-    return await invoke<T>(command, args);
+    // Without headers the call is exactly `invoke(command, args)`.
+    return await (headers ? invoke<T>(command, args, { headers }) : invoke<T>(command, args));
   } catch (raw) {
     throw toIpcError(raw);
   }
@@ -318,12 +323,23 @@ export async function onNotchPointer(handler: (pointer: NotchPointer) => void): 
 
 /**
  * Subscribes to `notch://menu-closed`: the native notch menu is gone (an item
- * was chosen or it was dismissed). No payload. No-op without a backend.
+ * was chosen or it was dismissed). The handler gets no argument.
+ *
+ * The event carries the id of the menu request that it ends (see
+ * [`notchShowMenu`]), or `null` from a backend that does not tag them. A
+ * numbered end of a menu that is not the latest one this page asked for is
+ * dropped: it is a late announcement of an earlier menu, and must not release
+ * whatever the current menu holds (R5). An untagged one always counts, which
+ * is how it worked before ids. No-op without a backend.
  */
 export async function onNotchMenuClosed(handler: () => void): Promise<Unlisten> {
   if (!hasBackend()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
-  return listen<null>("notch://menu-closed", () => handler());
+  return listen<number | null>("notch://menu-closed", (event) => {
+    const request = event.payload;
+    if (typeof request === "number" && request !== lastMenuRequest) return;
+    handler();
+  });
 }
 
 /**
@@ -803,14 +819,27 @@ export async function notchCommitOffset(): Promise<NotchStatus> {
   return call<NotchStatus>("notch_commit_offset");
 }
 
+/** The id of the latest menu this page asked for. */
+let lastMenuRequest = 0;
+
+/** The header that carries a menu request's id (`MENU_REQUEST_HEADER` in notch.rs). */
+export const NOTCH_MENU_REQUEST_HEADER = "x-notch-menu-request";
+
 /**
  * Open the native notch menu at a point in the notch window (logical px), or
  * at the cursor when no point is given. The backend emits `notch://menu-closed`
  * once the menu is gone.
+ *
+ * Each call is numbered, in a header so the arguments stay as they were, and
+ * the backend sends the number back with the event: [`onNotchMenuClosed`] then
+ * ignores the end of any menu but the latest. A backend that does not read the
+ * header sends an untagged event, which counts as the end of the current menu.
  */
 export async function notchShowMenu(x?: number, y?: number): Promise<void> {
   if (!hasBackend()) return;
-  await call<void>("notch_show_menu", { x, y });
+  lastMenuRequest += 1;
+  const headers = { [NOTCH_MENU_REQUEST_HEADER]: String(lastMenuRequest) };
+  await call<void>("notch_show_menu", { x, y }, headers);
 }
 
 /**

@@ -70,6 +70,7 @@ export default function UsageRing({ pct, stale = false, loading = false, size = 
     <span
       className={`usage-ring${stale ? " stale" : ""}${loading ? " usage-ring--loading" : ""}`}
       data-state={stale ? "stale" : state}
+      data-reading={clamped === null || loading ? "none" : "read"}
       data-pips={pips}
       role="img"
       aria-label={label}

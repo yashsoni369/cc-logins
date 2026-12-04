@@ -79,6 +79,39 @@ body,
 :root[data-theme="dark"] .notch {
   --plan-badge: oklch(0.800 0.150 95);
 }
+/* A held-out account's ring is drawn at 0.62 opacity (.nrow.is-off), which
+   takes its number, in the state colour, under 4.5:1: danger 2.66 dark and
+   3.22 light, caution 4.35 and 2.74, a stale number in --muted 2.88 and 2.76.
+   These are the colours the number and the severity pips get there, chosen so
+   that at 0.62 over --bg and --surface they reach 4.6:1 or more (4.61 to 4.78;
+   the test recomputes them). The ring's own arc keeps its dimmer look; the
+   pips and the arc still say which state it is, so hue is not the only cue. */
+/* The edge fade of a list that scrolls (U1): visible on both themes' shells. */
+.notch {
+  --scroll-hint: oklch(0.600 0 0 / 0.55);
+}
+.notch {
+  --off-caution: oklch(0.812 0.145 75);
+  --off-danger: oklch(0.819 0.100 27);
+  --off-muted: oklch(0.807 0.005 90);
+}
+@media (prefers-color-scheme: light) {
+  .notch {
+    --off-caution: oklch(0.225 0.040 65);
+    --off-danger: oklch(0.306 0.125 27);
+    --off-muted: oklch(0.218 0.006 250);
+  }
+}
+:root[data-theme="light"] .notch {
+  --off-caution: oklch(0.225 0.040 65);
+  --off-danger: oklch(0.306 0.125 27);
+  --off-muted: oklch(0.218 0.006 250);
+}
+:root[data-theme="dark"] .notch {
+  --off-caution: oklch(0.812 0.145 75);
+  --off-danger: oklch(0.819 0.100 27);
+  --off-muted: oklch(0.807 0.005 90);
+}
 .notch[data-mode="peek"] {
   --w: 248px;
   --R: 24px;
@@ -182,6 +215,16 @@ body,
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
+  /* A scrollbar would take the width of a 44 px notch, so the rest of the
+     list is hinted by a fade at the edge it continues past: the two lower
+     layers are always painted at the edges, the two `local` ones cover them
+     while the list is at that end, so a hint shows exactly where there is
+     more to scroll to (U1). */
+  background:
+    linear-gradient(var(--shell), var(--shell)) 0 0 / 100% 12px no-repeat local,
+    linear-gradient(var(--shell), var(--shell)) 0 100% / 100% 12px no-repeat local,
+    linear-gradient(to bottom, var(--scroll-hint), transparent) 0 0 / 100% 10px no-repeat scroll,
+    linear-gradient(to top, var(--scroll-hint), transparent) 0 100% / 100% 10px no-repeat scroll;
 }
 .notch .notch-hit::-webkit-scrollbar {
   display: none;
@@ -206,6 +249,15 @@ body,
   column-gap: 3px;
   padding: 3px 4px 3px 1px;
 }
+/* "+N" stays whole at the foot of a list that is too tall, and the rings
+   scroll away under a soft edge above it, instead of the tile being cut in
+   half where the list happens to end (U1). */
+.notch .nrow-more {
+  position: sticky;
+  bottom: 0;
+  background: var(--shell);
+  box-shadow: 0 -10px 8px -2px var(--shell);
+}
 .notch .nrow .mark {
   visibility: hidden;
 }
@@ -214,8 +266,21 @@ body,
 }
 .notch .nrow.is-off {
   /* Dimmer than an active row, but its ring number stays readable: 4.70:1
-     light, 6.79:1 dark (F5 follow-up). */
+     light, 6.79:1 dark (F5 follow-up). In a state colour or --muted it needs
+     the colours set right below (R6). */
   opacity: 0.62;
+}
+.notch .nrow.is-off .usage-ring[data-state="caution"] .usage-ring-num,
+.notch .nrow.is-off .usage-ring[data-state="caution"] .usage-ring-pip {
+  fill: var(--off-caution);
+}
+.notch .nrow.is-off .usage-ring[data-state="danger"] .usage-ring-num,
+.notch .nrow.is-off .usage-ring[data-state="danger"] .usage-ring-pip {
+  fill: var(--off-danger);
+}
+.notch .nrow.is-off .usage-ring[data-state="stale"] .usage-ring-num,
+.notch .nrow.is-off .usage-ring[data-reading="none"] .usage-ring-num {
+  fill: var(--off-muted);
 }
 .notch .ringwrap {
   display: inline-flex;

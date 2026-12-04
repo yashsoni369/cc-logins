@@ -132,3 +132,36 @@ describe("the notch's own colours (F5 follow-up)", () => {
     expect(off).not.toContain("0.45");
   });
 });
+
+describe("the collapsed notch's scroll hint on a short work area (U1)", () => {
+  it("fades the edge the list continues past, with no scrollbar to take the 44 px", () => {
+    const hit = rule(".notch .notch-hit");
+
+    expect(hit).toMatch(/scrollbar-width:\s*none/);
+    // Two covers that scroll with the list, two hints that stay at the edges.
+    expect(hit).toMatch(/background:/);
+    expect(hit.match(/no-repeat local/g)).toHaveLength(2);
+    expect(hit.match(/no-repeat scroll/g)).toHaveLength(2);
+    expect(hit).toContain("linear-gradient(to bottom, var(--scroll-hint), transparent)");
+    expect(hit).toContain("linear-gradient(to top, var(--scroll-hint), transparent)");
+  });
+
+  it("covers the hints with the shell's own colour, so they show only where there is more", () => {
+    const hit = rule(".notch .notch-hit");
+
+    expect(hit).toContain("linear-gradient(var(--shell), var(--shell)) 0 0 / 100% 12px no-repeat local");
+    expect(hit).toContain("linear-gradient(var(--shell), var(--shell)) 0 100% / 100% 12px no-repeat local");
+  });
+
+  it("has a hint that shows on both the dark and the light shell", () => {
+    expect(css).toMatch(/--scroll-hint:\s*oklch\(0\.600 0 0 \/ 0\.55\)/);
+  });
+
+  it("keeps the +N tile whole at the foot of the list instead of cutting it in half", () => {
+    const more = rule(".notch .nrow-more");
+
+    expect(more).toMatch(/position:\s*sticky/);
+    expect(more).toMatch(/bottom:\s*0\b/);
+    expect(more).toMatch(/background:\s*var\(--shell\)/);
+  });
+});
