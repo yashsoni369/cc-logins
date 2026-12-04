@@ -4,13 +4,32 @@
  * accounts as switch buttons, and the auto-switch footer.
  *
  * Usage data is display-only; every automatic-switch label and action comes
- * from the backend's revisioned `DaemonStatus` contract. The component reads
- * accounts, daemon status and the usage snapshot itself, but takes `settings`
- * from its caller: both windows already call `useSettings` for the theme, and
- * a second call would be a second subscription and a second fetch.
+ * from the backend's revisioned `DaemonStatus` contract.
+ *
+ * Two entry points, one view:
+ *
+ * - `QuotaDetails` (the tray popover) reads the usage snapshot and the daemon
+ *   status itself, once. Mounting it is a snapshot request.
+ * - `QuotaView` (the expanded notch) is the same markup fed by its caller. The
+ *   notch already holds both, and every expansion mounts the content anew, so
+ *   reading them again here would be a second subscription and, past the
+ *   backend's 20 s cache, a usage request nobody asked for.
+ *
+ * Either way `settings` comes from the caller: both windows already call
+ * `useSettings` for the theme, and a second call would be a second
+ * subscription and a second fetch.
  */
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { Loading } from "@/components/Loading";
 import { RefreshButton } from "@/components/RefreshButton";
@@ -22,9 +41,9 @@ import { DisplayModeProvider } from "@/lib/displayMode";
 import { useBurnSamples } from "@/lib/useBurnSamples";
 import { IpcError, switchAccount } from "@/lib/api";
 import { formatClock, formatCountdown, useNow } from "@/lib/time";
-import { useDaemonStatus } from "@/lib/useDaemonStatus";
+import { useDaemonStatus, type UseDaemonStatusResult } from "@/lib/useDaemonStatus";
 import type { UseSettingsResult } from "@/lib/useSettings";
-import { useSnapshot } from "@/lib/useSnapshot";
+import { useSnapshot, type UseSnapshotResult } from "@/lib/useSnapshot";
 import {
   bindingUtilisation,
   bindingWindow,
@@ -79,13 +98,47 @@ export interface QuotaDetailsProps {
   settings: UseSettingsResult;
   /** Attached to the root element, so the caller can measure it to size its window. */
   rootRef?: Ref<HTMLDivElement>;
-  /** Rendered first inside the root, in every state: the notch's head. */
+  /**
+   * Rendered first inside the root: the notch's head. Shown in every state
+   * except the one that has an active account, when `headActions` is given.
+   */
   header?: ReactNode;
+  /**
+   * The notch's head buttons. When given, an active account's name row carries
+   * them (name, active marker, buttons in one row) and `header` is not shown
+   * above it. The popover passes neither and keeps its own header.
+   */
+  headActions?: ReactNode;
+  /**
+   * Called after every commit of this component. The owner of the window passes
+   * its `useSizeToContent` measure, so a change that only this component's own
+   * state makes still resizes the window at once.
+   */
+  onCommit?: () => void;
 }
 
-export default function QuotaDetails({ settings, rootRef, header }: QuotaDetailsProps) {
+export interface QuotaViewProps extends QuotaDetailsProps {
+  snap: UseSnapshotResult;
+  daemon: UseDaemonStatusResult;
+}
+
+/** The tray popover's content: reads the snapshot and the daemon status itself. */
+export default function QuotaDetails(props: QuotaDetailsProps) {
   const daemon = useDaemonStatus();
-  const { snapshot, live, loading, error, refresh } = useSnapshot();
+  const snap = useSnapshot();
+  return <QuotaView {...props} snap={snap} daemon={daemon} />;
+}
+
+export function QuotaView({
+  settings,
+  rootRef,
+  header,
+  headActions,
+  onCommit,
+  snap,
+  daemon,
+}: QuotaViewProps) {
+  const { snapshot, live, loading, error, refresh } = snap;
 
   const [pendingAccount, setPendingAccount] = useState<number | null>(null);
   const [switchError, setSwitchError] = useState<SwitchErrorState | null>(null);
@@ -115,6 +168,11 @@ export default function QuotaDetails({ settings, rootRef, header }: QuotaDetails
   const { activeSamples } = useBurnSamples(accounts, snapshot);
   const warningTarget =
     phase?.kind === "warning" ? accounts.find((account) => account.number === phase.to) ?? null : null;
+
+  // Every commit, before paint and while hidden: the window follows the content.
+  useLayoutEffect(() => {
+    onCommit?.();
+  });
 
   const handleSwitch = useCallback(
     (accountNumber: number) => {
@@ -217,7 +275,7 @@ export default function QuotaDetails({ settings, rootRef, header }: QuotaDetails
   return (
     <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
     <div className="pop" ref={rootRef}>
-      {header}
+      {headActions ? null : header}
       {!live && <SampleDataBanner />}
 
       {phase?.kind === "warning" && (
@@ -263,6 +321,7 @@ export default function QuotaDetails({ settings, rootRef, header }: QuotaDetails
           <span className={`pill ${urgent ? "danger" : "on"}`}>
             {urgent && activeUtil != null ? `${Math.round(activeUtil)}%` : "active"}
           </span>
+          {headActions}
         </div>
         <div className="pop-win">
           {/* No rate-limit windows exist on an enterprise plan, so the cap it is

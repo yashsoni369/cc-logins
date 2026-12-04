@@ -59,7 +59,9 @@ export default function PopoverPanel() {
       await win.setSize(new LogicalSize(width, height));
     })();
   }, []);
-  useSizeToContent(rootRef, { width: POPOVER_WIDTH, onSize: resizeWindow });
+  // `QuotaDetails` owns the content and its own state: it calls `measure` after
+  // each of its commits, which this component's own layout effect cannot see.
+  const { measure } = useSizeToContent(rootRef, { width: POPOVER_WIDTH, onSize: resizeWindow });
 
-  return <QuotaDetails settings={settings} rootRef={rootRef} />;
+  return <QuotaDetails settings={settings} rootRef={rootRef} onCommit={measure} />;
 }

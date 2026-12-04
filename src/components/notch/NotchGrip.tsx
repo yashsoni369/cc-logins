@@ -54,13 +54,18 @@ export interface NotchGripProps {
   onDraggingChange?: (dragging: boolean) => void;
   /** Called with the offset each move, nudge or drag end reached. */
   onOffsetChange?: (offset: number) => void;
+  /**
+   * Called once the backend has answered the end of a drag (saved or failed),
+   * and never before: only then may the panel resize the window again.
+   */
+  onDragSettled?: () => void;
 }
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-export default function NotchGrip({ offset, onDraggingChange, onOffsetChange }: NotchGripProps) {
+export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, onDragSettled }: NotchGripProps) {
   const [reached, setReached] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -68,8 +73,8 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange }: 
   const frame = useRef<number | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draggingRef = useRef(false);
-  const callbacks = useRef({ onDraggingChange, onOffsetChange });
-  callbacks.current = { onDraggingChange, onOffsetChange };
+  const callbacks = useRef({ onDraggingChange, onOffsetChange, onDragSettled });
+  callbacks.current = { onDraggingChange, onOffsetChange, onDragSettled };
 
   // A new offset from the backend (status event) replaces what a move reached.
   useEffect(() => {
@@ -111,6 +116,7 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange }: 
       }
       void enqueue(() => notchDragEnd()).then((status) => {
         if (status && typeof status.offset === "number") report(status.offset);
+        callbacks.current.onDragSettled?.();
       });
       setDragging(false);
       callbacks.current.onDraggingChange?.(false);

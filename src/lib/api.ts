@@ -306,13 +306,24 @@ export async function onNotchStatus(handler: (status: NotchStatus) => void): Pro
 }
 
 /**
- * Subscribes to `notch://pointer`: the pointer entered or left the notch. Sent
- * on macOS only, where a window of an inactive app gets no hover events.
+ * Subscribes to `notch://pointer`: the pointer entered or left the notch, or
+ * moved on or off its grip. Sent on macOS only, where a window of an inactive
+ * app gets no hover events.
  */
 export async function onNotchPointer(handler: (pointer: NotchPointer) => void): Promise<Unlisten> {
   if (!hasBackend()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<NotchPointer>("notch://pointer", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://menu-closed`: the native notch menu is gone (an item
+ * was chosen or it was dismissed). No payload. No-op without a backend.
+ */
+export async function onNotchMenuClosed(handler: () => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<null>("notch://menu-closed", () => handler());
 }
 
 /**
@@ -727,6 +738,8 @@ export async function getDaemonStatus(): Promise<Sourced<DaemonStatus>> {
 /** Payload of `notch://pointer`. */
 export interface NotchPointer {
   inside: boolean;
+  /** Inside, and within the bottom 14 logical px of the window: the drag grip. */
+  overGrip: boolean;
 }
 
 /** Payload of `app://navigate`. */
@@ -792,11 +805,23 @@ export async function notchCommitOffset(): Promise<NotchStatus> {
 
 /**
  * Open the native notch menu at a point in the notch window (logical px), or
- * under the ⋯ button when no point is given.
+ * at the cursor when no point is given. The backend emits `notch://menu-closed`
+ * once the menu is gone.
  */
 export async function notchShowMenu(x?: number, y?: number): Promise<void> {
   if (!hasBackend()) return;
   await call<void>("notch_show_menu", { x, y });
+}
+
+/**
+ * Tell the backend the notch's interactive UI has mounted. Until it hears
+ * this, the backend keeps the tray icon: a transparent window that never drew
+ * anything must not be the only way into the app. Call once per page load.
+ * A no-op without a backend.
+ */
+export async function notchReady(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("notch_ready");
 }
 
 /** Show the main window, on a given screen if asked. */

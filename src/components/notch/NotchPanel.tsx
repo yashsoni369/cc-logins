@@ -5,8 +5,9 @@
  * - peek (248 px): what a hover shows, a read-only glance with names and reset
  *   times. Its rows are not buttons, so a stray mouse pass can never switch
  *   accounts.
- * - expanded (364 px): the popover's content (`QuotaDetails`) under a head with
- *   the way out to the main window and the menu.
+ * - expanded (364 px): the popover's content (`QuotaView`, fed with this
+ *   panel's own snapshot) under a head with the way out to the main window and
+ *   the menu.
  *
  * Which size the window has is decided here and reported to the backend with
  * the measured content height (`useSizeToContent` -> `notchSetMode`); the
@@ -16,11 +17,22 @@
  * What it deliberately does not do: poll (the backend's poller pushes
  * snapshots), check for updates or send notifications (the main window owns
  * those), or refresh usage except from the Refresh button in the expanded view.
+ * Opening and closing it asks for no snapshot: the one it holds is passed down.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 
-import QuotaDetails, { SampleDataBanner } from "@/components/QuotaDetails";
+import { QuotaView, SampleDataBanner } from "@/components/QuotaDetails";
 import UsageRing from "@/components/UsageRing";
 import PlanBadge from "@/components/PlanBadge";
 import NotchGrip from "@/components/notch/NotchGrip";
@@ -29,14 +41,17 @@ import {
   getNotchStatus,
   hasBackend,
   IpcError,
+  notchReady,
   notchSetMode,
   notchShowMenu,
+  onNotchMenuClosed,
   onNotchPointer,
   onNotchStatus,
   openMain,
   switchAccount,
 } from "@/lib/api";
 import { DisplayModeProvider } from "@/lib/displayMode";
+import { useNotchMaxHeight } from "@/lib/notchLayout";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
 import { slotAccounts } from "@/lib/notchSlots";
 import { formatCountdown } from "@/lib/time";
@@ -132,20 +147,24 @@ function pointerOnGrip(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".ngrip") !== null;
 }
 
-/** Ticks once a second, and only while `active` (the daemon's warning countdown). */
-function useSecondTicker(active: boolean): number {
+/**
+ * The clock the countdowns read.
+ *
+ * Every second while a warning counts down. Otherwise only while the peek is
+ * open, once a minute: the peek is the one view here that shows reset times
+ * from it, and those have minute resolution. It is read fresh, before paint,
+ * the moment either starts, so a peek opened long after launch never counts
+ * from the app's start. At rest nothing ticks (P-1).
+ */
+function useNotchClock(everySecond: boolean, peekOpen: boolean): number {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
+  const running = everySecond || peekOpen;
+  useLayoutEffect(() => {
+    if (!running) return;
     setNow(Date.now());
-    let timer: Timer;
-    const tick = () => {
-      setNow(Date.now());
-      timer = setTimeout(tick, 1000);
-    };
-    timer = setTimeout(tick, 1000);
-    return () => clearTimeout(timer);
-  }, [active]);
+    const timer = setInterval(() => setNow(Date.now()), everySecond ? 1000 : 60_000);
+    return () => clearInterval(timer);
+  }, [running, everySecond]);
   return now;
 }
 
@@ -521,7 +540,16 @@ export default function NotchPanel() {
   const insideRef = useRef(false);
   const draggingRef = useRef(false);
   const menuHoldRef = useRef(false);
+  // The window lost focus while the native menu was up: that blur was ignored, and is owed.
+  const blurredInMenuRef = useRef(false);
   const autoPeekRef = useRef(false);
+  // From the first touch of the grip until the backend has ended the drag, the
+  // window keeps its size: a resize now would move it under the cursor (M2).
+  // What was asked for meanwhile waits here, the last request of each kind.
+  const holdLayoutRef = useRef(false);
+  const pendingModeRef = useRef<NotchMode | null>(null);
+  const pendingHeightRef = useRef<number | null>(null);
+  const readySent = useRef(false);
   // Set when the user folded the notch with the pointer still on it: no new peek until it leaves.
   const noPeekUntilLeaveRef = useRef(false);
   const sizeCalls = useRef(0);
@@ -529,6 +557,10 @@ export default function NotchPanel() {
   const collapseTimer = useRef<Timer | null>(null);
 
   const setMode = useCallback((next: NotchMode) => {
+    if (holdLayoutRef.current) {
+      pendingModeRef.current = next;
+      return;
+    }
     modeRef.current = next;
     setModeState(next);
   }, []);
@@ -564,9 +596,14 @@ export default function NotchPanel() {
   const failed = !loading && !empty && snap.snapshot === null;
   const failedMessage = failed ? (snap.error?.message ?? "Can't load accounts.") : null;
   const warning = phase?.kind === "warning" ? phase : null;
-  const now = useSecondTicker(warning !== null);
+  const now = useNotchClock(warning !== null, mode === "peek");
   const secondsLeft = warning ? Math.max(0, Math.ceil((Date.parse(warning.deadline) - now) / 1000)) : null;
   const shape: NotchShape = sampleShape ?? status?.shape ?? "curved";
+  const maxHeight = useNotchMaxHeight();
+  const rootStyle = useMemo<CSSProperties | undefined>(
+    () => (maxHeight === null ? undefined : ({ "--notch-max-h": `${maxHeight}px` } as CSSProperties)),
+    [maxHeight],
+  );
 
   // ── mode changes ──
 
@@ -649,6 +686,8 @@ export default function NotchPanel() {
     }
     if (autoPeekRef.current) {
       autoPeekRef.current = false;
+      // The warning is over before a drag let its peek open: there is nothing to open.
+      if (pendingModeRef.current === "peek") pendingModeRef.current = null;
       if (modeRef.current === "peek" && !insideRef.current && !menuHoldRef.current) setMode("collapsed");
     }
   }, [warningKind, setMode]);
@@ -668,6 +707,25 @@ export default function NotchPanel() {
     [],
   );
 
+  /**
+   * The native menu is gone (chosen or dismissed). Nothing else says so: after
+   * Esc the window may get no focus or pointer event at all, which used to
+   * leave the hold set, the notch expanded or peeking with nothing to end it.
+   * Settle what the hold put off: a blur that was ignored, a pointer that left.
+   */
+  const menuClosed = useCallback(() => {
+    const blurred = blurredInMenuRef.current;
+    blurredInMenuRef.current = false;
+    // A focus or pointer event already ended the hold and did its own reconciling.
+    if (!menuHoldRef.current) return;
+    releaseMenuHold();
+    if (modeRef.current === "expanded") {
+      if (blurred) collapse();
+    } else if (modeRef.current === "peek" && !insideRef.current && !autoPeekRef.current) {
+      scheduleCollapse();
+    }
+  }, [releaseMenuHold, collapse, scheduleCollapse]);
+
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     showMenu(event.clientX, event.clientY);
@@ -679,10 +737,15 @@ export default function NotchPanel() {
     () => {
       // In a plain browser (sample data) the page loses focus all the time, and
       // a scenario would fold itself away: only the app's window folds on blur.
-      if (!hasBackend() || menuHoldRef.current) return;
+      if (!hasBackend()) return;
+      if (menuHoldRef.current) {
+        blurredInMenuRef.current = true;
+        return;
+      }
       if (modeRef.current === "expanded") collapse();
     },
     () => {
+      blurredInMenuRef.current = false;
       if (!menuHoldRef.current) return;
       releaseMenuHold();
       if (!insideRef.current && modeRef.current === "peek" && !autoPeekRef.current) scheduleCollapse();
@@ -726,32 +789,66 @@ export default function NotchPanel() {
     );
     // macOS only: a window of an inactive app gets no hover events of its own.
     listen(() =>
-      onNotchPointer(({ inside }) => {
+      onNotchPointer(({ inside, overGrip }) => {
         if (!active) return;
-        if (inside) pointerEnter(false);
+        // The grip never opens the peek, here as in the DOM events (M4).
+        if (inside) pointerEnter(overGrip === true);
         else pointerLeave();
+      }),
+    );
+    listen(() =>
+      onNotchMenuClosed(() => {
+        if (active) menuClosed();
       }),
     );
     return () => {
       active = false;
       offs.forEach((off) => off());
     };
-  }, [scenario, setMode, pointerEnter, pointerLeave]);
+  }, [scenario, setMode, pointerEnter, pointerLeave, menuClosed]);
+
+  // The interactive UI is up: tell the backend, which keeps the tray icon until
+  // it hears this. Once per page load, however often this component renders.
+  useEffect(() => {
+    if (readySent.current) return;
+    readySent.current = true;
+    notchReady().catch(() => undefined);
+  }, []);
 
   // ── size ──
 
+  const sendSize = useCallback((size: NotchMode, height: number) => {
+    sizeCalls.current += 1;
+    notchSetMode(size, height)
+      .catch(() => undefined)
+      .finally(() => {
+        sizeCalls.current -= 1;
+      });
+  }, []);
   const reportSize = useCallback(
     ({ height }: { width: number; height: number }) => {
-      sizeCalls.current += 1;
-      notchSetMode(mode, height)
-        .catch(() => undefined)
-        .finally(() => {
-          sizeCalls.current -= 1;
-        });
+      if (holdLayoutRef.current) {
+        pendingHeightRef.current = height;
+        return;
+      }
+      pendingHeightRef.current = null;
+      sendSize(mode, height);
     },
-    [mode],
+    [mode, sendSize],
   );
-  useSizeToContent(rootRef, { width: WIDTH[mode], onSize: reportSize });
+  const { measure } = useSizeToContent(rootRef, { width: WIDTH[mode], onSize: reportSize });
+
+  /** The backend has ended the drag and saved the position: let the held layout through. */
+  const settleLayout = useCallback(() => {
+    holdLayoutRef.current = false;
+    const nextMode = pendingModeRef.current;
+    const height = pendingHeightRef.current;
+    pendingModeRef.current = null;
+    pendingHeightRef.current = null;
+    // A new mode re-renders, and the render reports its own size.
+    if (nextMode !== null && nextMode !== modeRef.current) setMode(nextMode);
+    else if (height !== null) sendSize(modeRef.current, height);
+  }, [setMode, sendSize]);
 
   // A keyboard opens the expanded view: put focus inside it, so Tab starts at the head.
   useEffect(() => {
@@ -799,6 +896,7 @@ export default function NotchPanel() {
   };
 
   const grabbed = (isDragging: boolean) => {
+    if (isDragging) holdLayoutRef.current = true;
     draggingRef.current = isDragging;
     setDragging(isDragging);
     if (isDragging) {
@@ -810,6 +908,13 @@ export default function NotchPanel() {
   };
 
   const hover = (event: { target: EventTarget | null }) => pointerEnter(pointerOnGrip(event.target));
+
+  const headProps = {
+    menuOpen,
+    onOpenMain: openMainWindow,
+    onMenu: (anchor?: { x: number; y: number }) => showMenu(anchor?.x, anchor?.y),
+    onCollapse: collapse,
+  };
 
   return (
     <>
@@ -823,6 +928,7 @@ export default function NotchPanel() {
         ref={rootRef}
         data-mode={mode}
         data-shape={shape}
+        style={rootStyle}
         onPointerEnter={hover}
         onPointerOver={hover}
         onPointerMove={hover}
@@ -867,21 +973,18 @@ export default function NotchPanel() {
           {mode === "expanded" && (
             <div className="notch-exp" ref={expandedRef} tabIndex={-1} onKeyDown={onExpandedKeyDown}>
               <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
-                <QuotaDetails
+                <QuotaView
                   settings={settings}
-                  header={
-                    <NotchHead
-                      menuOpen={menuOpen}
-                      onOpenMain={openMainWindow}
-                      onMenu={() => showMenu()}
-                      onCollapse={collapse}
-                    />
-                  }
+                  snap={snap}
+                  daemon={daemon}
+                  onCommit={measure}
+                  header={<NotchHead variant="bar" {...headProps} />}
+                  headActions={<NotchHead variant="inline" {...headProps} />}
                 />
               </DisplayModeProvider>
             </div>
           )}
-          <NotchGrip offset={status?.offset ?? null} onDraggingChange={grabbed} />
+          <NotchGrip offset={status?.offset ?? null} onDraggingChange={grabbed} onDragSettled={settleLayout} />
         </div>
         <span className="notch-shoulder is-bottom" aria-hidden="true" />
       </div>

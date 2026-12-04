@@ -166,19 +166,23 @@ running before trusting it with your tokens.** Building from source remains the 
 A narrow dock on the right edge of your primary screen. It has three sizes:
 
 - **Collapsed** — a column of small usage rings, one per account, with a dot on the active one. It
-  shows up to five accounts; the rest are counted as "+N". The active account and any account at 75%
-  or more are always kept. An account with no reading shows `··`, never 0.
+  shows up to five accounts; the rest are counted as "+N". When there are more than five, accounts
+  held out of auto-switch rotation are dropped first; then the active account is kept, then
+  accounts at 90% or more, then 75% or more, then the rest by account number. If more accounts
+  than slots are over 90%, the active one and the lowest-numbered of them are kept, so not every
+  high-usage account is guaranteed a ring. An account with no reading shows `··`, never 0.
 - **Peek** — rest the pointer on it for a moment and it widens into a read-only glance: names, the
-  binding usage figure and when it resets. Nothing in it switches accounts. While auto-switch has
-  a switch armed, it opens by itself with the countdown, **Switch now** and **Hold 1h**.
+  binding usage figure and when it resets. Resting the pointer on it never switches accounts. While
+  auto-switch has a switch armed, it opens by itself with the countdown and two buttons, **Switch
+  now** (which does switch) and **Hold 1h**.
 - **Expanded** — click it. It shows what the tray popover shows: the active account, the others as
   Switch rows, the Off / On / Hold 1h control and Refresh. **Esc**, the collapse button or clicking
   elsewhere folds it back to collapsed; it never hides itself.
 
 A grip along the bottom edge drags it up and down (it stays on the right edge, inside the work
 area); with the grip focused, the arrow keys, Page Up/Down, Home and End move it. The position is
-saved as a fraction of the screen height, so it stays on screen if the resolution changes; if it
-can't be placed on the primary screen it goes back to the centre. On Linux the notch is a plain
+saved as a fraction of the distance it can travel along the edge, so it stays on screen if the
+resolution changes; if it can't be placed on the primary screen it goes back to the centre. On Linux the notch is a plain
 opaque rectangle rather than a curved, transparent one.
 
 ### Menu, and how to quit
@@ -190,7 +194,8 @@ Logins** or from the Ctrl/Cmd+K command palette. Closing the main window does no
 ### The tray icon while the notch is on
 
 The tray icon (the menu-bar icon on macOS) is hidden **only** when the notch is switched on in
-Settings, supported on your system, and confirmed to be on screen. In every other case the tray icon
+Settings, supported on your system, confirmed to be on screen, and its page has reported that it is
+ready (if that takes more than about five seconds, the tray icon stays). In every other case the tray icon
 stays or comes back, and the popover works as it always did:
 
 - **Settings → Display → Show the notch** is off, or you chose **Hide notch** from the menu. Turning
@@ -200,7 +205,8 @@ stays or comes back, and the popover works as it always did:
   re-checks about every 30 seconds, and after two failed checks in a row hides the notch and brings
   the tray icon back. Settings says "Couldn't show the notch; using the tray icon."
 
-On macOS the Dock icon is shown only while the main window is open.
+While the notch is showing on macOS, the Dock icon is shown only while the main window is open; in
+every other case it is shown as before.
 
 ### If you can't find it
 
