@@ -437,7 +437,11 @@ mod tests {
 
     #[test]
     fn gdk_backend_x11_overrules_a_wayland_session() {
-        assert!(!wayland_from_env(Some("wayland"), Some("wayland-0"), Some("x11")));
+        assert!(!wayland_from_env(
+            Some("wayland"),
+            Some("wayland-0"),
+            Some("x11")
+        ));
         assert!(!wayland_from_env(Some("wayland"), None, Some(" X11 ")));
         assert!(!wayland_from_env(Some("wayland"), None, Some("x11,")));
     }
@@ -447,7 +451,11 @@ mod tests {
         // GDK tries X11 first but may fall back to Wayland, and the
         // environment cannot say which one it ended up on.
         assert!(wayland_from_env(Some("wayland"), None, Some("x11,wayland")));
-        assert!(wayland_from_env(Some("wayland"), None, Some(" x11 , wayland ")));
+        assert!(wayland_from_env(
+            Some("wayland"),
+            None,
+            Some(" x11 , wayland ")
+        ));
         assert!(wayland_from_env(None, Some("wayland-0"), Some("x11,*")));
         assert!(wayland_from_env(Some("wayland"), None, Some("*,x11")));
     }

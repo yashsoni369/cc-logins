@@ -556,7 +556,10 @@ fn hide_notch(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    match state.settings.set_notch(Some(false), None, chrono::Utc::now()) {
+    match state
+        .settings
+        .set_notch(Some(false), None, chrono::Utc::now())
+    {
         Ok(snapshot) => {
             if let Err(error) = app.emit(SETTINGS_UPDATED_EVENT, snapshot) {
                 log::warn!("entry points: could not announce the hidden notch: {error}");

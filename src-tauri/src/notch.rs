@@ -713,9 +713,9 @@ impl NotchState {
     /// and gets [`READY_DEADLINE`] from the show to answer.
     fn ran_out_before_show(&self) -> bool {
         match (self.shown_at, self.last_beat.or(self.shown_at)) {
-            (Some(shown), Some(alive)) => {
-                alive.checked_add(HB_TIMEOUT).is_some_and(|end| shown >= end)
-            }
+            (Some(shown), Some(alive)) => alive
+                .checked_add(HB_TIMEOUT)
+                .is_some_and(|end| shown >= end),
             _ => false,
         }
     }
@@ -724,7 +724,8 @@ impl NotchState {
         if !self.ready {
             return readiness_after(
                 false,
-                self.waiting_since.map(|since| now.saturating_duration_since(since)),
+                self.waiting_since
+                    .map(|since| now.saturating_duration_since(since)),
             );
         }
         let Some(age) = self.beat_age(now) else {
@@ -737,7 +738,9 @@ impl NotchState {
         if self.ran_out_before_show() {
             // Shown again after a long silence: only a new beat can confirm it,
             // and it has the five seconds of a first show to send one.
-            let waited = self.shown_at.map(|shown| now.saturating_duration_since(shown));
+            let waited = self
+                .shown_at
+                .map(|shown| now.saturating_duration_since(shown));
             return readiness_after(false, waited);
         }
         // The beats stopped while the window was up.
@@ -1091,7 +1094,13 @@ fn clear_saved_offset(app: &AppHandle) {
     let Some(app_state) = app.try_state::<AppState>() else {
         return;
     };
-    if app_state.settings.snapshot().settings.notch_offset.is_none() {
+    if app_state
+        .settings
+        .snapshot()
+        .settings
+        .notch_offset
+        .is_none()
+    {
         return;
     }
     match app_state
@@ -1860,15 +1869,33 @@ mod tests {
         assert!(!on(766.0));
         // A bad scale reads as 1.
         let small = rect(0, 418, 44, 204);
-        assert!(over_drawn_grip(NotchShape::Curved, small, f64::NAN, 10.0, 600.0));
+        assert!(over_drawn_grip(
+            NotchShape::Curved,
+            small,
+            f64::NAN,
+            10.0,
+            600.0
+        ));
     }
 
     #[test]
     fn a_pointer_outside_the_window_is_never_over_the_drawn_grip() {
         let window = rect(1876, 418, 44, 204);
 
-        assert!(!over_drawn_grip(NotchShape::Curved, window, 1.0, 1800.0, 600.0));
-        assert!(!over_drawn_grip(NotchShape::Curved, window, 1.0, 1890.0, 700.0));
+        assert!(!over_drawn_grip(
+            NotchShape::Curved,
+            window,
+            1.0,
+            1800.0,
+            600.0
+        ));
+        assert!(!over_drawn_grip(
+            NotchShape::Curved,
+            window,
+            1.0,
+            1890.0,
+            700.0
+        ));
     }
 
     #[test]
@@ -2118,23 +2145,9 @@ mod tests {
     fn a_notch_as_tall_as_its_window_reads_the_pointer_as_before() {
         let window = rect(1856, 100, 64, 204);
         for y in [100.0, 150.0, 250.0, 279.0, 288.0, 300.0] {
-            let old = read_pointer_in_shell(
-                NotchShape::Curved,
-                window,
-                FHD,
-                1.0,
-                1890.0,
-                y,
-            );
-            let new = read_pointer_over_content(
-                NotchShape::Curved,
-                window,
-                204.0,
-                FHD,
-                1.0,
-                1890.0,
-                y,
-            );
+            let old = read_pointer_in_shell(NotchShape::Curved, window, FHD, 1.0, 1890.0, y);
+            let new =
+                read_pointer_over_content(NotchShape::Curved, window, 204.0, FHD, 1.0, 1890.0, y);
             assert_eq!(new, old, "at y {y}");
         }
     }
