@@ -338,7 +338,7 @@ function CollapsedView({
         );
       })}
       {overflow > 0 && (
-        <span className="nrow" title={`${overflow} more account${overflow === 1 ? "" : "s"}`}>
+        <span className="nrow nrow-more" title={`${overflow} more account${overflow === 1 ? "" : "s"}`}>
           <span className="mark" />
           <span className="nmore">+{overflow}</span>
         </span>

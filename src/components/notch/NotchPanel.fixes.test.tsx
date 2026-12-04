@@ -814,6 +814,24 @@ describe("NotchPanel after review round 1", () => {
       });
     });
 
+    describe("the +N tile (U1)", () => {
+      it("is the sticky row when accounts do not fit, and absent when they do", async () => {
+        mocks.snapshot = snapshotOf(Array.from({ length: 7 }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
+        await mount();
+
+        const more = root().querySelector(".nrow-more");
+        expect(more).not.toBeNull();
+        expect(within(more as HTMLElement).getByText("+3")).toBeInTheDocument();
+        expect(root().querySelectorAll(".nrow-more")).toHaveLength(1);
+      });
+
+      it("is not there for a notch whose accounts all fit", async () => {
+        await mount();
+
+        expect(root().querySelector(".nrow-more")).toBeNull();
+      });
+    });
+
     describe("what ends a menu's hold (R5)", () => {
       /** A menu is up and a switch warning arrives: the peek it opens is put off. */
       async function menuWithAWaitingPeek() {

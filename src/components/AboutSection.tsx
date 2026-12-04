@@ -221,7 +221,7 @@ export default function AboutSection({
           <div className="v">
             <button
               type="button"
-              className="btn"
+              className="btn about-btn"
               onClick={() => {
                 setQuitError(null);
                 quitApp().catch(() =>

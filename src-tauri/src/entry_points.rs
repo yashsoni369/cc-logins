@@ -722,9 +722,9 @@ mod tests {
     async fn the_deadline_task_wakes_on_a_reload_and_gives_up_after_five_seconds() {
         let wake = Notify::new();
         let started = tokio::time::Instant::now();
-        // The page was last heard from 10 s ago: 80 s of sleep are left.
+        // The page just beat: the task sleeps for the whole 90 s.
         let page = std::sync::Mutex::new(Page {
-            beat: started - Duration::from_secs(10),
+            beat: started,
             reloaded: None,
         });
 

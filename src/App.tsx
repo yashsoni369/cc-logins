@@ -553,14 +553,16 @@ function AppContent() {
         },
       });
     }
-    if (hasBackend()) {
+    // With no account there is no usage to refresh and nobody to hold or switch
+    // off for: the first-run and retry shells do not offer these (U3).
+    if (hasBackend() && hasAccounts) {
       list.push({ id: "refresh", group: "Actions", label: "Refresh usage now", run: () => void refreshSnapshot().catch(() => {}) });
     }
     if (phaseKind === "disabled") {
       list.push({ id: "auto-on", group: "Actions", label: "Turn auto-switch on", run: () => setAutoSwitch(true) });
     } else if (phaseKind === "paused") {
       list.push({ id: "auto-resume", group: "Actions", label: "Resume auto-switch", run: () => void settings.resume().catch(() => {}) });
-    } else if (phaseKind) {
+    } else if (phaseKind && hasAccounts) {
       list.push({ id: "auto-hold", group: "Actions", label: "Hold auto-switch for 1 hour", run: () => void settings.snooze(3600).catch(() => {}) });
       list.push({ id: "auto-off", group: "Actions", label: "Turn auto-switch off", run: () => setAutoSwitch(false) });
     }

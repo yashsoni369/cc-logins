@@ -37,6 +37,15 @@ A breaking change to any of those bumps the minor version, since major is pinned
   existing install) and `notchOffset`. Saving the notch's position does not cancel an armed
   auto-switch.
 - Settings: the open-at-login description no longer mentions the tray.
+- The notch: a notch shown again after a long hide keeps the tray icon until its page reports in
+  again; a page reload while it is up gets its five seconds at once; the macOS grip zone follows the
+  drawn grip of a short notch (one ring, or the first-run "+"), which now reports its real height; the
+  menu's end is matched to the menu it belongs to (an additive `x-notch-menu-request` header and a
+  `notch://menu-closed` payload of the request's number, `null` as before when none was sent); numbers
+  of held-out accounts keep 4.5:1 contrast in the danger and caution colours; a list of rings that
+  scrolls on a short screen shows a fade at the edge it continues past, with "+N" kept whole; About's
+  buttons are as wide as their label; the palette hides *Refresh usage now* and the auto-switch hold
+  and off actions while there is no account.
 
 ### Notes
 
