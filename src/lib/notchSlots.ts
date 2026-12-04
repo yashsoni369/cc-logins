@@ -22,7 +22,11 @@ function rank(account: Account, activeNumber: number | null): number {
   return 3;
 }
 
-/** Rows the collapsed notch has room for: 14 px grip + 5 x 38 px = 204 px (`DEFAULT_CONTENT_HEIGHT` in notch.rs). */
+/**
+ * Rows the collapsed notch has room for. (`DEFAULT_CONTENT_HEIGHT` in notch.rs,
+ * 14 px grip + 5 x 38 px = 204 px, is only the height the window starts with,
+ * before the page has measured itself; five rows render about 246 px tall.)
+ */
 export const NOTCH_ROWS = 5;
 
 /**

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { hasBackend } from "@/lib/api";
 
-/** Never shrink a window below this, so a bad measurement can't leave an invisible sliver. */
+/**
+ * Never shrink a window below this, so a bad measurement can't leave an
+ * invisible sliver. A window whose content is legitimately shorter (the
+ * notch's single ring) passes its own, lower `minHeight`.
+ */
 const MIN_HEIGHT = 120;
 
 export interface SizeToContentOptions {
@@ -10,6 +14,8 @@ export interface SizeToContentOptions {
   width: number;
   /** Called with the window size to apply whenever the content size changes. */
   onSize: (size: { width: number; height: number }) => void;
+  /** The smallest height to report, in logical px. Defaults to 120. */
+  minHeight?: number;
 }
 
 /**
@@ -40,15 +46,15 @@ export interface SizeToContentOptions {
  */
 export function useSizeToContent(
   ref: { current: HTMLDivElement | null },
-  { width, onSize }: SizeToContentOptions,
+  { width, onSize, minHeight = MIN_HEIGHT }: SizeToContentOptions,
 ): { measure: () => void } {
   const applied = useRef("");
-  const latest = useRef({ width, onSize });
-  latest.current = { width, onSize };
+  const latest = useRef({ width, onSize, minHeight });
+  latest.current = { width, onSize, minHeight };
   const observed = useRef<{ node: Element; observer: ResizeObserver } | null>(null);
 
   const apply = useCallback((height: number) => {
-    const next = Math.max(MIN_HEIGHT, Math.ceil(height));
+    const next = Math.max(latest.current.minHeight, Math.ceil(height));
     const key = `${latest.current.width}x${next}`;
     if (key === applied.current) return;
     applied.current = key;

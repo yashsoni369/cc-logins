@@ -78,7 +78,12 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   },
 }));
 
-import NotchPanel, { COLLAPSE_DELAY_MS, NOTCH_HEARTBEAT_MS, PEEK_DELAY_MS } from "@/components/notch/NotchPanel";
+import NotchPanel, {
+  COLLAPSE_DELAY_MS,
+  NOTCH_HEARTBEAT_MS,
+  NOTCH_MIN_HEIGHT,
+  PEEK_DELAY_MS,
+} from "@/components/notch/NotchPanel";
 
 const settingsFixture: Settings = {
   autoSwitchEnabled: true,
@@ -734,6 +739,145 @@ describe("NotchPanel after review round 1", () => {
 
       expect(collapse).toBeGreaterThanOrEqual(0);
       expect(collapse).toBeLessThan(firstRow);
+    });
+  });
+
+  describe("fix round 4 (R3, R4, R5)", () => {
+    /** The notch is as tall as the test says. */
+    function measuredHeight(height: number) {
+      return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const h = this.classList.contains("notch") ? height : 0;
+        return { x: 0, y: 0, top: 0, left: 0, right: 44, bottom: h, width: 44, height: h, toJSON: () => ({}) };
+      });
+    }
+
+    function pageIs(state: "visible" | "hidden") {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+
+    describe("a shown page answers at once (R3)", () => {
+      it("beats when the page becomes visible, without waiting for the next tick", async () => {
+        await mount();
+        expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+
+        act(() => pageIs("visible"));
+
+        expect(mocks.notchReady).toHaveBeenCalledTimes(2);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+      });
+
+      it("does not beat when the page goes hidden", async () => {
+        await mount();
+
+        act(() => pageIs("hidden"));
+
+        expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+      });
+
+      it("stops listening when it unmounts", async () => {
+        const view = await mount();
+        view.unmount();
+
+        act(() => pageIs("visible"));
+
+        expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("a short notch reports its real height (R4)", () => {
+      it("reports one ring at 52 px, not at the popover's 120 px floor", async () => {
+        measuredHeight(52);
+        mocks.snapshot = snapshotOf([account(1, "naim", 61)]);
+
+        await mount();
+
+        expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 52);
+      });
+
+      it("reports the first run's lone plus at 52 px", async () => {
+        measuredHeight(52);
+        mocks.snapshot = snapshotOf([]);
+
+        await mount();
+
+        expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 52);
+      });
+
+      it("still never reports a sliver for a bad measurement", async () => {
+        measuredHeight(0);
+
+        await mount();
+
+        expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", NOTCH_MIN_HEIGHT);
+        expect(NOTCH_MIN_HEIGHT).toBe(40);
+      });
+    });
+
+    describe("what ends a menu's hold (R5)", () => {
+      /** A menu is up and a switch warning arrives: the peek it opens is put off. */
+      async function menuWithAWaitingPeek() {
+        const view = await mount();
+        mocks.notchSetMode.mockClear();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+        expect(mode()).toBe("collapsed");
+        return view;
+      }
+
+      it("is not ended by a pointer sample from the native watch, whichever way it says", async () => {
+        await menuWithAWaitingPeek();
+
+        act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+        act(() => mocks.pointer?.({ inside: false, overGrip: false }));
+        act(() => mocks.pointer?.({ inside: true, overGrip: true }));
+
+        expect(mode()).toBe("collapsed");
+        expect(mocks.notchSetMode).not.toHaveBeenCalled();
+      });
+
+      it("is ended by the current menu's own close, which then lets the waiting peek through", async () => {
+        await menuWithAWaitingPeek();
+        act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+
+        act(() => mocks.menuClosed?.());
+
+        expect(mode()).toBe("peek");
+        expect(mocks.notchSetMode).toHaveBeenLastCalledWith("peek", expect.any(Number));
+      });
+
+      it("is ended by the current menu failing to open, as before", async () => {
+        let fail: (reason: Error) => void = () => {};
+        mocks.notchShowMenu.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+        const view = await mount();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+        act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+        expect(mode()).toBe("collapsed");
+
+        await act(async () => fail(new Error("no menu")));
+
+        expect(mode()).toBe("peek");
+      });
+
+      it("is not ended by an earlier menu's rejection when the next menu is up", async () => {
+        let failFirst: (reason: Error) => void = () => {};
+        mocks.notchShowMenu.mockImplementationOnce(() => new Promise((_resolve, reject) => (failFirst = reject)));
+        const view = await mount();
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
+        fireEvent.pointerDown(root());
+        fireEvent.contextMenu(root(), { clientX: 6, clientY: 6 });
+        mocks.status = warning();
+        view.rerender(<NotchPanel />);
+
+        await act(async () => failFirst(new Error("late")));
+        act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+
+        expect(mode()).toBe("collapsed");
+        expect(mocks.notchSetMode).not.toHaveBeenCalledWith("peek", expect.anything());
+      });
     });
   });
 });
