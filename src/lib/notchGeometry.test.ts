@@ -95,3 +95,40 @@ describe("the collapsed notch on a short work area (M3)", () => {
     expect(rule(".notch .notch-shell")).toMatch(/overflow:\s*hidden/);
   });
 });
+
+describe("the notch's own colours (F5 follow-up)", () => {
+  const light = "oklch(0.520 0.130 88)";
+
+  /** The declarations of every rule with exactly this selector, joined. */
+  function allRules(selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return Array.from(css.matchAll(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g")))
+      .map((match) => match[1])
+      .join("\n");
+  }
+
+  it("darkens the plan badge in the light theme, inside the notch only", () => {
+    expect(css).toContain(`@media (prefers-color-scheme: light) {\n  .notch {\n    --plan-badge: ${light};`);
+    expect(allRules(':root[data-theme="light"] .notch')).toContain(`--plan-badge: ${light}`);
+    // A forced dark theme beats a light system theme.
+    expect(allRules(':root[data-theme="dark"] .notch')).toContain("--plan-badge: oklch(0.800 0.150 95)");
+    // Every override sits under .notch: no bare :root or global rule sets it here.
+    const sets = css.split("\n").filter((line) => line.includes("--plan-badge:"));
+    expect(sets).toHaveLength(3);
+  });
+
+  it("leaves the global plan-badge colour alone", () => {
+    const tokens = read("../styles/tokens.css");
+
+    expect(tokens).toContain("--plan-badge: oklch(0.560 0.130 88);");
+    expect(tokens).not.toContain(light);
+    expect(read("../styles/app.css")).not.toContain(light);
+  });
+
+  it("raises the off accounts' rings from 0.45 to 0.62", () => {
+    const off = rule(".notch .nrow.is-off");
+
+    expect(off).toMatch(/opacity:\s*0\.62\b/);
+    expect(off).not.toContain("0.45");
+  });
+});
