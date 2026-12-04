@@ -53,7 +53,7 @@ import {
 import { DisplayModeProvider } from "@/lib/displayMode";
 import { useNotchMaxHeight } from "@/lib/notchLayout";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
-import { slotAccounts } from "@/lib/notchSlots";
+import { NOTCH_ROWS, ringSlots } from "@/lib/notchSlots";
 import { formatCountdown } from "@/lib/time";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import { useSettings, type UseSettingsResult } from "@/lib/useSettings";
@@ -86,8 +86,6 @@ export const PEEK_DELAY_MS = 120;
 export const NOTCH_HEARTBEAT_MS = 10_000;
 /** Pointer away this long folds the peek back (P-2, O3). */
 export const COLLAPSE_DELAY_MS = 350;
-/** Rings in the collapsed notch before the rest become "+N". */
-const SLOTS = 5;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -295,7 +293,8 @@ function CollapsedView({
   }
 
   const recovery = phase?.kind === "recoveryRequired";
-  const { visible, overflow } = slotAccounts(accounts, activeNumber, recovery ? SLOTS - 1 : SLOTS);
+  // At most five rows: the recovery alert is one of them, and so is "+N".
+  const { visible, overflow } = ringSlots(accounts, activeNumber, recovery ? NOTCH_ROWS - 1 : NOTCH_ROWS);
   const hot = accounts.filter((account) => account.number !== activeNumber && (bindingUtilisation(account.usage) ?? 0) >= 75);
   const active = accounts.find((account) => account.number === activeNumber);
   const label =

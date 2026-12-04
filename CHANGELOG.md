@@ -14,8 +14,9 @@ A breaking change to any of those bumps the minor version, since major is pinned
 ### Added
 
 - **The notch**: a dock on the right edge of the primary screen, now the primary surface. Collapsed
-  it is a column of usage rings (up to five accounts, then "+N"; accounts held out of rotation are
-  dropped first, then the active and high-usage ones are kept); resting the pointer on it opens a
+  it is a column of usage rings (up to five accounts as five rings; with more, four rings and "+N",
+  so it never grows past five rows; accounts held out of rotation are dropped first, then the
+  active and high-usage ones are kept); resting the pointer on it opens a
   read-only peek, and a click expands it to what the tray popover shows. Esc, the collapse button
   or clicking elsewhere fold it back; it never hides itself. While an automatic switch is armed the
   peek opens by itself with the countdown, **Switch now** (which switches) and **Hold 1h**.

@@ -22,6 +22,25 @@ function rank(account: Account, activeNumber: number | null): number {
   return 3;
 }
 
+/** Rows the collapsed notch has room for: 14 px grip + 5 x 38 px = 204 px (`DEFAULT_CONTENT_HEIGHT` in notch.rs). */
+export const NOTCH_ROWS = 5;
+
+/**
+ * Which accounts get a ring when the notch has `rows` rows to give, the "+N"
+ * row and the recovery alert included. All of them when they fit; when they
+ * do not, one row less for rings so the last row can be "+N", and the notch
+ * never grows past `rows`. Up to five accounts are five rings with no "+N".
+ * Which accounts are kept is [`slotAccounts`]'s rule.
+ */
+export function ringSlots(
+  accounts: readonly Account[],
+  activeNumber: number | null,
+  rows: number = NOTCH_ROWS,
+): NotchSlots {
+  const room = Math.max(0, Math.floor(rows));
+  return slotAccounts(accounts, activeNumber, accounts.length <= room ? room : Math.max(0, room - 1));
+}
+
 /**
  * Choose which accounts get a ring in the collapsed notch.
  *
