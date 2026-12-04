@@ -70,6 +70,9 @@ export default function AboutSection({
   const [version, setVersion] = useState<Loadable<string>>(undefined);
   const [locations, setLocations] = useState<Loadable<DataLocations>>(undefined);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Next to the Quit button, not in the banner at the top of the page: the
+  // user is looking at the button they pressed.
+  const [quitError, setQuitError] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -219,10 +222,22 @@ export default function AboutSection({
             <button
               type="button"
               className="btn"
-              onClick={() => quitApp().catch(() => setLinkError("Couldn't quit CC Logins."))}
+              onClick={() => {
+                setQuitError(null);
+                quitApp().catch(() =>
+                  setQuitError(
+                    "Couldn't quit CC Logins. Try again, or close it from your system's task manager.",
+                  ),
+                );
+              }}
             >
               Quit CC Logins
             </button>
+            {quitError && (
+              <span className="field-error" role="alert">
+                {quitError}
+              </span>
+            )}
           </div>
         </div>
 
