@@ -14,6 +14,10 @@
 //! - Geometry is the pure [`notch_rect`] plus a handful of small pure helpers,
 //!   all unit-tested without a window. Everything that touches a real window
 //!   is a thin layer around them.
+//! - A shown notch is not trusted until its page says `notch_ready` (C1): a
+//!   transparent window passes every geometry check even when nothing was
+//!   drawn, so the tray icon stays until that call arrives, and comes back if
+//!   it does not arrive within [`READY_DEADLINE`].
 //! - The position is saved as a fraction of the travel range, once per drag or
 //!   nudge burst, through the notch-only settings path so it never cancels an
 //!   armed auto-switch (S1).
@@ -25,12 +29,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex, MutexGuard,
 };
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use crate::{
     commands::{AppState, IpcError},
+    entry_points,
     settings::SETTINGS_UPDATED_EVENT,
 };
 
@@ -38,8 +44,9 @@ use crate::{
 pub const NOTCH_LABEL: &str = "notch";
 /// Emitted to every window, with a [`NotchStatus`], whenever the status changes.
 pub const STATUS_EVENT: &str = "notch://status";
-/// Emitted to the notch window on macOS only, with `{ inside: bool }`: the
-/// pointer entered or left it. A window of an inactive app gets no hover
+/// Emitted to the notch window on macOS only, with `{ inside, overGrip }`
+/// (both booleans): the pointer entered or left it, or moved on or off its
+/// bottom 14 logical px, the grip. A window of an inactive app gets no hover
 /// events there, so Rust watches the cursor instead (R14).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const POINTER_EVENT: &str = "notch://pointer";
@@ -49,6 +56,10 @@ pub const POINTER_EVENT: &str = "notch://pointer";
 /// leave the state it held while the menu was open.
 pub const MENU_CLOSED_EVENT: &str = "notch://menu-closed";
 
+/// How long a shown notch may take to report ready (`notch_ready`) before it
+/// counts as failed: the tray icon stays and the status says `showFailed`.
+pub const READY_DEADLINE: Duration = Duration::from_secs(5);
+
 /// Logical widths of the three sizes. The height is whatever the content needs.
 const WIDTH_COLLAPSED: f64 = 44.0;
 const WIDTH_PEEK: f64 = 248.0;
@@ -56,6 +67,9 @@ const WIDTH_EXPANDED: f64 = 364.0;
 /// Logical px kept clear above and below the notch, so it never touches a
 /// screen corner or sits under the taskbar's rounded edge.
 const EDGE_MARGIN: f64 = 8.0;
+/// Logical px at the bottom of the window that count as the grip for the macOS
+/// pointer fallback (`overGrip`).
+const GRIP_HEIGHT: f64 = 14.0;
 /// 14 px grip + 5 slots of 38 px: the collapsed height before the UI reports
 /// its own.
 const DEFAULT_CONTENT_HEIGHT: f64 = 204.0;
@@ -146,10 +160,14 @@ pub enum NudgeStep {
     End,
 }
 
+/// The `notch://pointer` payload: `{ inside, overGrip }`.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PointerPayload {
     inside: bool,
+    /// Inside, and within the bottom 14 logical px: the grip.
+    over_grip: bool,
 }
 
 // ── Pure geometry ───────────────────────────────────────────────────────────
@@ -310,6 +328,129 @@ fn pointer_poll_fast(near_edge: bool, inside: bool) -> bool {
     near_edge || inside
 }
 
+/// Whether a cursor at physical `(x, y)` is on the grip: inside `rect` and
+/// within its bottom [`GRIP_HEIGHT`] logical px. The grip is the one part of
+/// the window that must not open the peek (M4).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn over_grip(rect: PhysicalRect, scale: f64, x: f64, y: f64) -> bool {
+    rect.contains(x, y) && y >= rect.bottom() as f64 - GRIP_HEIGHT * sane_scale(scale)
+}
+
+/// What one look at the cursor found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct PointerReading {
+    inside: bool,
+    over_grip: bool,
+    near_edge: bool,
+}
+
+/// Read the cursor against the notch's window and the work area. Pure.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn read_pointer(
+    rect: PhysicalRect,
+    work: PhysicalRect,
+    scale: f64,
+    x: f64,
+    y: f64,
+) -> PointerReading {
+    PointerReading {
+        inside: rect.contains(x, y),
+        over_grip: over_grip(rect, scale, x, y),
+        near_edge: near_right_edge(work, scale, x),
+    }
+}
+
+// ── Readiness (C1) ──────────────────────────────────────────────────────────
+
+/// Whether the notch's page has said it is ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    /// `notch_ready` arrived and the page has not started loading since.
+    Ready,
+    /// Not ready, and nobody is waiting: the notch is hidden.
+    NotWaiting,
+    /// Not ready yet, with this much of the deadline left.
+    Pending(Duration),
+    /// Shown for [`READY_DEADLINE`] and still not ready.
+    TimedOut,
+}
+
+/// Readiness from the flag and how long the notch has been waiting. Pure.
+pub fn readiness_after(ready: bool, waited: Option<Duration>) -> Readiness {
+    if ready {
+        return Readiness::Ready;
+    }
+    match waited {
+        None => Readiness::NotWaiting,
+        Some(waited) if waited >= READY_DEADLINE => Readiness::TimedOut,
+        Some(waited) => Readiness::Pending(READY_DEADLINE - waited),
+    }
+}
+
+/// Whether a re-check should count readiness as a failure. Only a timeout
+/// does: a notch still within its deadline is starting up, not broken. Pure.
+fn readiness_check(readiness: Readiness) -> Result<(), NotchReason> {
+    match readiness {
+        Readiness::TimedOut => Err(NotchReason::ShowFailed),
+        Readiness::Ready | Readiness::NotWaiting | Readiness::Pending(_) => Ok(()),
+    }
+}
+
+/// Why an enabled notch is not the surface, if it is not. `None` for an active
+/// notch and for one still starting up. Pure.
+fn status_reason(
+    enabled: bool,
+    supported: Result<(), NotchReason>,
+    monitor: Result<(), NotchReason>,
+    visible: bool,
+    on_screen: bool,
+    readiness: Readiness,
+) -> Option<NotchReason> {
+    if !enabled {
+        return Some(NotchReason::Disabled);
+    }
+    if let Err(reason) = supported {
+        return Some(reason);
+    }
+    if let Err(reason) = monitor {
+        return Some(reason);
+    }
+    if !visible {
+        return Some(NotchReason::ShowFailed);
+    }
+    if !on_screen {
+        return Some(NotchReason::Offscreen);
+    }
+    match readiness {
+        Readiness::Ready | Readiness::Pending(_) => None,
+        Readiness::NotWaiting | Readiness::TimedOut => Some(NotchReason::ShowFailed),
+    }
+}
+
+// ── Showing without stealing focus (B3) ─────────────────────────────────────
+
+/// How to bring the window up. Pure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ShowPlan {
+    /// Call `show()`. Not on a window that is already visible: on macOS that
+    /// is `makeKeyAndOrderFront`, which steals focus from whatever has it.
+    show: bool,
+    /// Focusable while `show()` runs. Never: the recovery show must not take
+    /// focus even if the notch is expanded.
+    focusable_during_show: bool,
+    /// Focusable afterwards: only the expanded notch (R13).
+    focusable_after: bool,
+}
+
+fn show_plan(visible: bool, mode: NotchMode) -> ShowPlan {
+    ShowPlan {
+        show: !visible,
+        focusable_during_show: false,
+        focusable_after: mode == NotchMode::Expanded,
+    }
+}
+
 /// Linux draws an opaque rectangle (D5); everywhere else the shoulders curve.
 fn shell_shape() -> NotchShape {
     if cfg!(target_os = "linux") {
@@ -331,15 +472,88 @@ struct NotchState {
     dirty: bool,
     /// Physical px between the window's top and the cursor, while dragging.
     grab: Option<f64>,
+    /// A mode request that arrived mid-drag. The last one wins and is applied
+    /// when the drag ends (M2).
+    parked: Option<(NotchMode, f64)>,
+    /// The notch's page called `notch_ready` and has not started loading again.
+    ready: bool,
+    /// Since when a shown, not-ready notch has been waiting for `ready`.
+    waiting_since: Option<Instant>,
 }
 
-static STATE: Mutex<NotchState> = Mutex::new(NotchState {
-    mode: NotchMode::Collapsed,
-    content_h: DEFAULT_CONTENT_HEIGHT,
-    offset: None,
-    dirty: false,
-    grab: None,
-});
+impl NotchState {
+    const fn new() -> Self {
+        Self {
+            mode: NotchMode::Collapsed,
+            content_h: DEFAULT_CONTENT_HEIGHT,
+            offset: None,
+            dirty: false,
+            grab: None,
+            parked: None,
+            ready: false,
+            waiting_since: None,
+        }
+    }
+
+    /// Take a mode and, if it is a real one, a content height.
+    fn apply_mode(&mut self, mode: NotchMode, content_height: f64) {
+        self.mode = mode;
+        if content_height.is_finite() && content_height >= 1.0 {
+            self.content_h = content_height;
+        }
+    }
+
+    /// During a drag a resize would move the window under the cursor: keep the
+    /// request instead. Returns whether it was kept (a drag is in progress).
+    fn park_mode_request(&mut self, mode: NotchMode, content_height: f64) -> bool {
+        if self.grab.is_none() {
+            return false;
+        }
+        self.parked = Some((mode, content_height));
+        true
+    }
+
+    /// The request kept during a drag, once the drag is over.
+    fn take_parked(&mut self) -> Option<(NotchMode, f64)> {
+        if self.grab.is_some() {
+            return None;
+        }
+        self.parked.take()
+    }
+
+    /// The page started (re)loading: it is not ready until it says so. A
+    /// window that is on screen starts waiting now.
+    fn page_started(&mut self, visible: bool, now: Instant) {
+        self.ready = false;
+        self.waiting_since = visible.then_some(now);
+    }
+
+    fn page_ready(&mut self) {
+        self.ready = true;
+        self.waiting_since = None;
+    }
+
+    /// The window was asked to show: a page that is not ready starts waiting.
+    fn shown(&mut self, now: Instant) {
+        if !self.ready && self.waiting_since.is_none() {
+            self.waiting_since = Some(now);
+        }
+    }
+
+    fn hidden(&mut self) {
+        self.grab = None;
+        self.waiting_since = None;
+    }
+
+    fn readiness(&self, now: Instant) -> Readiness {
+        readiness_after(
+            self.ready,
+            self.waiting_since.map(|since| now.saturating_duration_since(since)),
+        )
+    }
+}
+
+static STATE: Mutex<NotchState> = Mutex::new(NotchState::new());
 
 /// A resize is being applied. `notch_set_mode` calls that arrive meanwhile are
 /// dropped: the UI re-measures and asks again if the content changed (P-2).
@@ -468,6 +682,9 @@ pub fn is_dragging() -> bool {
 /// Back to the collapsed size, for a close request on the notch window (W5):
 /// closing it must never make the app invisible, so it shrinks instead.
 pub fn collapse(app: &AppHandle) {
+    if lock_state().park_mode_request(NotchMode::Collapsed, 0.0) {
+        return;
+    }
     if let Err(error) = set_mode(app, NotchMode::Collapsed, 0.0) {
         log::warn!("notch: could not collapse on a close request: {error:?}");
     }
@@ -483,15 +700,27 @@ pub fn show_and_place(app: &AppHandle) -> Result<(), NotchReason> {
     let (mode, rect) = {
         let mut state = lock_state();
         sync_offset(app, &mut state);
+        if let Some((mode, content_height)) = state.take_parked() {
+            state.apply_mode(mode, content_height);
+        }
+        state.shown(Instant::now());
         let rect = notch_rect(work, scale, state.mode, state.content_h, state.offset);
         (state.mode, rect)
     };
     place(&window, rect)?;
-    apply_focusable(&window, mode);
-    window.show().map_err(|error| {
-        log::warn!("notch: could not show the window: {error}");
-        NotchReason::ShowFailed
-    })?;
+    let plan = show_plan(window.is_visible().unwrap_or(false), mode);
+    if plan.show {
+        if let Err(error) = window.set_focusable(plan.focusable_during_show) {
+            log::warn!("notch: could not set focusable: {error}");
+        }
+        window.show().map_err(|error| {
+            log::warn!("notch: could not show the window: {error}");
+            NotchReason::ShowFailed
+        })?;
+    }
+    if let Err(error) = window.set_focusable(plan.focusable_after) {
+        log::warn!("notch: could not set focusable: {error}");
+    }
     #[cfg(target_os = "macos")]
     start_pointer_watch(app);
     Ok(())
@@ -499,7 +728,7 @@ pub fn show_and_place(app: &AppHandle) -> Result<(), NotchReason> {
 
 /// Hide the notch. The window and its page stay alive.
 pub fn hide(app: &AppHandle) {
-    lock_state().grab = None;
+    lock_state().hidden();
     if let Some(window) = window(app) {
         if let Err(error) = window.hide() {
             log::warn!("notch: could not hide the window: {error}");
@@ -507,9 +736,26 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
-/// The notch is visible **and** overlaps the primary monitor's work area. The
-/// tray icon may only go away once this is true.
+/// The notch's page has said it is ready, and has not started loading since.
+pub fn readiness() -> Readiness {
+    lock_state().readiness(Instant::now())
+}
+
+/// The notch is visible **and** ready (C1) **and** overlaps the primary
+/// monitor's work area. The tray icon may only go away once this is true: a
+/// transparent window passes every geometry check even when its page never
+/// drew anything (B1).
 pub fn confirmed_visible(app: &AppHandle) -> bool {
+    is_confirmed(on_screen(app), readiness())
+}
+
+/// Confirmed: on screen **and** ready. The only way the tray icon may go. Pure.
+fn is_confirmed(on_screen: bool, readiness: Readiness) -> bool {
+    on_screen && readiness == Readiness::Ready
+}
+
+/// The window is visible and overlaps the primary monitor's work area.
+fn on_screen(app: &AppHandle) -> bool {
     let Some(window) = window(app) else {
         return false;
     };
@@ -530,16 +776,14 @@ pub fn revalidate(app: &AppHandle) -> Result<(), NotchReason> {
         return Err(NotchReason::Disabled);
     }
     show_and_place(app)?;
-    if confirmed_visible(app) {
-        return Ok(());
+    if !on_screen(app) {
+        clear_saved_offset(app);
+        show_and_place(app)?;
+        if !on_screen(app) {
+            return Err(NotchReason::Offscreen);
+        }
     }
-    clear_saved_offset(app);
-    show_and_place(app)?;
-    if confirmed_visible(app) {
-        Ok(())
-    } else {
-        Err(NotchReason::Offscreen)
-    }
+    readiness_check(readiness())
 }
 
 pub fn status(app: &AppHandle) -> NotchStatus {
@@ -550,17 +794,18 @@ pub fn status(app: &AppHandle) -> NotchStatus {
         sync_offset(app, &mut state);
         (state.mode, state.offset)
     };
-    let confirmed = confirmed_visible(app);
-    let active = enabled && supported.is_ok() && confirmed;
-    let reason = if !enabled {
-        Some(NotchReason::Disabled)
-    } else if let Err(reason) = supported {
-        Some(reason)
-    } else if confirmed {
-        None
-    } else {
-        Some(not_on_screen_reason(app))
-    };
+    let visible = window(app).is_some_and(|window| window.is_visible().unwrap_or(false));
+    let on_screen = on_screen(app);
+    let readiness = readiness();
+    let active = enabled && supported.is_ok() && is_confirmed(on_screen, readiness);
+    let reason = status_reason(
+        enabled,
+        supported,
+        primary_work_area(app).map(|_| ()),
+        visible,
+        on_screen,
+        readiness,
+    );
     NotchStatus {
         supported: supported.is_ok(),
         enabled,
@@ -586,19 +831,6 @@ pub fn emit_status(app: &AppHandle) {
 fn emit(app: &AppHandle, status: &NotchStatus) {
     if let Err(error) = app.emit(STATUS_EVENT, status) {
         log::warn!("notch: could not emit its status: {error}");
-    }
-}
-
-/// Why an enabled, supported notch is not confirmed on screen.
-fn not_on_screen_reason(app: &AppHandle) -> NotchReason {
-    if let Err(reason) = primary_work_area(app) {
-        return reason;
-    }
-    let visible = window(app).is_some_and(|window| window.is_visible().unwrap_or(false));
-    if visible {
-        NotchReason::Offscreen
-    } else {
-        NotchReason::ShowFailed
     }
 }
 
@@ -669,6 +901,11 @@ pub fn notch_set_mode(
     mode: NotchMode,
     content_height: f64,
 ) -> Result<NotchStatus, IpcError> {
+    // Mid-drag the window must not change size under the cursor: keep the
+    // request and apply it when the drag ends (M2).
+    if lock_state().park_mode_request(mode, content_height) {
+        return Ok(status(&app));
+    }
     if RESIZING.swap(true, Ordering::SeqCst) {
         return Ok(status(&app));
     }
@@ -687,15 +924,32 @@ fn set_mode(app: &AppHandle, mode: NotchMode, content_height: f64) -> Result<(),
     let rect = {
         let mut state = lock_state();
         sync_offset(app, &mut state);
-        state.mode = mode;
-        if content_height.is_finite() && content_height >= 1.0 {
-            state.content_h = content_height;
-        }
+        state.apply_mode(mode, content_height);
         notch_rect(work, scale, state.mode, state.content_h, state.offset)
     };
     place(&window, rect).map_err(|reason| internal(format!("could not resize ({reason:?})")))?;
     apply_focusable(&window, mode);
     Ok(())
+}
+
+/// The notch's UI has mounted and can be used (C1). Until this arrives the
+/// tray icon stays; once it does, the entry points are re-evaluated, which is
+/// also how a notch that was given up on comes back.
+#[tauri::command]
+pub fn notch_ready(app: AppHandle) -> Result<(), IpcError> {
+    lock_state().page_ready();
+    entry_points::apply_soon(&app);
+    Ok(())
+}
+
+/// The notch's page started (re)loading: it is not ready until it says so.
+/// `visible` is whether its window is on screen; a visible notch that reloads
+/// puts the tray back at once.
+pub fn page_load_started(app: &AppHandle, visible: bool) {
+    lock_state().page_started(visible, Instant::now());
+    if visible {
+        entry_points::apply_soon(app);
+    }
 }
 
 /// Start a drag: remember where in the window the cursor grabbed it. The size
@@ -743,10 +997,22 @@ pub fn notch_drag_end(
     app_state: tauri::State<'_, AppState>,
 ) -> Result<NotchStatus, IpcError> {
     lock_state().grab = None;
-    commit_offset(&app, &app_state)?;
+    let saved = commit_offset(&app, &app_state);
+    flush_parked_mode(&app);
+    saved?;
     let current = status(&app);
     emit(&app, &current);
     Ok(current)
+}
+
+/// Apply the mode request that arrived during the drag, if any (M2).
+fn flush_parked_mode(app: &AppHandle) {
+    let parked = lock_state().take_parked();
+    if let Some((mode, content_height)) = parked {
+        if let Err(error) = set_mode(app, mode, content_height) {
+            log::warn!("notch: could not apply the resize kept during a drag: {error:?}");
+        }
+    }
 }
 
 /// Move one keyboard step. Returns the offset reached. Saves nothing: the UI
@@ -796,6 +1062,10 @@ pub fn notch_commit_offset(
 /// polls at 10 Hz when the cursor is within 64 logical px of the right edge or
 /// inside the notch, and at 2 Hz otherwise, so an idle notch costs next to
 /// nothing (P-4).
+///
+/// The task itself runs on the async runtime, but everything that reads
+/// AppKit (the monitor list, the window, the cursor) is read in
+/// [`sample_pointer`] on the main thread (B2).
 #[cfg(target_os = "macos")]
 fn start_pointer_watch(app: &AppHandle) {
     if POINTER_WATCH_RUNNING.swap(true, Ordering::SeqCst) {
@@ -803,46 +1073,87 @@ fn start_pointer_watch(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut inside = false;
-        while let Some(delay) = pointer_tick(&app, &mut inside) {
+        let mut last = PointerReading::default();
+        loop {
+            let delay = match sample_on_main_thread(&app).await {
+                None | Some(PointerSample::Gone) => break,
+                Some(PointerSample::Idle) => {
+                    last = PointerReading::default();
+                    POINTER_POLL_IDLE
+                }
+                Some(PointerSample::Reading(reading)) => {
+                    if reading.inside != last.inside || reading.over_grip != last.over_grip {
+                        emit_pointer(&app, reading);
+                    }
+                    last = reading;
+                    if pointer_poll_fast(reading.near_edge, reading.inside) {
+                        POINTER_POLL_NEAR
+                    } else {
+                        POINTER_POLL_IDLE
+                    }
+                }
+            };
             tokio::time::sleep(delay).await;
         }
         POINTER_WATCH_RUNNING.store(false, Ordering::SeqCst);
     });
 }
 
-/// One poll. Returns how long to wait before the next, or `None` once the
-/// notch is hidden or gone.
+/// What one poll found.
 #[cfg(target_os = "macos")]
-fn pointer_tick(app: &AppHandle, inside: &mut bool) -> Option<std::time::Duration> {
-    let window = window(app)?;
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PointerSample {
+    /// The notch is hidden or gone: stop watching.
+    Gone,
+    /// Nothing to report in this mode; look again later.
+    Idle,
+    Reading(PointerReading),
+}
+
+/// Run [`sample_pointer`] on the main thread and wait for its plain result.
+/// `None` when the app is shutting down.
+#[cfg(target_os = "macos")]
+async fn sample_on_main_thread(app: &AppHandle) -> Option<PointerSample> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(sample_pointer(&handle));
+    })
+    .ok()?;
+    receiver.await.ok()
+}
+
+/// One look at the cursor. **Main thread only**: `primary_monitor` is AppKit.
+#[cfg(target_os = "macos")]
+fn sample_pointer(app: &AppHandle) -> PointerSample {
+    let Some(window) = window(app) else {
+        return PointerSample::Gone;
+    };
     if !window.is_visible().unwrap_or(false) {
-        return None;
+        return PointerSample::Gone;
     }
     if !pointer_watch_applies(lock_state().mode) {
-        *inside = false;
-        return Some(POINTER_POLL_IDLE);
+        return PointerSample::Idle;
     }
     let (Ok(cursor), Some(rect), Ok((work, scale))) = (
         app.cursor_position(),
         window_rect(&window),
         primary_work_area(app),
     ) else {
-        return Some(POINTER_POLL_IDLE);
+        return PointerSample::Idle;
     };
-    let now_inside = rect.contains(cursor.x, cursor.y);
-    if now_inside != *inside {
-        *inside = now_inside;
-        let payload = PointerPayload { inside: now_inside };
-        if let Err(error) = app.emit_to(NOTCH_LABEL, POINTER_EVENT, payload) {
-            log::warn!("notch: could not emit the pointer event: {error}");
-        }
+    PointerSample::Reading(read_pointer(rect, work, scale, cursor.x, cursor.y))
+}
+
+#[cfg(target_os = "macos")]
+fn emit_pointer(app: &AppHandle, reading: PointerReading) {
+    let payload = PointerPayload {
+        inside: reading.inside,
+        over_grip: reading.over_grip,
+    };
+    if let Err(error) = app.emit_to(NOTCH_LABEL, POINTER_EVENT, payload) {
+        log::warn!("notch: could not emit the pointer event: {error}");
     }
-    Some(if pointer_poll_fast(near_right_edge(work, scale, cursor.x), now_inside) {
-        POINTER_POLL_NEAR
-    } else {
-        POINTER_POLL_IDLE
-    })
 }
 
 #[cfg(test)]
@@ -1175,5 +1486,334 @@ mod tests {
         assert_eq!(STATUS_EVENT, "notch://status");
         assert_eq!(POINTER_EVENT, "notch://pointer");
         assert_eq!(MENU_CLOSED_EVENT, "notch://menu-closed");
+    }
+
+    // ── the grip (M4) ───────────────────────────────────────────────────────
+
+    #[test]
+    fn the_grip_is_the_bottom_14_logical_px_of_the_window() {
+        // A 44 x 204 window at (1876, 418): the grip is y in 608 .. 622.
+        let window = rect(1876, 418, 44, 204);
+
+        assert!(over_grip(window, 1.0, 1890.0, 621.0));
+        assert!(over_grip(window, 1.0, 1890.0, 608.0));
+        assert!(!over_grip(window, 1.0, 1890.0, 607.0));
+        assert!(!over_grip(window, 1.0, 1890.0, 500.0));
+    }
+
+    #[test]
+    fn the_grip_height_follows_the_display_scale() {
+        // At 2x the grip is 28 physical px: y in 594 .. 622 of a 204 px window.
+        let window = rect(0, 418, 88, 204);
+
+        assert!(over_grip(window, 2.0, 10.0, 594.0));
+        assert!(!over_grip(window, 2.0, 10.0, 593.0));
+        // A bad scale reads as 1.
+        assert!(over_grip(window, f64::NAN, 10.0, 608.0));
+        assert!(!over_grip(window, f64::NAN, 10.0, 607.0));
+    }
+
+    #[test]
+    fn a_pointer_outside_the_window_is_never_over_the_grip() {
+        let window = rect(1876, 418, 44, 204);
+
+        // Below the window, left of it, and exactly on its (excluded) bottom edge.
+        assert!(!over_grip(window, 1.0, 1890.0, 700.0));
+        assert!(!over_grip(window, 1.0, 1800.0, 615.0));
+        assert!(!over_grip(window, 1.0, 1890.0, 622.0));
+    }
+
+    #[test]
+    fn a_pointer_reading_says_inside_grip_and_near_edge_together() {
+        let window = rect(1876, 418, 44, 204);
+
+        let on_grip = read_pointer(window, FHD, 1.0, 1890.0, 615.0);
+        let on_body = read_pointer(window, FHD, 1.0, 1890.0, 450.0);
+        let near = read_pointer(window, FHD, 1.0, 1860.0, 10.0);
+        let far = read_pointer(window, FHD, 1.0, 400.0, 10.0);
+
+        let reading = |inside, over_grip, near_edge| PointerReading {
+            inside,
+            over_grip,
+            near_edge,
+        };
+        assert_eq!(on_grip, reading(true, true, true));
+        assert_eq!(on_body, reading(true, false, true));
+        assert_eq!(near, reading(false, false, true));
+        assert_eq!(far, PointerReading::default());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_pointer_payload_uses_the_wire_names_the_ui_reads() {
+        let payload = PointerPayload {
+            inside: true,
+            over_grip: false,
+        };
+
+        assert_eq!(
+            serde_json::to_value(payload).unwrap(),
+            serde_json::json!({ "inside": true, "overGrip": false })
+        );
+    }
+
+    // ── readiness (B1, C1) ──────────────────────────────────────────────────
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_ready_page_is_ready_however_long_it_waited() {
+        assert_eq!(readiness_after(true, None), Readiness::Ready);
+        assert_eq!(readiness_after(true, Some(SECOND * 60)), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_page_that_is_not_shown_is_not_waiting() {
+        assert_eq!(readiness_after(false, None), Readiness::NotWaiting);
+    }
+
+    #[test]
+    fn a_waiting_page_times_out_at_exactly_five_seconds() {
+        assert_eq!(
+            readiness_after(false, Some(Duration::ZERO)),
+            Readiness::Pending(READY_DEADLINE)
+        );
+        assert_eq!(
+            readiness_after(false, Some(Duration::from_millis(4_999))),
+            Readiness::Pending(Duration::from_millis(1))
+        );
+        assert_eq!(readiness_after(false, Some(READY_DEADLINE)), Readiness::TimedOut);
+        assert_eq!(readiness_after(false, Some(SECOND * 30)), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn the_deadline_is_five_seconds() {
+        assert_eq!(READY_DEADLINE, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn only_a_timeout_counts_as_a_failed_check() {
+        assert_eq!(readiness_check(Readiness::Ready), Ok(()));
+        assert_eq!(readiness_check(Readiness::NotWaiting), Ok(()));
+        assert_eq!(readiness_check(Readiness::Pending(SECOND)), Ok(()));
+        assert_eq!(readiness_check(Readiness::TimedOut), Err(NotchReason::ShowFailed));
+    }
+
+    #[test]
+    fn the_notch_is_confirmed_only_when_on_screen_and_ready() {
+        let readiness = [
+            Readiness::Ready,
+            Readiness::NotWaiting,
+            Readiness::Pending(SECOND),
+            Readiness::TimedOut,
+        ];
+        for on_screen in [false, true] {
+            for r in readiness {
+                assert_eq!(
+                    is_confirmed(on_screen, r),
+                    on_screen && r == Readiness::Ready,
+                    "{on_screen} {r:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_blank_notch_on_screen_is_not_confirmed_and_times_out_to_show_failed() {
+        // The transparent window passes the visibility and rectangle checks (B1).
+        let reason = |readiness| status_reason(true, Ok(()), Ok(()), true, true, readiness);
+
+        assert_eq!(reason(Readiness::Ready), None);
+        assert_eq!(reason(Readiness::Pending(SECOND)), None);
+        assert_eq!(reason(Readiness::TimedOut), Some(NotchReason::ShowFailed));
+        assert_eq!(reason(Readiness::NotWaiting), Some(NotchReason::ShowFailed));
+    }
+
+    #[test]
+    fn the_status_reason_names_the_first_thing_that_is_wrong() {
+        let ready = Readiness::Ready;
+
+        assert_eq!(
+            status_reason(false, Ok(()), Ok(()), true, true, ready),
+            Some(NotchReason::Disabled)
+        );
+        assert_eq!(
+            status_reason(true, Err(NotchReason::Wayland), Ok(()), true, true, ready),
+            Some(NotchReason::Wayland)
+        );
+        assert_eq!(
+            status_reason(true, Ok(()), Err(NotchReason::NoMonitor), true, true, ready),
+            Some(NotchReason::NoMonitor)
+        );
+        assert_eq!(
+            status_reason(true, Ok(()), Ok(()), false, false, ready),
+            Some(NotchReason::ShowFailed)
+        );
+        assert_eq!(
+            status_reason(true, Ok(()), Ok(()), true, false, ready),
+            Some(NotchReason::Offscreen)
+        );
+        assert_eq!(status_reason(true, Ok(()), Ok(()), true, true, ready), None);
+    }
+
+    #[test]
+    fn a_page_is_ready_after_it_says_so_and_not_ready_again_after_a_reload() {
+        let now = Instant::now();
+        let mut state = NotchState::new();
+
+        assert_eq!(state.readiness(now), Readiness::NotWaiting);
+        state.shown(now);
+        assert_eq!(state.readiness(now), Readiness::Pending(READY_DEADLINE));
+        state.page_ready();
+        assert_eq!(state.readiness(now), Readiness::Ready);
+        state.page_started(false, now);
+        assert_eq!(state.readiness(now), Readiness::NotWaiting);
+        state.shown(now);
+        assert_eq!(state.readiness(now + READY_DEADLINE), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn a_reload_of_a_visible_notch_starts_the_wait_at_once() {
+        let now = Instant::now();
+        let mut state = NotchState::new();
+        state.page_ready();
+
+        state.page_started(true, now);
+
+        assert_eq!(state.readiness(now), Readiness::Pending(READY_DEADLINE));
+        assert_eq!(state.readiness(now + READY_DEADLINE), Readiness::TimedOut);
+    }
+
+    #[test]
+    fn showing_again_does_not_restart_the_wait() {
+        let start = Instant::now();
+        let mut state = NotchState::new();
+
+        state.shown(start);
+        state.shown(start + SECOND * 4);
+
+        assert_eq!(
+            state.readiness(start + SECOND * 4),
+            Readiness::Pending(SECOND)
+        );
+    }
+
+    #[test]
+    fn showing_a_ready_page_never_starts_a_wait() {
+        let now = Instant::now();
+        let mut state = NotchState::new();
+        state.page_ready();
+
+        state.shown(now);
+
+        assert_eq!(state.waiting_since, None);
+        assert_eq!(state.readiness(now + SECOND * 60), Readiness::Ready);
+    }
+
+    #[test]
+    fn hiding_stops_the_wait_but_keeps_a_ready_page_ready() {
+        let now = Instant::now();
+        let mut waiting = NotchState::new();
+        waiting.shown(now);
+        let mut ready = NotchState::new();
+        ready.page_ready();
+
+        waiting.hidden();
+        ready.hidden();
+
+        assert_eq!(waiting.readiness(now + SECOND * 60), Readiness::NotWaiting);
+        assert_eq!(ready.readiness(now), Readiness::Ready);
+    }
+
+    // ── showing without taking focus (B3) ───────────────────────────────────
+
+    #[test]
+    fn a_visible_notch_is_not_shown_again() {
+        for mode in [NotchMode::Collapsed, NotchMode::Peek, NotchMode::Expanded] {
+            assert!(!show_plan(true, mode).show, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_notch_is_shown_and_never_focusable_while_it_is() {
+        for mode in [NotchMode::Collapsed, NotchMode::Peek, NotchMode::Expanded] {
+            let plan = show_plan(false, mode);
+
+            assert!(plan.show, "{mode:?}");
+            assert!(!plan.focusable_during_show, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_expanded_notch_is_focusable_afterwards() {
+        for visible in [false, true] {
+            assert!(show_plan(visible, NotchMode::Expanded).focusable_after);
+            assert!(!show_plan(visible, NotchMode::Peek).focusable_after);
+            assert!(!show_plan(visible, NotchMode::Collapsed).focusable_after);
+        }
+    }
+
+    // ── a resize during a drag (M2) ─────────────────────────────────────────
+
+    #[test]
+    fn a_resize_outside_a_drag_is_not_kept() {
+        let mut state = NotchState::new();
+
+        assert!(!state.park_mode_request(NotchMode::Expanded, 300.0));
+        assert_eq!(state.parked, None);
+    }
+
+    #[test]
+    fn a_resize_during_a_drag_is_kept_and_the_last_one_wins() {
+        let mut state = NotchState::new();
+        state.grab = Some(10.0);
+
+        assert!(state.park_mode_request(NotchMode::Peek, 250.0));
+        assert!(state.park_mode_request(NotchMode::Expanded, 300.0));
+
+        assert_eq!(state.take_parked(), None, "not while the drag goes on");
+        assert_eq!(state.mode, NotchMode::Collapsed, "the window did not change");
+        state.grab = None;
+        assert_eq!(state.take_parked(), Some((NotchMode::Expanded, 300.0)));
+        assert_eq!(state.take_parked(), None, "taken once");
+    }
+
+    #[test]
+    fn a_kept_resize_is_applied_with_its_height() {
+        let mut state = NotchState::new();
+
+        state.apply_mode(NotchMode::Expanded, 300.0);
+        assert_eq!((state.mode, state.content_h), (NotchMode::Expanded, 300.0));
+
+        // A height that is not a real one keeps the last good one.
+        state.apply_mode(NotchMode::Collapsed, 0.0);
+        assert_eq!((state.mode, state.content_h), (NotchMode::Collapsed, 300.0));
+        state.apply_mode(NotchMode::Collapsed, f64::NAN);
+        assert_eq!(state.content_h, 300.0);
+    }
+
+    #[test]
+    fn hiding_ends_a_drag_but_keeps_the_resize_asked_for() {
+        let mut state = NotchState::new();
+        state.grab = Some(10.0);
+        state.park_mode_request(NotchMode::Peek, 250.0);
+
+        state.hidden();
+
+        assert_eq!(state.grab, None);
+        assert_eq!(state.take_parked(), Some((NotchMode::Peek, 250.0)));
+    }
+
+    // ── the cap on a short work area (M3) ───────────────────────────────────
+
+    #[test]
+    fn the_window_never_grows_past_the_work_area_less_both_margins() {
+        // 600 px work area: at most 600 - 16 = 584, however tall the content.
+        let short = rect(0, 0, 1920, 600);
+
+        let r = notch_rect(short, 1.0, NotchMode::Collapsed, 900.0, None);
+
+        assert_eq!(r.h, 584);
+        assert_eq!(r.y, 8);
     }
 }

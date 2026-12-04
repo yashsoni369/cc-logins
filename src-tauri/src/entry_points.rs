@@ -8,8 +8,10 @@
 //! > confirmed on screen.
 //!
 //! [`apply`] is the only code that acts on it, and in a fixed order: show the
-//! notch, confirm it is inside the work area, and only then hide the tray. Any
-//! failure on the way leaves the tray visible. A small watchdog re-checks the
+//! notch, confirm it is inside the work area **and** that its page said it is
+//! ready (`notch_ready`), and only then hide the tray. Any failure on the way
+//! leaves the tray visible, and a notch that is shown but not ready within
+//! five seconds is hidden again and given up on (`showFailed`). A small watchdog re-checks the
 //! notch every 30 seconds and when its monitor changes, and gives up after two
 //! failures in a row, which puts the tray back (R3).
 //!
@@ -33,7 +35,7 @@ use tauri::{
 use tokio::sync::Notify;
 
 use crate::commands::{self, AppState, MainView};
-use crate::notch::{self, NotchReason};
+use crate::notch::{self, NotchReason, Readiness};
 use crate::settings::SETTINGS_UPDATED_EVENT;
 use crate::tray_menu;
 
@@ -47,7 +49,8 @@ pub struct Inputs {
     /// This session can show a notch (not Wayland, and the watchdog has not
     /// given up on it).
     pub notch_supported: bool,
-    /// The notch was shown and is inside the primary work area.
+    /// The notch was shown, is inside the primary work area and its page said
+    /// it is ready.
     pub notch_confirmed: bool,
     /// The main window is visible.
     pub main_visible: bool,
@@ -124,6 +127,12 @@ fn run(app: &AppHandle) {
         false
     };
 
+    // Shown but not confirmed yet: if its page does not say it is ready in
+    // time, this gives up on it and the tray stays for good.
+    if enabled && supported && !confirmed {
+        arm_ready_deadline(app);
+    }
+
     let outputs = decide(Inputs {
         notch_enabled: enabled,
         notch_supported: supported,
@@ -135,6 +144,57 @@ fn run(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     set_macos_regular(app, outputs.macos_regular);
     notch::emit_status(app);
+}
+
+// ── The readiness deadline (C1) ─────────────────────────────────────────────
+
+static DEADLINE_ARMED: AtomicBool = AtomicBool::new(false);
+
+/// Wait for the notch's page to say it is ready, once at a time. If it has not
+/// by [`notch::READY_DEADLINE`], hide the notch and keep the tray. Any thread.
+fn arm_ready_deadline(app: &AppHandle) {
+    if DEADLINE_ARMED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let timed_out = loop {
+            match notch::readiness() {
+                Readiness::Pending(left) => {
+                    tokio::time::sleep(left + Duration::from_millis(50)).await;
+                }
+                Readiness::TimedOut => break true,
+                Readiness::Ready | Readiness::NotWaiting => break false,
+            }
+        };
+        DEADLINE_ARMED.store(false, Ordering::SeqCst);
+        if timed_out {
+            let handle = app.clone();
+            if let Err(error) = app.run_on_main_thread(move || give_up_not_ready(&handle)) {
+                log::warn!("entry points: the readiness deadline could not run: {error}");
+            }
+        }
+    });
+}
+
+/// The deadline passed. Main thread.
+///
+/// A notch that never drew is worse than none: a transparent window that
+/// covers the screen edge and eats clicks. So it is hidden, the watchdog gives
+/// up on it, and [`run`] puts the tray icon back and reports `showFailed`. Any
+/// explicit action (settings, the main window, a late `notch_ready`) calls
+/// [`apply`], which forgives the watchdog and tries again.
+fn give_up_not_ready(app: &AppHandle) {
+    if !notch::notch_enabled(app) || notch::supported().is_err() {
+        return;
+    }
+    // It may have become ready, or been hidden, since the deadline was armed.
+    if notch::readiness() != Readiness::TimedOut {
+        return;
+    }
+    log::warn!("entry points: the notch did not become ready in time; the tray icon stays");
+    lock_watchdog().give_up();
+    run(app);
 }
 
 fn set_tray_visible(app: &AppHandle, visible: bool) {
@@ -214,6 +274,11 @@ impl Watchdog {
                 }
             }
         }
+    }
+
+    /// Give up now, without waiting for a second failure.
+    pub fn give_up(&mut self) {
+        self.failures = MAX_FAILURES;
     }
 
     /// Given up: no more re-checks until [`Watchdog::reset`].
@@ -573,6 +638,17 @@ mod tests {
             watchdog.record(Err(NotchReason::Offscreen)),
             WatchStep::GiveUp(NotchReason::Offscreen)
         );
+    }
+
+    #[test]
+    fn giving_up_at_once_needs_no_second_failure_and_a_reset_forgives_it() {
+        let mut watchdog = Watchdog::new();
+
+        watchdog.give_up();
+
+        assert!(watchdog.gave_up());
+        watchdog.reset();
+        assert!(!watchdog.gave_up());
     }
 
     // ── menu ids ────────────────────────────────────────────────────────────

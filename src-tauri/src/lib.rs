@@ -356,6 +356,7 @@ pub fn run() {
             commands::quit_app,
             commands::notch_show_menu,
             notch::notch_status,
+            notch::notch_ready,
             notch::notch_set_mode,
             notch::notch_drag_start,
             notch::notch_drag_move,
@@ -494,6 +495,16 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        // The notch's page is not ready again whenever it (re)loads (C1). Tauri
+        // has no hook for a lost renderer; a reload is how that is recovered.
+        .on_page_load(|webview, payload| {
+            if webview.label() == notch::NOTCH_LABEL
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                let visible = webview.window().is_visible().unwrap_or(false);
+                notch::page_load_started(webview.app_handle(), visible);
+            }
         })
         .on_window_event(|window, event| match event {
             // Closing a window keeps the app alive; quitting is an explicit
