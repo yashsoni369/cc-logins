@@ -14,10 +14,11 @@ A breaking change to any of those bumps the minor version, since major is pinned
 ### Added
 
 - **The notch**: a dock on the right edge of the primary screen, now the primary surface. Collapsed
-  it is a column of usage rings (up to five accounts, then "+N"); resting the pointer on it opens a
+  it is a column of usage rings (up to five accounts, then "+N"; accounts held out of rotation are
+  dropped first, then the active and high-usage ones are kept); resting the pointer on it opens a
   read-only peek, and a click expands it to what the tray popover shows. Esc, the collapse button
   or clicking elsewhere fold it back; it never hides itself. While an automatic switch is armed the
-  peek opens by itself with the countdown, **Switch now** and **Hold 1h**.
+  peek opens by itself with the countdown, **Switch now** (which switches) and **Hold 1h**.
 - A **drag grip** along the bottom of the notch moves it up and down the right edge, by pointer or
   keyboard; the position is saved once per move.
 - A **notch menu** (right-click, or the **⋯** button): Open CC Logins, Settings, Hide notch, Quit.
@@ -27,9 +28,9 @@ A breaking change to any of those bumps the minor version, since major is pinned
 ### Changed
 
 - The tray icon is hidden while the notch is on, and only then: when the notch is off, unsupported
-  (Linux on a Wayland session) or not confirmed on screen, the tray icon and popover work as
-  before. The app re-checks every 30 seconds and restores the tray after two failed checks in a row.
-- On macOS the Dock icon is shown only while the main window is open.
+  (Linux on a Wayland session) or not confirmed on screen with its page ready, the tray icon and
+  popover work as before. The app re-checks every 30 seconds and restores the tray after two failed checks in a row.
+- On macOS, while the notch is showing, the Dock icon is shown only while the main window is open.
 - On Linux the notch is an opaque rectangle instead of a curved, transparent window.
 - The settings file gains two additive fields, `notchEnabled` (default `true`, including for an
   existing install) and `notchOffset`. Saving the notch's position does not cancel an armed
