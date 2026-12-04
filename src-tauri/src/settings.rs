@@ -21,6 +21,11 @@ use tokio::sync::watch;
 
 use crate::runtime::RuntimePolicy;
 
+/// Emitted to every window with the new [`SettingsSnapshot`] after any
+/// committed settings change, including the notch's own position and its
+/// on/off switch.
+pub const SETTINGS_UPDATED_EVENT: &str = "settings://updated";
+
 /// How the next account is chosen when auto-switching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -210,6 +215,21 @@ pub struct Settings {
     /// never launches `claude`, only interactive login does, so this field has
     /// nothing to contribute to the policy the poller reads.
     pub claude_binary_path: Option<String>,
+
+    /// Whether the screen-edge notch is shown. On by default, including for a
+    /// file written by 0.3.0 that has no such key. The notch still only takes
+    /// over from the tray icon once it is confirmed on screen; see
+    /// `notch::status`.
+    ///
+    /// Downgrade note: 0.3.0 does not know this field, drops it on its next
+    /// save and falls back to the tray. Harmless.
+    pub notch_enabled: bool,
+
+    /// Where the notch sits along the right edge, as a fraction of its travel
+    /// range: `0.0` is the top, `1.0` the bottom, `None` is centred. A
+    /// fraction rather than pixels so a change of resolution or scaling keeps
+    /// the notch on screen.
+    pub notch_offset: Option<f64>,
 }
 
 impl Default for Settings {
@@ -233,6 +253,8 @@ impl Default for Settings {
             display_mode: DisplayMode::default(),
             history_retention_days: 14,
             claude_binary_path: None,
+            notch_enabled: true,
+            notch_offset: None,
         }
     }
 }
@@ -257,6 +279,12 @@ impl Settings {
             .claude_binary_path
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty());
+        // A fraction of the travel range. NaN and infinities cannot be placed
+        // anywhere, so they mean "centred", like a missing value.
+        self.notch_offset = self
+            .notch_offset
+            .filter(|offset| offset.is_finite())
+            .map(|offset| offset.clamp(0.0, 1.0));
         self
     }
 }
@@ -296,6 +324,63 @@ pub struct SettingsPatch {
     pub history_retention_days: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_present_nullable")]
     pub claude_binary_path: Option<Option<String>>,
+    pub notch_enabled: Option<bool>,
+    /// Nested like the pause: omitted keeps the position, `null` centres.
+    #[serde(default, deserialize_with = "deserialize_present_nullable")]
+    pub notch_offset: Option<Option<f64>>,
+}
+
+impl SettingsPatch {
+    /// True when the patch sets at least one notch field and nothing else.
+    ///
+    /// The notch's position and switch have no bearing on the auto-switch
+    /// daemon, and every published policy revision cancels an armed switch
+    /// (see `poller`'s policy handling). Dragging the notch must therefore not
+    /// publish one. Destructured without `..` so a new field cannot be added
+    /// to the patch without deciding here which side it is on.
+    pub fn touches_only_notch(&self) -> bool {
+        let Self {
+            auto_switch_enabled,
+            auto_switch_paused_until,
+            threshold,
+            cooldown_seconds,
+            hysteresis_pct,
+            unhealthy_ticks,
+            strategy,
+            grace_seconds,
+            notify_on_switch,
+            notify_on_exhausted,
+            notify_on_expiry,
+            start_at_login,
+            auto_check_updates,
+            theme,
+            clock_format,
+            display_mode,
+            history_retention_days,
+            claude_binary_path,
+            notch_enabled,
+            notch_offset,
+        } = self;
+        (notch_enabled.is_some() || notch_offset.is_some())
+            && auto_switch_enabled.is_none()
+            && auto_switch_paused_until.is_none()
+            && threshold.is_none()
+            && cooldown_seconds.is_none()
+            && hysteresis_pct.is_none()
+            && unhealthy_ticks.is_none()
+            && strategy.is_none()
+            && grace_seconds.is_none()
+            && notify_on_switch.is_none()
+            && notify_on_exhausted.is_none()
+            && notify_on_expiry.is_none()
+            && start_at_login.is_none()
+            && auto_check_updates.is_none()
+            && theme.is_none()
+            && clock_format.is_none()
+            && display_mode.is_none()
+            && history_retention_days.is_none()
+            && claude_binary_path.is_none()
+    }
 }
 
 fn deserialize_present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -410,6 +495,32 @@ impl SettingsStore {
         )
     }
 
+    /// Save the notch's switch and/or position without touching the daemon.
+    ///
+    /// Goes through the same atomic save and revision bump as every other
+    /// update, but never publishes a policy (see
+    /// [`SettingsPatch::touches_only_notch`]). `offset` is nested like the
+    /// patch field: `Some(None)` centres the notch, `None` leaves it alone.
+    /// No revision check: the notch owns these two fields, and a drag must
+    /// not fail because an unrelated setting changed meanwhile.
+    pub fn set_notch(
+        &self,
+        enabled: Option<bool>,
+        offset: Option<Option<f64>>,
+        now: DateTime<Utc>,
+    ) -> Result<SettingsSnapshot, SettingsUpdateError> {
+        let mut state = self.lock_state();
+        self.commit_locked(
+            &mut state,
+            SettingsPatch {
+                notch_enabled: enabled,
+                notch_offset: offset,
+                ..SettingsPatch::default()
+            },
+            now,
+        )
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, SettingsState> {
         self.state
             .lock()
@@ -422,6 +533,7 @@ impl SettingsStore {
         patch: SettingsPatch,
         now: DateTime<Utc>,
     ) -> Result<SettingsSnapshot, SettingsUpdateError> {
+        let notch_only = patch.touches_only_notch();
         let mut settings = state.settings.clone();
         apply_patch(&mut settings, patch);
         if settings
@@ -437,8 +549,12 @@ impl SettingsStore {
 
         state.revision = revision;
         state.settings = settings.clone();
-        self.policy_tx
-            .send_replace(RuntimePolicy::from_settings(revision, &settings, now));
+        // A notch-only change is saved and revisioned but never reaches the
+        // daemon: a published policy cancels an armed auto-switch.
+        if !notch_only {
+            self.policy_tx
+                .send_replace(RuntimePolicy::from_settings(revision, &settings, now));
+        }
 
         Ok(SettingsSnapshot { revision, settings })
     }
@@ -498,6 +614,12 @@ fn apply_patch(settings: &mut Settings, patch: SettingsPatch) {
     }
     if let Some(value) = patch.claude_binary_path {
         settings.claude_binary_path = value;
+    }
+    if let Some(value) = patch.notch_enabled {
+        settings.notch_enabled = value;
+    }
+    if let Some(value) = patch.notch_offset {
+        settings.notch_offset = value;
     }
 }
 
@@ -1190,5 +1312,200 @@ mod tests {
         let resumed = store.resume(fixed_now()).unwrap();
         assert_eq!(resumed.settings.auto_switch_paused_until, None);
         assert_eq!(resumed.revision, 2);
+    }
+
+    #[test]
+    fn notch_is_on_and_centred_by_default() {
+        let defaults = Settings::default();
+        assert!(defaults.notch_enabled);
+        assert_eq!(defaults.notch_offset, None);
+    }
+
+    #[test]
+    fn a_settings_file_from_0_3_0_loads_with_the_notch_on_and_centred() {
+        // 0.3.0 wrote no notch keys. Everything else must survive, and the
+        // notch must come up on, since it is on by default for upgraders.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            settings_path(dir.path()),
+            r#"{"threshold": 71, "autoSwitchEnabled": true, "graceSeconds": 20}"#,
+        )
+        .unwrap();
+
+        let loaded = load(dir.path());
+
+        assert!(loaded.notch_enabled);
+        assert_eq!(loaded.notch_offset, None);
+        assert_eq!(loaded.threshold, 71);
+        assert!(loaded.auto_switch_enabled);
+        assert_eq!(loaded.grace_seconds, 20);
+    }
+
+    #[test]
+    fn notch_fields_round_trip_through_disk_in_camel_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            notch_enabled: false,
+            notch_offset: Some(0.25),
+            ..Settings::default()
+        };
+
+        save(dir.path(), &settings).unwrap();
+
+        let text = std::fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(text.contains("\"notchEnabled\": false"), "{text}");
+        assert!(text.contains("\"notchOffset\": 0.25"), "{text}");
+        assert_eq!(load(dir.path()), settings);
+    }
+
+    #[test]
+    fn notch_offset_is_clamped_and_non_finite_means_centred() {
+        let offset = |value: f64| {
+            Settings {
+                notch_offset: Some(value),
+                ..Settings::default()
+            }
+            .sanitised()
+            .notch_offset
+        };
+
+        assert_eq!(offset(-3.0), Some(0.0));
+        assert_eq!(offset(7.5), Some(1.0));
+        assert_eq!(offset(0.4), Some(0.4));
+        assert_eq!(offset(f64::NAN), None);
+        assert_eq!(offset(f64::INFINITY), None);
+        assert_eq!(offset(f64::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn a_patch_accepts_the_two_notch_keys_and_still_rejects_unknown_ones() {
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"notchEnabled":false,"notchOffset":0.75}"#).unwrap();
+        assert_eq!(patch.notch_enabled, Some(false));
+        assert_eq!(patch.notch_offset, Some(Some(0.75)));
+
+        let omitted: SettingsPatch = serde_json::from_str("{}").unwrap();
+        let cleared: SettingsPatch = serde_json::from_str(r#"{"notchOffset":null}"#).unwrap();
+        assert_eq!(omitted.notch_offset, None);
+        assert_eq!(cleared.notch_offset, Some(None));
+
+        assert!(serde_json::from_str::<SettingsPatch>(r#"{"notchColour":1}"#).is_err());
+    }
+
+    #[test]
+    fn touches_only_notch_needs_a_notch_field_and_nothing_else() {
+        let empty = SettingsPatch::default();
+        let switch_only = SettingsPatch {
+            notch_enabled: Some(false),
+            ..SettingsPatch::default()
+        };
+        let centre_only = SettingsPatch {
+            notch_offset: Some(None),
+            ..SettingsPatch::default()
+        };
+        let mixed = SettingsPatch {
+            notch_offset: Some(Some(0.5)),
+            threshold: Some(80),
+            ..SettingsPatch::default()
+        };
+        let other_only = SettingsPatch {
+            threshold: Some(80),
+            ..SettingsPatch::default()
+        };
+
+        assert!(!empty.touches_only_notch());
+        assert!(switch_only.touches_only_notch());
+        assert!(centre_only.touches_only_notch());
+        assert!(!mixed.touches_only_notch());
+        assert!(!other_only.touches_only_notch());
+    }
+
+    #[test]
+    fn a_notch_only_patch_is_saved_and_revisioned_but_publishes_no_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf(), fixed_now());
+        let mut policy = store.subscribe_policy();
+        policy.mark_unchanged();
+
+        let result = store
+            .update(
+                0,
+                SettingsPatch {
+                    notch_offset: Some(Some(0.9)),
+                    notch_enabled: Some(false),
+                    ..SettingsPatch::default()
+                },
+                fixed_now(),
+            )
+            .unwrap();
+
+        assert_eq!(result.revision, 1);
+        assert_eq!(result.settings.notch_offset, Some(0.9));
+        assert!(!result.settings.notch_enabled);
+        assert_eq!(load(dir.path()).notch_offset, Some(0.9));
+        assert!(
+            !policy.has_changed().unwrap(),
+            "a notch-only patch must not cancel an armed auto-switch"
+        );
+        assert_eq!(policy.borrow().revision, 0);
+    }
+
+    #[test]
+    fn a_mixed_patch_still_publishes_the_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf(), fixed_now());
+        let mut policy = store.subscribe_policy();
+        policy.mark_unchanged();
+
+        store
+            .update(
+                0,
+                SettingsPatch {
+                    notch_offset: Some(Some(0.1)),
+                    threshold: Some(80),
+                    ..SettingsPatch::default()
+                },
+                fixed_now(),
+            )
+            .unwrap();
+
+        assert!(policy.has_changed().unwrap());
+        assert_eq!(policy.borrow().revision, 1);
+        assert_eq!(policy.borrow().threshold, 80.0);
+    }
+
+    #[test]
+    fn set_notch_saves_without_a_revision_check_and_publishes_no_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf(), fixed_now());
+        store
+            .update(
+                0,
+                SettingsPatch {
+                    threshold: Some(80),
+                    ..SettingsPatch::default()
+                },
+                fixed_now(),
+            )
+            .unwrap();
+        let mut policy = store.subscribe_policy();
+        policy.mark_unchanged();
+
+        let moved = store.set_notch(None, Some(Some(0.6)), fixed_now()).unwrap();
+        assert_eq!(moved.revision, 2);
+        assert_eq!(moved.settings.notch_offset, Some(0.6));
+        assert!(moved.settings.notch_enabled, "an omitted switch is kept");
+
+        let hidden = store.set_notch(Some(false), None, fixed_now()).unwrap();
+        assert!(!hidden.settings.notch_enabled);
+        assert_eq!(hidden.settings.notch_offset, Some(0.6), "position is kept");
+
+        let centred = store.set_notch(None, Some(None), fixed_now()).unwrap();
+        assert_eq!(centred.settings.notch_offset, None);
+        assert_eq!(centred.settings.threshold, 80);
+
+        assert!(!policy.has_changed().unwrap());
+        assert_eq!(policy.borrow().revision, 1);
+        assert_eq!(load(dir.path()), centred.settings);
     }
 }

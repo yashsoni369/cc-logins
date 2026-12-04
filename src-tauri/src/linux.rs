@@ -26,6 +26,11 @@
 //! initialises ([`apply_webkit_env_workarounds`]), and (2)/(3) with a
 //! focus-and-resize nudge applied to a window right after it is shown
 //! ([`nudge_window`]).
+//!
+//! It also answers one question the notch needs before it shows anything:
+//! is this a Wayland session ([`is_wayland_session`])? Wayland gives an
+//! ordinary window no way to pin itself to a screen edge, so the notch is not
+//! offered there and the tray icon stays.
 
 use std::env;
 
@@ -131,6 +136,49 @@ pub fn apply_webkit_env_workarounds() {
     }
 }
 
+// ── Session type ───────────────────────────────────────────────────────────
+
+/// Decide from three environment values whether the session is Wayland.
+///
+/// Wayland if `XDG_SESSION_TYPE` says so, or `WAYLAND_DISPLAY` names a socket
+/// (the display manager does not always set the first). Either is overruled by
+/// `GDK_BACKEND` choosing X11 first, since a GTK app forced onto XWayland
+/// positions its windows like any X11 one. Empty values count as unset.
+///
+/// Pure and not `cfg`-gated, so its tests run on every CI OS.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn wayland_from_env(
+    xdg_session_type: Option<&str>,
+    wayland_display: Option<&str>,
+    gdk_backend: Option<&str>,
+) -> bool {
+    let wayland = xdg_session_type.is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"))
+        || wayland_display.is_some_and(|v| !v.trim().is_empty());
+    let forced_x11 = gdk_backend.is_some_and(|v| {
+        v.split(',')
+            .next()
+            .is_some_and(|first| first.trim().eq_ignore_ascii_case("x11"))
+    });
+    wayland && !forced_x11
+}
+
+/// Whether the current session is Wayland. Always `false` off Linux.
+pub fn is_wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let var = |key: &str| env::var(key).ok();
+        wayland_from_env(
+            var("XDG_SESSION_TYPE").as_deref(),
+            var("WAYLAND_DISPLAY").as_deref(),
+            var("GDK_BACKEND").as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 // ── Focus / surface-reactivation nudge ─────────────────────────────────────
 
 /// Delay after `show()` before the first re-focus attempt, to give GTK's
@@ -211,6 +259,10 @@ fn bump_width(size: (u32, u32)) -> (u32, u32) {
 /// appear" path: normal startup (`setup()`), single-instance re-activation
 /// (`reveal()`), and the tray popover toggle (`toggle_popover()`), in each
 /// case right after the existing `set_focus()` call.
+///
+/// **Never call this on the notch window.** The notch must never take focus
+/// (it would pull it from the terminal the user is typing in), and the ±1px
+/// resize would visibly jump a window that is pinned to a screen edge.
 ///
 /// No-op on every platform except Linux. Fire-and-forget: the delayed steps
 /// run on Tauri's async runtime, so this returns immediately and never
@@ -355,5 +407,41 @@ mod tests {
         let _compositing = crate::test_support::EnvGuard::unset("WEBKIT_DISABLE_COMPOSITING_MODE");
 
         apply_webkit_env_workarounds();
+    }
+
+    #[test]
+    fn wayland_is_detected_from_the_session_type_or_the_display_socket() {
+        assert!(wayland_from_env(Some("wayland"), None, None));
+        assert!(wayland_from_env(Some(" Wayland "), None, None));
+        assert!(wayland_from_env(None, Some("wayland-0"), None));
+        assert!(wayland_from_env(Some("x11"), Some("wayland-0"), None));
+    }
+
+    #[test]
+    fn x11_and_unknown_sessions_are_not_wayland() {
+        assert!(!wayland_from_env(Some("x11"), None, None));
+        assert!(!wayland_from_env(Some("tty"), None, None));
+        assert!(!wayland_from_env(None, None, None));
+        assert!(!wayland_from_env(Some(""), Some("  "), None));
+    }
+
+    #[test]
+    fn gdk_backend_x11_overrules_a_wayland_session() {
+        assert!(!wayland_from_env(Some("wayland"), Some("wayland-0"), Some("x11")));
+        assert!(!wayland_from_env(Some("wayland"), None, Some(" X11 ")));
+        assert!(!wayland_from_env(Some("wayland"), None, Some("x11,wayland")));
+    }
+
+    #[test]
+    fn gdk_backend_that_does_not_lead_with_x11_does_not_overrule() {
+        assert!(wayland_from_env(Some("wayland"), None, Some("wayland")));
+        assert!(wayland_from_env(Some("wayland"), None, Some("wayland,x11")));
+        assert!(wayland_from_env(Some("wayland"), None, Some("")));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn off_linux_there_is_never_a_wayland_session() {
+        assert!(!is_wayland_session());
     }
 }
