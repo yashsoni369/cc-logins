@@ -385,6 +385,17 @@ export interface Settings {
    * because a pre-0.3 backend does not send it.
    */
   displayMode?: "used" | "left";
+  /**
+   * Whether the screen-edge notch is shown. On by default, also for a file
+   * written by 0.3.0. Mirrors `Settings::notch_enabled`.
+   */
+  notchEnabled: boolean;
+  /**
+   * Where the notch sits along the right edge, as a fraction of its travel
+   * range: 0 is the top, 1 the bottom, `null` is centred. Written by the
+   * notch's own drag grip, not by a settings control.
+   */
+  notchOffset: number | null;
 }
 
 export interface SettingsSnapshot {
@@ -413,6 +424,37 @@ export interface DaemonStatus {
   phase: DaemonPhase;
   updatedAt: string;
 }
+
+// ── notch ─────────────────────────────────────────────────────────────────
+
+/** Mirrors `src-tauri/src/notch.rs`, serde camelCase. */
+export type NotchMode = "collapsed" | "peek" | "expanded";
+
+/** Curved on macOS and Windows, a plain opaque rectangle on Linux. */
+export type NotchShape = "curved" | "square";
+
+/** Why the notch is not the surface right now. */
+export type NotchReason = "disabled" | "wayland" | "noMonitor" | "showFailed" | "offscreen";
+
+export interface NotchStatus {
+  /** This session can show a notch at all (false on Wayland). */
+  supported: boolean;
+  /** The "Show the notch" setting is on. */
+  enabled: boolean;
+  /** Shown and confirmed on screen. Only then is the tray icon hidden. */
+  active: boolean;
+  reason: NotchReason | null;
+  shape: NotchShape;
+  /** Fraction of the travel range, `null` = centred. */
+  offset: number | null;
+  mode: NotchMode;
+}
+
+/** A keyboard step on the grip: arrows 2 %, Page keys 10 %, Home and End the ends. */
+export type NudgeStep = "up" | "down" | "pageUp" | "pageDown" | "home" | "end";
+
+/** The two screens of the main window that other windows can ask for. */
+export type MainView = "home" | "settings";
 
 // ── about ─────────────────────────────────────────────────────────────────
 

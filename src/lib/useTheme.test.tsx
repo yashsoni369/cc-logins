@@ -25,6 +25,8 @@ const confirmed: SettingsSnapshot = {
     theme: "system",
     clockFormat: "system",
     claudeBinaryPath: null,
+    notchEnabled: true,
+    notchOffset: null,
   },
 };
 
