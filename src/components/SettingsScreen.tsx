@@ -169,7 +169,9 @@ export default function SettingsScreen({
       ? null
       : notch.reason === "wayland"
         ? "Not available on Wayland; using the tray icon."
-        : notch.enabled && !notch.active
+        : // No reason yet means the notch is still on its way up (the first
+          // second after launch, or until its page reports ready): not a failure.
+          notch.enabled && !notch.active && notch.reason !== null
           ? "Couldn't show the notch; using the tray icon."
           : null;
 
@@ -522,7 +524,7 @@ export default function SettingsScreen({
           <div className="field">
             <div className="k">
               Show the notch
-              <i>A small dock on the right edge of the screen. While it is on, the tray icon is hidden.</i>
+              <i>A small dock on the right edge of the screen. The tray icon is hidden while the notch is showing, and comes back if it can't be shown.</i>
             </div>
             <div className="v">
               <Toggle
