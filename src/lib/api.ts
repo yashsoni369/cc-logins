@@ -26,6 +26,10 @@ import type {
   DayStat,
   Environment,
   HistorySummary,
+  MainView,
+  NotchMode,
+  NotchStatus,
+  NudgeStep,
   Sample,
   Settings,
   SettingsPatch,
@@ -289,6 +293,36 @@ export async function onDaemonStatusUpdated(
   if (!hasBackend()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<DaemonStatus>("daemon://status", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://status`, emitted by the backend whenever the notch's
+ * status changes. No-op without a backend.
+ */
+export async function onNotchStatus(handler: (status: NotchStatus) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NotchStatus>("notch://status", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://pointer`: the pointer entered or left the notch. Sent
+ * on macOS only, where a window of an inactive app gets no hover events.
+ */
+export async function onNotchPointer(handler: (pointer: NotchPointer) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NotchPointer>("notch://pointer", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `app://navigate`: another window asks the main window to show
+ * one of its screens.
+ */
+export async function onNavigate(handler: (navigate: NavigatePayload) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NavigatePayload>("app://navigate", (event) => handler(event.payload));
 }
 
 // ─── writers ─────────────────────────────────────────────────────────────────
@@ -619,6 +653,8 @@ export const DEFAULT_SETTINGS: Settings = {
   clockFormat: "system",
   claudeBinaryPath: null,
   displayMode: "used",
+  notchEnabled: true,
+  notchOffset: null,
 };
 
 /** Current settings. Falls back to the same defaults the backend ships with. */
@@ -680,6 +716,99 @@ export async function getDaemonStatus(): Promise<Sourced<DaemonStatus>> {
     };
   }
   return { data: await call<DaemonStatus>("get_daemon_status"), live: true };
+}
+
+// ─── notch ───────────────────────────────────────────────────────────────────
+// The notch window's commands. Unlike the writers above these touch no
+// credentials, only a window and one position setting, so without a backend
+// (a plain browser showing sample data) they quietly do nothing instead of
+// throwing: the notch page is meant to be viewable there.
+
+/** Payload of `notch://pointer`. */
+export interface NotchPointer {
+  inside: boolean;
+}
+
+/** Payload of `app://navigate`. */
+export interface NavigatePayload {
+  view: MainView;
+}
+
+/** What the notch reports with no backend: on, centred, collapsed, not yet shown. */
+const SAMPLE_NOTCH_STATUS: NotchStatus = {
+  supported: true,
+  enabled: true,
+  active: false,
+  reason: null,
+  shape: "curved",
+  offset: null,
+  mode: "collapsed",
+};
+
+export async function getNotchStatus(): Promise<Sourced<NotchStatus>> {
+  if (!hasBackend()) return { data: SAMPLE_NOTCH_STATUS, live: false };
+  return { data: await call<NotchStatus>("notch_status"), live: true };
+}
+
+/**
+ * Switch the notch's size. `contentHeight` is the measured content height in
+ * logical px; leave it out (or pass 0) to keep the last one the backend has,
+ * as when collapsing on Esc.
+ */
+export async function notchSetMode(mode: NotchMode, contentHeight = 0): Promise<NotchStatus> {
+  if (!hasBackend()) return { ...SAMPLE_NOTCH_STATUS, mode };
+  return call<NotchStatus>("notch_set_mode", { mode, contentHeight });
+}
+
+/** Start dragging the grip. The size stays frozen until `notchDragEnd`. */
+export async function notchDragStart(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("notch_drag_start");
+}
+
+/** Follow the cursor, vertically. Resolves to the offset reached (0..1). */
+export async function notchDragMove(): Promise<number> {
+  if (!hasBackend()) return 0.5;
+  return call<number>("notch_drag_move");
+}
+
+/** End the drag; the backend saves the position once. */
+export async function notchDragEnd(): Promise<NotchStatus> {
+  if (!hasBackend()) return SAMPLE_NOTCH_STATUS;
+  return call<NotchStatus>("notch_drag_end");
+}
+
+/** One keyboard step on the grip. Resolves to the offset reached (0..1). */
+export async function notchNudge(step: NudgeStep): Promise<number> {
+  if (!hasBackend()) return 0.5;
+  return call<number>("notch_nudge", { step });
+}
+
+/** Save the position a nudge left unsaved. */
+export async function notchCommitOffset(): Promise<NotchStatus> {
+  if (!hasBackend()) return SAMPLE_NOTCH_STATUS;
+  return call<NotchStatus>("notch_commit_offset");
+}
+
+/**
+ * Open the native notch menu at a point in the notch window (logical px), or
+ * under the ⋯ button when no point is given.
+ */
+export async function notchShowMenu(x?: number, y?: number): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("notch_show_menu", { x, y });
+}
+
+/** Show the main window, on a given screen if asked. */
+export async function openMain(view?: MainView): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("open_main", { view });
+}
+
+/** Quit the app. */
+export async function quitApp(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("quit_app");
 }
 
 // ─── about ───────────────────────────────────────────────────────────────
