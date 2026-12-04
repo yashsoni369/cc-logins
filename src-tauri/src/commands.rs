@@ -1100,28 +1100,46 @@ fn menu_point(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
     x.zip(y).filter(|(x, y)| x.is_finite() && y.is_finite())
 }
 
+/// Run `attempt`, then `announce`, on every way out of it: a result, an error
+/// and an early `?` alike. The UI waits for the announcement to end the hold it
+/// took when it asked for a menu, so a path that skipped it would leave the
+/// notch holding for a menu that is not there (M6).
+fn announce_after<T>(
+    attempt: impl FnOnce() -> IpcResult<T>,
+    announce: impl FnOnce(),
+) -> IpcResult<T> {
+    let result = attempt();
+    announce();
+    result
+}
+
 /// Open the notch's native menu: at a point in the notch window, or at the
 /// cursor. The menu is a separate OS window, so it may extend past the 44 px
 /// notch; the notch itself keeps its size while it is open.
 ///
 /// When the popup returns (macOS and Windows block until the menu is gone) the
-/// `notch://menu-closed` event follows, whether the menu opened or not, so the
-/// UI never waits for a menu that is not there. On Linux muda spins GTK's main
-/// loop until the menu's `cancel` or `selection-done` signal, so it blocks too
-/// (research-fix-r.md). Window-less or errored popups still emit the event.
+/// `notch://menu-closed` event follows, whether the menu opened or not: a
+/// missing window, a menu that could not be built and a popup that failed all
+/// announce too, so the UI never waits for a menu that is not there. On Linux
+/// muda spins GTK's main loop until the menu's `cancel` or `selection-done`
+/// signal, so it blocks too (research-fix-r.md).
 #[tauri::command]
 pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> IpcResult<()> {
-    let window = app
-        .get_webview_window(crate::notch::NOTCH_LABEL)
-        .ok_or_else(|| IpcError::Internal("the notch window does not exist".to_string()))?;
-    let menu = crate::entry_points::build_notch_menu(&app)
-        .map_err(|error| IpcError::Internal(error.to_string()))?;
-    let shown = match menu_point(x, y) {
-        Some((x, y)) => window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y)),
-        None => window.popup_menu(&menu),
-    };
-    crate::notch::emit_menu_closed(&app);
-    shown.map_err(|error| IpcError::Internal(error.to_string()))
+    announce_after(
+        || {
+            let window = app
+                .get_webview_window(crate::notch::NOTCH_LABEL)
+                .ok_or_else(|| IpcError::Internal("the notch window does not exist".to_string()))?;
+            let menu = crate::entry_points::build_notch_menu(&app)
+                .map_err(|error| IpcError::Internal(error.to_string()))?;
+            let shown = match menu_point(x, y) {
+                Some((x, y)) => window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y)),
+                None => window.popup_menu(&menu),
+            };
+            shown.map_err(|error| IpcError::Internal(error.to_string()))
+        },
+        || crate::notch::emit_menu_closed(&app),
+    )
 }
 
 fn get_settings_from(state: &AppState) -> crate::settings::SettingsSnapshot {
@@ -1789,6 +1807,48 @@ mod tests {
         assert_eq!(menu_point(None, Some(1.0)), None);
         assert_eq!(menu_point(Some(f64::NAN), Some(1.0)), None);
         assert_eq!(menu_point(Some(1.0), Some(f64::INFINITY)), None);
+    }
+
+    #[test]
+    fn the_menu_announces_its_end_after_a_popup_that_worked() {
+        let mut order = Vec::new();
+
+        let result = announce_after(
+            || {
+                order.push("popup");
+                Ok(())
+            },
+            || order.push("announce"),
+        );
+
+        assert!(result.is_ok());
+        assert_eq!(order, ["popup", "announce"]);
+    }
+
+    #[test]
+    fn the_menu_announces_its_end_after_every_early_error_too() {
+        // No window, no menu, a popup that failed: each returns early with `?`.
+        for message in ["no window", "no menu", "popup failed"] {
+            let announced = std::cell::Cell::new(false);
+
+            let result: IpcResult<()> = announce_after(
+                || Err(IpcError::Internal(message.to_string())),
+                || announced.set(true),
+            );
+
+            assert!(matches!(result, Err(IpcError::Internal(ref got)) if got == message));
+            assert!(announced.get(), "no announcement after: {message}");
+        }
+    }
+
+    #[test]
+    fn the_menu_announces_once_and_hands_back_the_popup_result_unchanged() {
+        let announcements = std::cell::Cell::new(0);
+
+        let result = announce_after(|| Ok(7), || announcements.set(announcements.get() + 1));
+
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(announcements.get(), 1);
     }
 
     #[test]

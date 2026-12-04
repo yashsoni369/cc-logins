@@ -148,7 +148,61 @@ fn run(app: &AppHandle) {
 
 // ── The readiness deadline (C1) ─────────────────────────────────────────────
 
-static DEADLINE_ARMED: AtomicBool = AtomicBool::new(false);
+/// Who is watching the notch's page: at most one task at a time.
+///
+/// The task and anyone who wants a watch (`apply` after a reload or a show)
+/// meet at this slot, under one lock. A task gives the slot up only after
+/// asking, inside that lock, whether anything is left to watch; and whoever
+/// changed the page's state did so *before* it asks for a watch. So whichever
+/// comes first, a pending load is watched by the old task (it finds the work
+/// and keeps the slot) or by a new one (the old one already let go). The old
+/// way, a flag cleared after the task had decided to stop, could lose both.
+#[derive(Debug)]
+pub struct DeadlineSlot {
+    owned: bool,
+}
+
+impl DeadlineSlot {
+    pub const fn new() -> Self {
+        Self { owned: false }
+    }
+
+    /// Ask for a watch. `true`: the caller must start the task. `false`: one
+    /// is running and will see the new state.
+    pub fn arm(&mut self) -> bool {
+        !std::mem::replace(&mut self.owned, true)
+    }
+
+    /// The task is done, whatever there is to watch.
+    pub fn release(&mut self) {
+        self.owned = false;
+    }
+
+    /// The task has run out of things to wait for. Gives the slot up, unless
+    /// `still_needed` says that something arrived meanwhile. Returns whether
+    /// it was given up: `false` means look again.
+    pub fn release_unless(&mut self, still_needed: impl FnOnce() -> bool) -> bool {
+        if still_needed() {
+            return false;
+        }
+        self.owned = false;
+        true
+    }
+}
+
+impl Default for DeadlineSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static DEADLINE: Mutex<DeadlineSlot> = Mutex::new(DeadlineSlot::new());
+
+fn lock_deadline() -> MutexGuard<'static, DeadlineSlot> {
+    DEADLINE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Watch the notch's page, once at a time: wait for it to say it is ready
 /// (by [`notch::READY_DEADLINE`]) and, once it is, for its next beat (by
@@ -156,7 +210,7 @@ static DEADLINE_ARMED: AtomicBool = AtomicBool::new(false);
 /// the notch and keep the tray. Sleeps until the next deadline, never polls.
 /// Any thread.
 fn arm_ready_deadline(app: &AppHandle) {
-    if DEADLINE_ARMED.swap(true, Ordering::SeqCst) {
+    if !lock_deadline().arm() {
         return;
     }
     let app = app.clone();
@@ -176,18 +230,16 @@ fn arm_ready_deadline(app: &AppHandle) {
                     },
                 }
             };
-            DEADLINE_ARMED.store(false, Ordering::SeqCst);
             if timed_out {
+                lock_deadline().release();
                 let handle = app.clone();
                 if let Err(error) = app.run_on_main_thread(move || give_up_not_ready(&handle)) {
                     log::warn!("entry points: the readiness deadline could not run: {error}");
                 }
                 return;
             }
-            // A show that came in after the last look but before the flag was
-            // cleared found the task armed and did not start another: look
-            // again, so that no shown notch is left unwatched.
-            if !notch::needs_watching() || DEADLINE_ARMED.swap(true, Ordering::SeqCst) {
+            // A reload or a show may have come in since the last look.
+            if lock_deadline().release_unless(notch::needs_watching) {
                 return;
             }
         }
@@ -478,6 +530,66 @@ mod tests {
             notch_confirmed: bits & 4 != 0,
             main_visible: bits & 8 != 0,
         }
+    }
+
+    // ── the deadline slot (B1) ──────────────────────────────────────────────
+
+    #[test]
+    fn only_one_task_watches_at_a_time() {
+        let mut slot = DeadlineSlot::new();
+
+        assert!(slot.arm(), "the first ask starts the task");
+        assert!(!slot.arm(), "the second finds it running");
+        slot.release();
+        assert!(slot.arm(), "after it let go, a new ask starts another");
+    }
+
+    #[test]
+    fn a_task_with_nothing_left_lets_go_and_the_next_ask_starts_a_new_one() {
+        let mut slot = DeadlineSlot::new();
+        assert!(slot.arm());
+
+        assert!(slot.release_unless(|| false));
+
+        assert!(slot.arm());
+    }
+
+    #[test]
+    fn a_reload_that_lands_as_the_old_task_decides_to_stop_is_still_watched() {
+        // The old task read "ready" and is about to stop. The page reloads: the
+        // state is reset, then `apply` asks for a watch and finds the old
+        // task's slot taken, so it starts none.
+        let mut slot = DeadlineSlot::new();
+        assert!(slot.arm());
+
+        let reloaded = true; // the reset
+        let asked_for_a_watch = slot.arm(); // apply's ask, before the task lets go
+        let released = slot.release_unless(|| reloaded);
+
+        assert!(!asked_for_a_watch, "the old task owns the slot");
+        assert!(!released, "so it must keep it and look again");
+        assert!(!slot.arm(), "and still nobody else starts one");
+    }
+
+    #[test]
+    fn a_reload_that_lands_after_the_old_task_let_go_gets_its_own_task() {
+        let mut slot = DeadlineSlot::new();
+        assert!(slot.arm());
+
+        assert!(slot.release_unless(|| false));
+        // The reset, then apply's ask.
+        assert!(slot.arm());
+    }
+
+    #[test]
+    fn a_task_that_timed_out_lets_go_before_it_gives_up() {
+        let mut slot = DeadlineSlot::new();
+        assert!(slot.arm());
+
+        slot.release();
+
+        // A new load while the give-up is queued can start its own deadline.
+        assert!(slot.arm());
     }
 
     // ── decide ──────────────────────────────────────────────────────────────

@@ -81,16 +81,24 @@ const WIDTH_EXPANDED: f64 = 364.0;
 /// Logical px kept clear above and below the notch, so it never touches a
 /// screen corner or sits under the taskbar's rounded edge.
 const EDGE_MARGIN: f64 = 8.0;
-/// Logical px at the bottom of the window that count as the grip for the macOS
-/// pointer fallback (`overGrip`).
+/// Height of the drag grip row, in logical px. Mirrors `.ngrip { height }` in
+/// `src/styles/notch.css`; `src/lib/notchGeometry.test.ts` fails if they differ.
 const GRIP_HEIGHT: f64 = 14.0;
+/// Height of the curved shell's top and bottom shoulders. Mirrors `--sh` in
+/// `notch.css` for the collapsed and peek sizes (the expanded notch has 20 px,
+/// but the pointer watch does not run there).
+const CURVED_SHOULDER: f64 = 16.0;
+/// How far the bottom shoulder tucks under the shell (`margin-top: -0.5px`).
+const CURVED_SHOULDER_OVERLAP: f64 = 0.5;
+/// The square shell's border, which the grip sits above. Mirrors
+/// `.notch-shell { border: 1px }` for `data-shape="square"`.
+const SQUARE_BORDER: f64 = 1.0;
 /// 14 px grip + 5 slots of 38 px: the collapsed height before the UI reports
 /// its own.
 const DEFAULT_CONTENT_HEIGHT: f64 = 204.0;
 
 /// Logical px from the right edge within which the macOS pointer watch polls
 /// at its fast rate.
-#[cfg(target_os = "macos")]
 const POINTER_NEAR_EDGE: f64 = 64.0;
 #[cfg(target_os = "macos")]
 const POINTER_POLL_NEAR: std::time::Duration = std::time::Duration::from_millis(100);
@@ -321,11 +329,12 @@ pub fn nudge_offset(offset: Option<f64>, step: NudgeStep) -> f64 {
     next.clamp(0.0, 1.0)
 }
 
-/// Whether a cursor at physical `x` is within 64 logical px of the right edge
-/// of `work`: the only place the macOS pointer watch needs to poll quickly.
+/// Whether a cursor at physical `x` is within [`POINTER_NEAR_EDGE`] logical px
+/// of the right edge of `work`: the only place the macOS pointer watch needs
+/// to poll quickly.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn near_right_edge(work: PhysicalRect, scale: f64, x: f64) -> bool {
-    x >= work.right() as f64 - 64.0 * sane_scale(scale)
+    x >= work.right() as f64 - POINTER_NEAR_EDGE * sane_scale(scale)
 }
 
 /// The macOS pointer watch reports in these modes. Not while expanded: a
@@ -342,12 +351,38 @@ fn pointer_poll_fast(near_edge: bool, inside: bool) -> bool {
     near_edge || inside
 }
 
-/// Whether a cursor at physical `(x, y)` is on the grip: inside `rect` and
-/// within its bottom [`GRIP_HEIGHT`] logical px. The grip is the one part of
+/// Whether a cursor at physical `(x, y)` is in the last [`GRIP_HEIGHT`] logical
+/// px of `rect`. For the grip of a shell that ends at the bottom of its window
+/// (see [`over_drawn_grip`] for the real shells). The grip is the one part of
 /// the window that must not open the peek (M4).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn over_grip(rect: PhysicalRect, scale: f64, x: f64, y: f64) -> bool {
     rect.contains(x, y) && y >= rect.bottom() as f64 - GRIP_HEIGHT * sane_scale(scale)
+}
+
+/// Logical px between the bottom of the window and the bottom of the grip, in
+/// this shell. The grip is the last row of the shell, and the shell does not
+/// reach the window's bottom: the curved one ends above its bottom shoulder,
+/// the square one above its border (M4).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn grip_inset(shape: NotchShape) -> f64 {
+    match shape {
+        NotchShape::Curved => CURVED_SHOULDER - CURVED_SHOULDER_OVERLAP,
+        NotchShape::Square => SQUARE_BORDER,
+    }
+}
+
+/// Whether a cursor at physical `(x, y)` is on the grip *as drawn* in `shape`:
+/// [`over_grip`] on the window less the part below the shell. The cursor over
+/// the shoulder, which is part of the window but not of the grip, is not on it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn over_drawn_grip(shape: NotchShape, rect: PhysicalRect, scale: f64, x: f64, y: f64) -> bool {
+    let inset = (grip_inset(shape) * sane_scale(scale)).round() as u32;
+    let shell = PhysicalRect {
+        h: rect.h.saturating_sub(inset),
+        ..rect
+    };
+    over_grip(shell, scale, x, y)
 }
 
 /// What one look at the cursor found.
@@ -372,6 +407,23 @@ fn read_pointer(
         inside: rect.contains(x, y),
         over_grip: over_grip(rect, scale, x, y),
         near_edge: near_right_edge(work, scale, x),
+    }
+}
+
+/// [`read_pointer`] with `over_grip` taken from where the grip is drawn in
+/// `shape`, not from the window's last 14 px.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn read_pointer_in_shell(
+    shape: NotchShape,
+    rect: PhysicalRect,
+    work: PhysicalRect,
+    scale: f64,
+    x: f64,
+    y: f64,
+) -> PointerReading {
+    PointerReading {
+        over_grip: over_drawn_grip(shape, rect, scale, x, y),
+        ..read_pointer(rect, work, scale, x, y)
     }
 }
 
@@ -556,10 +608,16 @@ impl NotchState {
 
     /// The page started (re)loading: it is not ready until it says so. A
     /// window that is on screen starts waiting now.
+    ///
+    /// A reload also ends a drag the old page was holding: its `notchDragEnd`
+    /// went with it, and a grab left behind would park every resize and make
+    /// the watchdog skip its checks until some other drag ended (M2).
     fn page_started(&mut self, visible: bool, now: Instant) {
         self.ready = false;
         self.waiting_since = visible.then_some(now);
         self.last_beat = None;
+        self.grab = None;
+        self.parked = None;
     }
 
     fn page_ready(&mut self) {
@@ -1256,7 +1314,14 @@ fn sample_pointer(app: &AppHandle) -> PointerSample {
     ) else {
         return PointerSample::Idle;
     };
-    PointerSample::Reading(read_pointer(rect, work, scale, cursor.x, cursor.y))
+    PointerSample::Reading(read_pointer_in_shell(
+        shell_shape(),
+        rect,
+        work,
+        scale,
+        cursor.x,
+        cursor.y,
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -1637,6 +1702,89 @@ mod tests {
         assert!(!over_grip(window, 1.0, 1890.0, 622.0));
     }
 
+    // The curved window has a 15.5 px shoulder under its shell (rounded to 16
+    // physical px here), and the grip is the shell's last 14 px: for a
+    // 44 x 204 window at (1876, 418), bottom 622, the grip is y in 592 .. 606
+    // (curved) and 607 .. 621 (square).
+
+    #[test]
+    fn the_curved_grip_sits_above_the_bottom_shoulder() {
+        let window = rect(1876, 418, 44, 204);
+        let on = |y| over_drawn_grip(NotchShape::Curved, window, 1.0, 1890.0, y);
+
+        // 22 px above the window bottom is on the grip, and used to read as off it.
+        assert!(on(600.0));
+        assert!(on(592.0));
+        assert!(on(605.0));
+        // The shoulder below the grip is not the grip (it used to be).
+        assert!(!on(606.0));
+        assert!(!on(615.0));
+        assert!(!on(621.0));
+        // Directly above the grip is the rings.
+        assert!(!on(591.0));
+        assert!(!on(500.0));
+    }
+
+    #[test]
+    fn the_square_grip_is_the_row_above_the_one_pixel_border() {
+        let window = rect(1876, 418, 44, 204);
+        let on = |y| over_drawn_grip(NotchShape::Square, window, 1.0, 1890.0, y);
+
+        assert!(on(607.0));
+        assert!(on(620.0));
+        assert!(!on(621.0));
+        assert!(!on(606.0));
+    }
+
+    #[test]
+    fn the_drawn_grip_follows_the_display_scale() {
+        // At 2x the curved grip is 28 px tall and ends 31 px above the window
+        // bottom (826): y in 767 .. 795.
+        let window = rect(0, 418, 88, 408);
+        let on = |y| over_drawn_grip(NotchShape::Curved, window, 2.0, 10.0, y);
+
+        assert!(on(767.0));
+        assert!(on(794.0));
+        assert!(!on(795.0));
+        assert!(!on(766.0));
+        // A bad scale reads as 1.
+        let small = rect(0, 418, 44, 204);
+        assert!(over_drawn_grip(NotchShape::Curved, small, f64::NAN, 10.0, 600.0));
+    }
+
+    #[test]
+    fn a_pointer_outside_the_window_is_never_over_the_drawn_grip() {
+        let window = rect(1876, 418, 44, 204);
+
+        assert!(!over_drawn_grip(NotchShape::Curved, window, 1.0, 1800.0, 600.0));
+        assert!(!over_drawn_grip(NotchShape::Curved, window, 1.0, 1890.0, 700.0));
+    }
+
+    #[test]
+    fn the_shell_reading_marks_the_drawn_grip_and_leaves_the_rest_alone() {
+        let window = rect(1876, 418, 44, 204);
+        let read = |y| read_pointer_in_shell(NotchShape::Curved, window, FHD, 1.0, 1890.0, y);
+
+        let reading = |over_grip| PointerReading {
+            inside: true,
+            over_grip,
+            near_edge: true,
+        };
+
+        assert_eq!(read(600.0), reading(true));
+        assert_eq!(read(615.0), reading(false));
+        assert_eq!(read(450.0), reading(false));
+    }
+
+    #[test]
+    fn the_fast_poll_distance_is_used_by_the_edge_check() {
+        // 64 logical px: the edge of a 1920 px work area is 1856.
+        assert!(near_right_edge(FHD, 1.0, 1856.0));
+        assert!(!near_right_edge(FHD, 1.0, 1855.0));
+        assert!(near_right_edge(FHD, 2.0, 1792.0));
+        assert!(!near_right_edge(FHD, 2.0, 1791.0));
+    }
+
     #[test]
     fn a_pointer_reading_says_inside_grip_and_near_edge_together() {
         let window = rect(1876, 418, 44, 204);
@@ -1994,6 +2142,33 @@ mod tests {
         assert_eq!(state.readiness(start + READY_DEADLINE - SECOND), Readiness::Pending(SECOND));
         assert_eq!(state.readiness(start + READY_DEADLINE), Readiness::TimedOut);
         assert_eq!(state.beat_left(start), None);
+    }
+
+    #[test]
+    fn a_reload_while_the_grip_is_held_ends_the_native_drag() {
+        let now = Instant::now();
+        let mut state = NotchState::new();
+        state.grab = Some(10.0);
+        assert!(state.park_mode_request(NotchMode::Expanded, 300.0));
+
+        state.page_started(true, now);
+
+        assert_eq!(state.grab, None, "no grab survives the old page");
+        assert_eq!(state.parked, None, "and nothing stays parked for it");
+        assert!(
+            !state.park_mode_request(NotchMode::Collapsed, 200.0),
+            "the new page's first resize is applied, not parked"
+        );
+    }
+
+    #[test]
+    fn a_reload_of_a_hidden_notch_ends_a_held_drag_too() {
+        let mut state = NotchState::new();
+        state.grab = Some(10.0);
+
+        state.page_started(false, Instant::now());
+
+        assert_eq!(state.grab, None);
     }
 
     #[test]
