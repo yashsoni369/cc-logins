@@ -1123,8 +1123,23 @@ fn announce_after<T>(
 /// announce too, so the UI never waits for a menu that is not there. On Linux
 /// muda spins GTK's main loop until the menu's `cancel` or `selection-done`
 /// signal, so it blocks too (research-fix-r.md).
+///
+/// The call may carry the id of the request in the `x-notch-menu-request`
+/// header; the event then carries it back, so that the UI can tell the end of
+/// its current menu from a late one's. A call without it (any earlier UI)
+/// gets the event with a `null` payload, as before.
 #[tauri::command]
-pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> IpcResult<()> {
+pub fn notch_show_menu(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> IpcResult<()> {
+    let tag = request
+        .headers()
+        .get(crate::notch::MENU_REQUEST_HEADER)
+        .and_then(|value| value.to_str().ok());
+    let id = crate::notch::menu_request_id(tag);
     announce_after(
         || {
             let window = app
@@ -1138,7 +1153,7 @@ pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) ->
             };
             shown.map_err(|error| IpcError::Internal(error.to_string()))
         },
-        || crate::notch::emit_menu_closed(&app),
+        || crate::notch::emit_menu_closed(&app, id),
     )
 }
 
@@ -1811,18 +1826,20 @@ mod tests {
 
     #[test]
     fn the_menu_announces_its_end_after_a_popup_that_worked() {
-        let mut order = Vec::new();
+        // Both callbacks borrow the log, so it is a RefCell: each takes its own
+        // short borrow when it runs, never two at once.
+        let order = std::cell::RefCell::new(Vec::new());
 
         let result = announce_after(
             || {
-                order.push("popup");
+                order.borrow_mut().push("popup");
                 Ok(())
             },
-            || order.push("announce"),
+            || order.borrow_mut().push("announce"),
         );
 
         assert!(result.is_ok());
-        assert_eq!(order, ["popup", "announce"]);
+        assert_eq!(*order.borrow(), ["popup", "announce"]);
     }
 
     #[test]
