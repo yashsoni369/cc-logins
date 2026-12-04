@@ -68,7 +68,7 @@ export default function UsageRing({ pct, stale = false, loading = false, size = 
 
   return (
     <span
-      className={`usage-ring${stale ? " stale" : ""}${loading ? " loading" : ""}`}
+      className={`usage-ring${stale ? " stale" : ""}${loading ? " usage-ring--loading" : ""}`}
       data-state={stale ? "stale" : state}
       data-pips={pips}
       role="img"
