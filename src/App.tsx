@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import DashboardScreen from "./components/DashboardScreen";
 import SettingsScreen from "./components/SettingsScreen";
 import FirstRunScreen from "./components/FirstRunScreen";
@@ -331,6 +331,14 @@ function AppContent() {
 
   const accountsNow = useMemo(() => displaySnapshot?.environments.flatMap((e) => e.accounts) ?? [], [displaySnapshot]);
 
+  // An unconfigured machine is a normal state, not an error — it routes to
+  // the same first-run screen as "zero accounts found" below.
+  const notConfigured = error instanceof IpcError && error.isNotConfigured;
+  // Without accounts there is no dashboard, no history and nothing to switch:
+  // the window shows what it has instead (first run, loading, a failed load),
+  // but never takes away Settings, the palette or Quit (B4).
+  const hasAccounts = !notConfigured && accountsNow.length > 0;
+
   // The ONLY call site for the mutating `switchAccount`. Reached from a click
   // (Home, the drawer, the palette, or Undo) — never from an effect, a timer,
   // or on mount.
@@ -531,6 +539,7 @@ function AppContent() {
       });
     }
     for (const item of NAV_ITEMS) {
+      if (item.id === "history" && !hasAccounts) continue;
       list.push({ id: `go-${item.id}`, group: "Go to", label: item.label, run: () => setScreen(item.id) });
     }
     for (const account of accountsNow) {
@@ -573,55 +582,109 @@ function AppContent() {
     list.push({ id: "theme-system", group: "Actions", label: "Theme: match system", run: () => theme.setTheme("system") });
     list.push({ id: "quit", group: "Actions", label: "Quit CC Logins", run: () => void quitApp().catch(() => {}) });
     return list;
-  }, [accountsNow, mutationInFlight, now, handleSwitch, phaseKind, setAutoSwitch, settings, handleAddAccount, handleInteractiveLogin, theme]);
+  }, [accountsNow, hasAccounts, mutationInFlight, now, handleSwitch, phaseKind, setAutoSwitch, settings, handleAddAccount, handleInteractiveLogin, theme]);
 
-  // An unconfigured machine is a normal state, not an error — it routes to
-  // the same first-run screen as "zero accounts found" below.
-  const notConfigured = error instanceof IpcError && error.isNotConfigured;
+  const settingsScreen = (
+    <SettingsScreen
+      runtime={settings}
+      theme={theme.theme}
+      onThemeChange={theme.setTheme}
+      themeError={theme.error}
+      update={update}
+      snapshot={displaySnapshot}
+    />
+  );
 
+  // What Home shows when there is nothing to show Home with. `null` once there
+  // are accounts.
+  let homeWithoutAccounts: ReactNode = null;
   if (notConfigured) {
-    return (
-      <div className="win">
-        <FirstRunScreen
-          onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
-          pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
-          error={interactiveLoginError ?? addAccountError}
-        />
+    homeWithoutAccounts = (
+      <FirstRunScreen
+        onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
+        pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
+        error={interactiveLoginError ?? addAccountError}
+      />
+    );
+  } else if (loading && !snapshot) {
+    homeWithoutAccounts = (
+      /* `.loading-pane` fills and centres itself, so the pane needs no inline centring. */
+      <div className="pane">
+        <LoadingPane />
       </div>
     );
-  }
-
-  if (loading && !snapshot) {
-    return (
-      <div className="win">
-        {/* `.loading-pane` fills and centres itself, so the pane needs no inline centring. */}
-        <div className="pane">
-          <LoadingPane />
-        </div>
-      </div>
-    );
-  }
-
-  if (!displaySnapshot) {
+  } else if (!displaySnapshot) {
     // First fetch failed before any data (good or mock) was ever obtained —
     // e.g. unreachable on first launch. Say so plainly rather than rendering
     // an empty accounts table.
-    return (
-      <div className="win">
-        <div className="pane" style={{ justifyContent: "center" }}>
-          <div className="empty">
-            <h3>Can&apos;t load accounts</h3>
-            <p>{error?.message ?? "Unknown error."}</p>
-            <button className="btn" onClick={() => void refresh()}>
-              Retry
-            </button>
-          </div>
+    homeWithoutAccounts = (
+      <div className="pane" style={{ justifyContent: "center" }}>
+        <div className="empty">
+          <h3>Can&apos;t load accounts</h3>
+          <p>{error?.message ?? "Unknown error."}</p>
+          <button className="btn" onClick={() => void refresh()}>
+            Retry
+          </button>
         </div>
       </div>
     );
+  } else if (!hasAccounts) {
+    // Any realm reporting a Claude Code login means the user has one, even
+    // though this app is not tracking it yet. `undefined` is undetermined (see
+    // paths::claude_login_present) and must not read as "no".
+    const loginPresent = displaySnapshot.environments.some((e) => e.hasCredentials === true)
+      ? true
+      : displaySnapshot.environments.every((e) => e.hasCredentials === false)
+        ? false
+        : undefined;
+    homeWithoutAccounts = (
+      <FirstRunScreen
+        onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
+        pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
+        error={interactiveLoginError ?? addAccountError}
+        loginPresent={loginPresent}
+      />
+    );
   }
 
-  const hasAccounts = displaySnapshot.environments.some((e) => e.accounts.length > 0);
+  // First run, loading and a failed load keep a way into Settings (where the
+  // notch is switched back on, and Quit is) and the palette: the notch's menu
+  // sends people here, and an app they cannot leave or configure is a trap.
+  if (homeWithoutAccounts !== null || !displaySnapshot) {
+    return (
+      <ClockFormatProvider value={clockFormat}>
+        <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
+          <div className="win">
+            <div className="winbody">
+              <nav className="nav" aria-label="Main">
+                {NAV_ITEMS.filter((item) => item.id !== "history").map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`navlink${(screen === "settings") === (item.id === "settings") ? " is-active" : ""}`}
+                    aria-current={(screen === "settings") === (item.id === "settings") ? "page" : undefined}
+                    onClick={() => setScreen(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                <button type="button" className="nav-cmdk" onClick={() => setPaletteOpen(true)}>
+                  <span>Search</span>
+                  <span className="kbd">{MOD_KEY} K</span>
+                </button>
+              </nav>
+              <main className="main-content">{screen === "settings" ? settingsScreen : homeWithoutAccounts}</main>
+            </div>
+          </div>
+          {paletteOpen && (
+            <Suspense fallback={null}>
+              <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+            </Suspense>
+          )}
+        </DisplayModeProvider>
+      </ClockFormatProvider>
+    );
+  }
 
   // Any realm reporting a Claude Code login means the user has one, even
   // though this app is not tracking it yet. `undefined` is undetermined (see
@@ -631,19 +694,6 @@ function AppContent() {
     : displaySnapshot.environments.every((e) => e.hasCredentials === false)
       ? false
       : undefined;
-
-  if (!hasAccounts) {
-    return (
-      <div className="win">
-        <FirstRunScreen
-          onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
-          pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
-          error={interactiveLoginError ?? addAccountError}
-          loginPresent={loginPresent}
-        />
-      </div>
-    );
-  }
 
   const autoOn = settings.settings?.autoSwitchEnabled ?? false;
   const hint = nextHint(displaySnapshot, daemonPhase, settings.settings?.strategy, now);
@@ -754,16 +804,7 @@ function AppContent() {
                   focus={historyFocus}
                 />
               )}
-              {screen === "settings" && (
-                <SettingsScreen
-                  runtime={settings}
-                  theme={theme.theme}
-                  onThemeChange={theme.setTheme}
-                  themeError={theme.error}
-                  update={update}
-                  snapshot={displaySnapshot}
-                />
-              )}
+              {screen === "settings" && settingsScreen}
             </main>
           </div>
         </div>
