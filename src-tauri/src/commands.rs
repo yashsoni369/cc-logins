@@ -1106,8 +1106,9 @@ fn menu_point(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
 ///
 /// When the popup returns (macOS and Windows block until the menu is gone) the
 /// `notch://menu-closed` event follows, whether the menu opened or not, so the
-/// UI never waits for a menu that is not there. NOT VERIFIED on Linux, where
-/// GTK may return before the menu is dismissed.
+/// UI never waits for a menu that is not there. On Linux muda spins GTK's main
+/// loop until the menu's `cancel` or `selection-done` signal, so it blocks too
+/// (research-fix-r.md). Window-less or errored popups still emit the event.
 #[tauri::command]
 pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> IpcResult<()> {
     let window = app
