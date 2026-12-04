@@ -125,6 +125,20 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
     expect(mocks.quitApp).toHaveBeenCalledTimes(1);
   });
 
+  it("does not offer 'Paste a setup token' where there is no form to paste it in", async () => {
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Main" });
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: "token" } });
+
+    expect(screen.queryByText("Paste a setup token")).not.toBeInTheDocument();
+    // The first-run actions that do work from here are still there.
+    fireEvent.change(input, { target: { value: "sign in" } });
+    expect(screen.getByText("Sign in to another account")).toBeInTheDocument();
+  });
+
   it("opens the palette from the Search button, without a History entry", async () => {
     render(<App />);
 
@@ -140,6 +154,18 @@ describe("App with accounts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setSnap({ snapshot: mockSnapshot });
+  });
+
+  it("offers 'Paste a setup token' and shows its form when it is chosen", async () => {
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Main" });
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: "token" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByLabelText(/setup token/i)).toBeInTheDocument();
   });
 
   it("still has History in the nav", async () => {
