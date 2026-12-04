@@ -19,21 +19,33 @@ export interface SizeToContentOptions {
  * runs no animation frames. An earlier version deferred `setSize` to
  * `requestAnimationFrame`, so content that changed while hidden never resized
  * the window, and it opened as a 2-pixel sliver (found in a Windows smoke
- * test). So: measure after every render (layout reads work while hidden),
+ * test). So: measure after every commit (layout reads work while hidden),
  * apply immediately, re-measure on focus, and clamp to a sane minimum.
  *
  * The hook measures; the caller decides what applying means, so the popover
  * can resize its own window and the notch can report the height with its mode
  * instead. `onSize` fires only when the width or the height changed, and only
  * with a backend: a plain browser has no window to resize.
+ *
+ * Two things the hook cannot see by itself, and what it does about them:
+ *
+ * - A child of the measured element can change its own state (a banner, an
+ *   error line) without the component that owns `ref` committing. The hook
+ *   returns `measure`: the component that renders the content calls it from a
+ *   layout effect of its own, so every commit that can change the height is
+ *   measured at once, not on the next frame.
+ * - The measured element can be replaced (a loading root swapped for the loaded
+ *   one). The resize observer follows `ref.current` at every measurement, so it
+ *   never keeps watching a node that has left the page.
  */
 export function useSizeToContent(
   ref: { current: HTMLDivElement | null },
   { width, onSize }: SizeToContentOptions,
-) {
+): { measure: () => void } {
   const applied = useRef("");
   const latest = useRef({ width, onSize });
   latest.current = { width, onSize };
+  const observed = useRef<{ node: Element; observer: ResizeObserver } | null>(null);
 
   const apply = useCallback((height: number) => {
     const next = Math.max(MIN_HEIGHT, Math.ceil(height));
@@ -45,21 +57,30 @@ export function useSizeToContent(
 
   const measure = useCallback(() => {
     const node = ref.current;
+    if (!hasBackend()) return;
+    // Late layout changes (fonts, images) with no React render behind them.
+    if (observed.current?.node !== node) {
+      observed.current?.observer.disconnect();
+      observed.current = null;
+      if (node && typeof ResizeObserver !== "undefined") {
+        const observer = new ResizeObserver(() => {
+          const current = ref.current;
+          if (current) apply(current.getBoundingClientRect().height);
+        });
+        observer.observe(node);
+        observed.current = { node, observer };
+      }
+    }
     if (node) apply(node.getBoundingClientRect().height);
   }, [ref, apply]);
 
-  // Every commit: data arriving while hidden still resizes the window.
+  // Every commit of the owner: data arriving while hidden still resizes the window.
   useLayoutEffect(() => {
-    if (hasBackend()) measure();
+    measure();
   });
 
   useEffect(() => {
     if (!hasBackend()) return;
-    const node = ref.current;
-    if (!node) return;
-    // Late layout changes (fonts, images) with no React render behind them.
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(node);
     // Shown again: measure fresh in case anything was missed while hidden.
     const onShown = () => {
       applied.current = "";
@@ -68,9 +89,12 @@ export function useSizeToContent(
     window.addEventListener("focus", onShown);
     document.addEventListener("visibilitychange", onShown);
     return () => {
-      observer.disconnect();
+      observed.current?.observer.disconnect();
+      observed.current = null;
       window.removeEventListener("focus", onShown);
       document.removeEventListener("visibilitychange", onShown);
     };
-  }, [ref, measure]);
+  }, [measure]);
+
+  return { measure };
 }
