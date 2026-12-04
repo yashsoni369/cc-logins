@@ -73,6 +73,10 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, on
   const frame = useRef<number | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draggingRef = useRef(false);
+  // Counts presses. A drag's end settles the panel's layout only while it is
+  // still the latest drag: grabbing again before the first end was answered
+  // makes the second drag the owner of the hold (M2).
+  const dragSeq = useRef(0);
   const callbacks = useRef({ onDraggingChange, onOffsetChange, onDragSettled });
   callbacks.current = { onDraggingChange, onOffsetChange, onDragSettled };
 
@@ -114,9 +118,10 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, on
         cancelFrame();
         void enqueue(() => notchDragMove()).then(report);
       }
+      const drag = dragSeq.current;
       void enqueue(() => notchDragEnd()).then((status) => {
         if (status && typeof status.offset === "number") report(status.offset);
-        callbacks.current.onDragSettled?.();
+        if (drag === dragSeq.current && !draggingRef.current) callbacks.current.onDragSettled?.();
       });
       setDragging(false);
       callbacks.current.onDraggingChange?.(false);
@@ -130,6 +135,7 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, on
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture?.(event.pointerId);
     draggingRef.current = true;
+    dragSeq.current += 1;
     setDragging(true);
     callbacks.current.onDraggingChange?.(true);
     void enqueue(() => notchDragStart());

@@ -559,14 +559,38 @@ export default function NotchPanel() {
   const peekTimer = useRef<Timer | null>(null);
   const collapseTimer = useRef<Timer | null>(null);
 
+  // The size is held while the grip is held (M2) and while the native menu is
+  // open: it is a separate window that stays where it opened, and a notch that
+  // grows or shrinks under it would no longer be what it was opened from (M6).
   const setMode = useCallback((next: NotchMode) => {
-    if (holdLayoutRef.current) {
+    if (holdLayoutRef.current || menuHoldRef.current) {
       pendingModeRef.current = next;
       return;
     }
     modeRef.current = next;
     setModeState(next);
   }, []);
+
+  const sendSize = useCallback((size: NotchMode, height: number) => {
+    sizeCalls.current += 1;
+    notchSetMode(size, height)
+      .catch(() => undefined)
+      .finally(() => {
+        sizeCalls.current -= 1;
+      });
+  }, []);
+
+  /** Let through what a hold put off, unless another hold is still on. */
+  const flushLayout = useCallback(() => {
+    if (holdLayoutRef.current || menuHoldRef.current) return;
+    const nextMode = pendingModeRef.current;
+    const height = pendingHeightRef.current;
+    pendingModeRef.current = null;
+    pendingHeightRef.current = null;
+    // A new mode re-renders, and the render reports its own size.
+    if (nextMode !== null && nextMode !== modeRef.current) setMode(nextMode);
+    else if (height !== null) sendSize(modeRef.current, height);
+  }, [setMode, sendSize]);
 
   const clearPeekTimer = useCallback(() => {
     if (peekTimer.current !== null) clearTimeout(peekTimer.current);
@@ -610,20 +634,33 @@ export default function NotchPanel() {
 
   // ── mode changes ──
 
+  const releaseMenuHold = useCallback(() => {
+    if (!menuHoldRef.current) return;
+    menuHoldRef.current = false;
+    setMenuOpen(false);
+    flushLayout();
+  }, [flushLayout]);
+
+  // A click or a key on the notch itself means the native menu is gone: it is
+  // modal, so nothing reaches the notch while it is up. These end the hold
+  // first, so that the size they ask for is not put off for a menu that has
+  // already closed.
   const collapse = useCallback(() => {
+    releaseMenuHold();
     clearPeekTimer();
     clearCollapseTimer();
     autoPeekRef.current = false;
     noPeekUntilLeaveRef.current = insideRef.current;
     setMode("collapsed");
-  }, [clearPeekTimer, clearCollapseTimer, setMode]);
+  }, [releaseMenuHold, clearPeekTimer, clearCollapseTimer, setMode]);
 
   const expand = useCallback(() => {
+    releaseMenuHold();
     clearPeekTimer();
     clearCollapseTimer();
     autoPeekRef.current = false;
     setMode("expanded");
-  }, [clearPeekTimer, clearCollapseTimer, setMode]);
+  }, [releaseMenuHold, clearPeekTimer, clearCollapseTimer, setMode]);
 
   const scheduleCollapse = useCallback(() => {
     if (collapseTimer.current !== null) return;
@@ -641,12 +678,6 @@ export default function NotchPanel() {
     }, COLLAPSE_DELAY_MS);
   }, [setMode]);
 
-  const releaseMenuHold = useCallback(() => {
-    if (!menuHoldRef.current) return;
-    menuHoldRef.current = false;
-    setMenuOpen(false);
-  }, []);
-
   /** The pointer is on the notch. `onGrip` is true over the drag grip, which never peeks. */
   const pointerEnter = useCallback(
     (onGrip: boolean) => {
@@ -662,7 +693,9 @@ export default function NotchPanel() {
       if (modeRef.current !== "collapsed" || peekTimer.current !== null) return;
       peekTimer.current = setTimeout(() => {
         peekTimer.current = null;
-        if (modeRef.current === "collapsed" && insideRef.current && !draggingRef.current) setMode("peek");
+        if (modeRef.current === "collapsed" && insideRef.current && !draggingRef.current && !menuHoldRef.current) {
+          setMode("peek");
+        }
       }, PEEK_DELAY_MS);
     },
     [releaseMenuHold, clearCollapseTimer, clearPeekTimer, setMode],
@@ -697,18 +730,25 @@ export default function NotchPanel() {
 
   // ── native menu ──
 
-  const showMenu = useCallback(
-    (x?: number, y?: number) => {
-      menuHoldRef.current = true;
-      setMenuOpen(true);
-      notchShowMenu(x, y).catch(() => {
-        // No menu came up, so nothing will end the hold: end it here.
-        menuHoldRef.current = false;
-        setMenuOpen(false);
-      });
-    },
-    [],
-  );
+  // Each menu has a number, so that the late failure of an old one cannot end
+  // the hold of a newer one.
+  const menuSeq = useRef(0);
+
+  const showMenu = useCallback((x?: number, y?: number) => {
+    const mine = ++menuSeq.current;
+    menuHoldRef.current = true;
+    // A blur ignored during an earlier menu is not owed to this one.
+    blurredInMenuRef.current = false;
+    // A hover that was about to open the peek must not do it behind the menu.
+    clearPeekTimer();
+    setMenuOpen(true);
+    notchShowMenu(x, y).catch(() => {
+      // No menu came up, so nothing will end the hold but this: settle it the
+      // way the end of a menu does, since the pointer or focus may have moved
+      // on while the request was on its way.
+      if (mine === menuSeq.current) menuClosedRef.current();
+    });
+  }, [clearPeekTimer]);
 
   /**
    * The native menu is gone (chosen or dismissed). Nothing else says so: after
@@ -728,6 +768,10 @@ export default function NotchPanel() {
       scheduleCollapse();
     }
   }, [releaseMenuHold, collapse, scheduleCollapse]);
+
+  // `showMenu` is defined before `menuClosed` and calls it from a late rejection.
+  const menuClosedRef = useRef(menuClosed);
+  menuClosedRef.current = menuClosed;
 
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -827,17 +871,9 @@ export default function NotchPanel() {
 
   // ── size ──
 
-  const sendSize = useCallback((size: NotchMode, height: number) => {
-    sizeCalls.current += 1;
-    notchSetMode(size, height)
-      .catch(() => undefined)
-      .finally(() => {
-        sizeCalls.current -= 1;
-      });
-  }, []);
   const reportSize = useCallback(
     ({ height }: { width: number; height: number }) => {
-      if (holdLayoutRef.current) {
+      if (holdLayoutRef.current || menuHoldRef.current) {
         pendingHeightRef.current = height;
         return;
       }
@@ -851,14 +887,8 @@ export default function NotchPanel() {
   /** The backend has ended the drag and saved the position: let the held layout through. */
   const settleLayout = useCallback(() => {
     holdLayoutRef.current = false;
-    const nextMode = pendingModeRef.current;
-    const height = pendingHeightRef.current;
-    pendingModeRef.current = null;
-    pendingHeightRef.current = null;
-    // A new mode re-renders, and the render reports its own size.
-    if (nextMode !== null && nextMode !== modeRef.current) setMode(nextMode);
-    else if (height !== null) sendSize(modeRef.current, height);
-  }, [setMode, sendSize]);
+    flushLayout();
+  }, [flushLayout]);
 
   // A keyboard opens the expanded view: put focus inside it, so Tab starts at the head.
   useEffect(() => {
