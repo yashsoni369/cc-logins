@@ -609,7 +609,7 @@ fn clear_saved_offset(app: &AppHandle) {
         .set_notch(None, Some(None), chrono::Utc::now())
     {
         Ok(snapshot) => {
-            if let Err(error) = app.emit(SETTINGS_UPDATED_EVENT, &snapshot) {
+            if let Err(error) = app.emit(SETTINGS_UPDATED_EVENT, snapshot) {
                 log::warn!("notch: could not announce the cleared position: {error}");
             }
         }
@@ -630,7 +630,7 @@ fn commit_offset(app: &AppHandle, app_state: &AppState) -> Result<(), IpcError> 
         .settings
         .set_notch(None, Some(offset), chrono::Utc::now())?;
     lock_state().dirty = false;
-    app.emit(SETTINGS_UPDATED_EVENT, &snapshot)
+    app.emit(SETTINGS_UPDATED_EVENT, snapshot)
         .map_err(internal)?;
     Ok(())
 }
