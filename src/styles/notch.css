@@ -48,6 +48,23 @@ body,
   font-size: 13px;
   line-height: 1.4;
 }
+/* --faint at notch sizes: 4.5:1 on --surface, the lightest/darkest area the
+   greys sit on (F5). Scoped here so the main window and the tray popover keep
+   the global value. Mirrors the three theme paths of tokens.css. */
+.notch {
+  --faint: oklch(0.590 0.004 90);
+}
+@media (prefers-color-scheme: light) {
+  .notch {
+    --faint: oklch(0.520 0.005 250);
+  }
+}
+:root[data-theme="light"] .notch {
+  --faint: oklch(0.520 0.005 250);
+}
+:root[data-theme="dark"] .notch {
+  --faint: oklch(0.590 0.004 90);
+}
 .notch[data-mode="peek"] {
   --w: 248px;
   --R: 24px;
