@@ -17,6 +17,7 @@ use tauri::{Emitter, Manager};
 
 use crate::login::{self, LoginError};
 use crate::model::{Account, Environment, Snapshot};
+use crate::settings::SETTINGS_UPDATED_EVENT;
 use crate::switcher::{self, SwitchError};
 
 /// Errors cross the IPC boundary as a tagged object rather than a bare string,
@@ -986,8 +987,6 @@ fn claude_binary_status_from(
 
 // ─── settings ────────────────────────────────────────────────────────────────
 
-const SETTINGS_UPDATED_EVENT: &str = "settings://updated";
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateSettingsInput {
@@ -1020,6 +1019,9 @@ pub fn update_settings(
     let updated = update_settings_at(&state, input, chrono::Utc::now(), |snapshot| {
         app.emit(SETTINGS_UPDATED_EVENT, snapshot)
     })?;
+    // The notch switch decides which entry point the app shows, and the
+    // notch's own state may have changed with it.
+    crate::entry_points::apply(&app);
     // The tray menu's percentages follow the used/left display setting; the
     // last snapshot, of any age, is enough to relabel them.
     if let Some(snapshot) = state.cached_snapshot(std::time::Duration::MAX) {
@@ -1047,6 +1049,72 @@ pub fn resume_auto_switch(
     resume_auto_switch_at(&state, chrono::Utc::now(), |snapshot| {
         app.emit(SETTINGS_UPDATED_EVENT, snapshot)
     })
+}
+
+// ─── notch and main window ───────────────────────────────────────────────────
+
+/// Sent to the main window when another window asks it to show a screen.
+pub const NAVIGATE_EVENT: &str = "app://navigate";
+
+/// A screen of the main window that other windows can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MainView {
+    Home,
+    Settings,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct NavigatePayload {
+    view: MainView,
+}
+
+/// Show the main window and, if a screen is asked for, tell it to go there.
+/// Only the main window hears the navigation event.
+pub fn open_main_window(app: &tauri::AppHandle, view: Option<MainView>) {
+    crate::reveal(app);
+    if let Some(view) = view {
+        if let Err(error) = app.emit_to("main", NAVIGATE_EVENT, NavigatePayload { view }) {
+            log::warn!("could not ask the main window to show {view:?}: {error}");
+        }
+    }
+}
+
+/// Show the main window, optionally on one of its screens.
+#[tauri::command]
+pub fn open_main(app: tauri::AppHandle, view: Option<MainView>) {
+    open_main_window(&app, view);
+}
+
+/// Quit the app. The explicit exit the tray menu's Quit also uses, so no
+/// `process:allow-exit` permission is needed.
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// Where in the notch window to open the menu, in logical px. `None` when a
+/// point was not given or is not a real position: the menu then opens at the
+/// cursor, which is on the ⋯ button that was just pressed.
+fn menu_point(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
+    x.zip(y).filter(|(x, y)| x.is_finite() && y.is_finite())
+}
+
+/// Open the notch's native menu: at a point in the notch window, or at the
+/// cursor. The menu is a separate OS window, so it may extend past the 44 px
+/// notch; the notch itself keeps its size while it is open.
+#[tauri::command]
+pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> IpcResult<()> {
+    let window = app
+        .get_webview_window(crate::notch::NOTCH_LABEL)
+        .ok_or_else(|| IpcError::Internal("the notch window does not exist".to_string()))?;
+    let menu = crate::entry_points::build_notch_menu(&app)
+        .map_err(|error| IpcError::Internal(error.to_string()))?;
+    let shown = match menu_point(x, y) {
+        Some((x, y)) => window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y)),
+        None => window.popup_menu(&menu),
+    };
+    shown.map_err(|error| IpcError::Internal(error.to_string()))
 }
 
 fn get_settings_from(state: &AppState) -> crate::settings::SettingsSnapshot {
@@ -1686,5 +1754,38 @@ mod tests {
             let mapped: IpcError = e.into();
             assert!(matches!(mapped, IpcError::Internal(_)), "got {mapped:?}");
         }
+    }
+
+    #[test]
+    fn main_views_use_the_names_the_frontend_sends_and_expects() {
+        let from_js: MainView = serde_json::from_value(serde_json::json!("settings")).unwrap();
+        assert_eq!(from_js, MainView::Settings);
+        let home: MainView = serde_json::from_value(serde_json::json!("home")).unwrap();
+        assert_eq!(home, MainView::Home);
+        assert!(serde_json::from_value::<MainView>(serde_json::json!("dashboard")).is_err());
+
+        assert_eq!(
+            serde_json::to_value(NavigatePayload {
+                view: MainView::Settings
+            })
+            .unwrap(),
+            serde_json::json!({ "view": "settings" })
+        );
+        assert_eq!(NAVIGATE_EVENT, "app://navigate");
+    }
+
+    #[test]
+    fn the_notch_menu_opens_at_a_given_point_or_at_the_cursor() {
+        assert_eq!(menu_point(Some(12.0), Some(34.5)), Some((12.0, 34.5)));
+        assert_eq!(menu_point(None, None), None);
+        assert_eq!(menu_point(Some(1.0), None), None);
+        assert_eq!(menu_point(None, Some(1.0)), None);
+        assert_eq!(menu_point(Some(f64::NAN), Some(1.0)), None);
+        assert_eq!(menu_point(Some(1.0), Some(f64::INFINITY)), None);
+    }
+
+    #[test]
+    fn the_settings_event_has_one_name_for_every_emitter() {
+        assert_eq!(SETTINGS_UPDATED_EVENT, "settings://updated");
     }
 }
