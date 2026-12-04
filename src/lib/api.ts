@@ -816,8 +816,10 @@ export async function notchShowMenu(x?: number, y?: number): Promise<void> {
 /**
  * Tell the backend the notch's interactive UI has mounted. Until it hears
  * this, the backend keeps the tray icon: a transparent window that never drew
- * anything must not be the only way into the app. Call once per page load.
- * A no-op without a backend.
+ * anything must not be the only way into the app. The notch calls it once
+ * when it mounts and then every 10 s while it stays mounted (the heartbeat):
+ * the backend keeps the tray icon hidden only while these keep coming. A
+ * no-op without a backend.
  */
 export async function notchReady(): Promise<void> {
   if (!hasBackend()) return;

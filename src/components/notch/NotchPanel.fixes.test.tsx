@@ -78,7 +78,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   },
 }));
 
-import NotchPanel, { COLLAPSE_DELAY_MS, PEEK_DELAY_MS } from "@/components/notch/NotchPanel";
+import NotchPanel, { COLLAPSE_DELAY_MS, NOTCH_HEARTBEAT_MS, PEEK_DELAY_MS } from "@/components/notch/NotchPanel";
 
 const settingsFixture: Settings = {
   autoSwitchEnabled: true,
@@ -202,6 +202,55 @@ describe("NotchPanel after review round 1", () => {
 
       await mount();
 
+      expect(mode()).toBe("collapsed");
+    });
+  });
+
+  describe("the heartbeat (C1b)", () => {
+    it("beats every 10 seconds for as long as the notch is mounted", async () => {
+      expect(NOTCH_HEARTBEAT_MS).toBe(10_000);
+      await mount();
+      expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+
+      advance(NOTCH_HEARTBEAT_MS - 1);
+      expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+      advance(1);
+      expect(mocks.notchReady).toHaveBeenCalledTimes(2);
+
+      advance(NOTCH_HEARTBEAT_MS * 5);
+      expect(mocks.notchReady).toHaveBeenCalledTimes(7);
+    });
+
+    it("keeps beating whatever the notch is doing", async () => {
+      await mount();
+
+      fireEvent.click(ringsButton()!);
+      advance(NOTCH_HEARTBEAT_MS);
+      fireEvent.keyDown(window, { key: "Escape" });
+      advance(NOTCH_HEARTBEAT_MS);
+
+      expect(mocks.notchReady).toHaveBeenCalledTimes(3);
+    });
+
+    it("stops when the notch unmounts", async () => {
+      const view = await mount();
+      advance(NOTCH_HEARTBEAT_MS);
+      expect(mocks.notchReady).toHaveBeenCalledTimes(2);
+
+      view.unmount();
+      advance(NOTCH_HEARTBEAT_MS * 10);
+
+      expect(mocks.notchReady).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("keeps beating after the backend refuses a beat", async () => {
+      mocks.notchReady.mockRejectedValue(new Error("no"));
+      await mount();
+
+      advance(NOTCH_HEARTBEAT_MS * 2);
+
+      expect(mocks.notchReady).toHaveBeenCalledTimes(3);
       expect(mode()).toBe("collapsed");
     });
   });

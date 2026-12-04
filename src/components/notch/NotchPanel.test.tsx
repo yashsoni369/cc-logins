@@ -186,12 +186,12 @@ describe("NotchPanel", () => {
       expect(screen.getByRole("slider", { name: "Notch position" })).toBeInTheDocument();
     });
 
-    it("shows +N for the accounts that do not fit the five slots", async () => {
+    it("shows four rings and +N for the accounts that do not fit the five rows", async () => {
       mocks.snapshot = snapshotOf(Array.from({ length: 7 }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
       await mount();
 
-      expect(root().querySelectorAll(".usage-ring")).toHaveLength(5);
-      expect(within(root()).getByText("+2")).toBeInTheDocument();
+      expect(root().querySelectorAll(".usage-ring")).toHaveLength(4);
+      expect(within(root()).getByText("+3")).toBeInTheDocument();
     });
 
     it("reads an unknown usage as two dots, never zero", async () => {

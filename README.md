@@ -166,10 +166,11 @@ running before trusting it with your tokens.** Building from source remains the 
 A narrow dock on the right edge of your primary screen. It has three sizes:
 
 - **Collapsed** — a column of small usage rings, one per account, with a dot on the active one. It
-  shows up to five accounts; the rest are counted as "+N". When there are more than five, accounts
-  held out of auto-switch rotation are dropped first; then the active account is kept, then
-  accounts at 90% or more, then 75% or more, then the rest by account number. If more accounts
-  than slots are over 90%, the active one and the lowest-numbered of them are kept, so not every
+  shows up to five accounts as five rings. With more than five it shows four rings and "+N" for
+  the rest, so it is never taller than five rows. Which accounts get a ring: accounts held out of
+  auto-switch rotation are dropped first; then the active account is kept, then accounts at 90% or
+  more, then 75% or more, then the rest by account number. If more accounts than rings are over
+  90%, the active one and the lowest-numbered of them are kept, so not every
   high-usage account is guaranteed a ring. An account with no reading shows `··`, never 0.
 - **Peek** — rest the pointer on it for a moment and it widens into a read-only glance: names, the
   binding usage figure and when it resets. Resting the pointer on it never switches accounts. While

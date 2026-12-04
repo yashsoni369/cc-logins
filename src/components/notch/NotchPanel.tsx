@@ -53,7 +53,7 @@ import {
 import { DisplayModeProvider } from "@/lib/displayMode";
 import { useNotchMaxHeight } from "@/lib/notchLayout";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
-import { slotAccounts } from "@/lib/notchSlots";
+import { NOTCH_ROWS, ringSlots } from "@/lib/notchSlots";
 import { formatCountdown } from "@/lib/time";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import { useSettings, type UseSettingsResult } from "@/lib/useSettings";
@@ -79,10 +79,13 @@ const WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 44, peek: 248, e
 
 /** Pointer on the rings this long opens the peek (O3). */
 export const PEEK_DELAY_MS = 120;
+/**
+ * How often the mounted notch repeats `notchReady()` (the heartbeat, C1b). The
+ * backend gives up on a notch that is silent for nine of these (90 s).
+ */
+export const NOTCH_HEARTBEAT_MS = 10_000;
 /** Pointer away this long folds the peek back (P-2, O3). */
 export const COLLAPSE_DELAY_MS = 350;
-/** Rings in the collapsed notch before the rest become "+N". */
-const SLOTS = 5;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -290,7 +293,8 @@ function CollapsedView({
   }
 
   const recovery = phase?.kind === "recoveryRequired";
-  const { visible, overflow } = slotAccounts(accounts, activeNumber, recovery ? SLOTS - 1 : SLOTS);
+  // At most five rows: the recovery alert is one of them, and so is "+N".
+  const { visible, overflow } = ringSlots(accounts, activeNumber, recovery ? NOTCH_ROWS - 1 : NOTCH_ROWS);
   const hot = accounts.filter((account) => account.number !== activeNumber && (bindingUtilisation(account.usage) ?? 0) >= 75);
   const active = accounts.find((account) => account.number === activeNumber);
   const label =
@@ -549,7 +553,6 @@ export default function NotchPanel() {
   const holdLayoutRef = useRef(false);
   const pendingModeRef = useRef<NotchMode | null>(null);
   const pendingHeightRef = useRef<number | null>(null);
-  const readySent = useRef(false);
   // Set when the user folded the notch with the pointer still on it: no new peek until it leaves.
   const noPeekUntilLeaveRef = useRef(false);
   const sizeCalls = useRef(0);
@@ -808,11 +811,18 @@ export default function NotchPanel() {
   }, [scenario, setMode, pointerEnter, pointerLeave, menuClosed]);
 
   // The interactive UI is up: tell the backend, which keeps the tray icon until
-  // it hears this. Once per page load, however often this component renders.
+  // it hears this, and keep telling it while the UI stays mounted. The backend
+  // hides the tray only while these beats keep coming, so a page that dies after
+  // drawing cannot leave a frozen notch as the only way into the app (C1b).
+  // This is the one timer that runs at rest, by the owner's decision; it is
+  // cleared on unmount, so it never outlives the UI it vouches for.
   useEffect(() => {
-    if (readySent.current) return;
-    readySent.current = true;
-    notchReady().catch(() => undefined);
+    const beat = () => {
+      notchReady().catch(() => undefined);
+    };
+    beat();
+    const timer = setInterval(beat, NOTCH_HEARTBEAT_MS);
+    return () => clearInterval(timer);
   }, []);
 
   // ── size ──

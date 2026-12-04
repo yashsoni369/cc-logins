@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { slotAccounts } from "@/lib/notchSlots";
+import { NOTCH_ROWS, ringSlots, slotAccounts } from "@/lib/notchSlots";
 import type { Account } from "@/types";
 
 function account(number: number, pct: number | null, extra: Partial<Account> = {}): Account {
@@ -137,5 +137,58 @@ describe("slotAccounts", () => {
     slotAccounts(accounts, 1, 2);
 
     expect(numbers(accounts)).toEqual([3, 1, 2]);
+  });
+});
+
+describe("ringSlots", () => {
+  const calm = (count: number) => Array.from({ length: count }, (_, i) => account(i + 1, 10));
+
+  it("is five rows tall at most", () => {
+    expect(NOTCH_ROWS).toBe(5);
+  });
+
+  it("gives up to five accounts a ring each and no +N", () => {
+    for (const count of [0, 1, 4, 5]) {
+      const { visible, overflow } = ringSlots(calm(count), 1);
+
+      expect(visible).toHaveLength(count);
+      expect(overflow).toBe(0);
+    }
+  });
+
+  it("shows four rings and +N from six accounts on, so the notch stays five rows", () => {
+    for (const count of [6, 7, 12]) {
+      const { visible, overflow } = ringSlots(calm(count), 1);
+
+      expect(numbers(visible)).toEqual([1, 2, 3, 4]);
+      expect(overflow).toBe(count - 4);
+      expect(visible.length + (overflow > 0 ? 1 : 0)).toBeLessThanOrEqual(NOTCH_ROWS);
+    }
+  });
+
+  it("keeps the active account and the accounts at 75 % or more among the four", () => {
+    const accounts = [
+      account(1, 10),
+      account(2, 20),
+      account(3, 30),
+      account(4, 40),
+      account(5, 50),
+      account(6, 75),
+      account(7, 92),
+    ];
+    const { visible, overflow } = ringSlots(accounts, 5);
+
+    expect(numbers(visible)).toEqual([1, 5, 6, 7]);
+    expect(overflow).toBe(3);
+  });
+
+  it("counts a row the recovery alert uses: four accounts fit, five do not", () => {
+    const four = ringSlots(calm(4), 1, NOTCH_ROWS - 1);
+    const five = ringSlots(calm(5), 1, NOTCH_ROWS - 1);
+
+    expect(four.visible).toHaveLength(4);
+    expect(four.overflow).toBe(0);
+    expect(numbers(five.visible)).toEqual([1, 2, 3]);
+    expect(five.overflow).toBe(2);
   });
 });
