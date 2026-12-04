@@ -980,6 +980,9 @@ export default function NotchPanel() {
                   onCommit={measure}
                   header={<NotchHead variant="bar" {...headProps} />}
                   headActions={<NotchHead variant="inline" {...headProps} />}
+                  renderRing={(account, active, size) => (
+                    <AccountRing account={account} active={active} size={size} />
+                  )}
                 />
               </DisplayModeProvider>
             </div>

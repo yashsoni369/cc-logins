@@ -306,6 +306,31 @@ body,
 .notch .rst .w {
   color: var(--faint);
 }
+
+/* Expanded (v3.1 scenario 03): a 44 px ring beside the active account's windows,
+   a 26 px ring in place of each other row's meter, and the head name at 15 px.
+   Scoped to .notch, so the tray popover keeps its meters and sizes. */
+.notch .notch-hgrid {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.notch .notch-hgrid > .usage-ring,
+.notch .pop-item > .usage-ring,
+.notch .pop-item > .nring-relogin {
+  flex: none;
+}
+.notch .notch-hgrid .pop-win {
+  flex: 1;
+  min-width: 0;
+}
+.notch .pop-head .who .alias {
+  font-size: 15px;
+}
+/* With no meter in the row, the reset time is what sits at the right edge. */
+.notch .pop-item .rst {
+  margin-left: auto;
+}
 .notch .notch-pfoot {
   display: flex;
   align-items: center;

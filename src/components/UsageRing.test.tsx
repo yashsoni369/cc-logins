@@ -72,7 +72,7 @@ describe("UsageRing", () => {
     expect(arc).toBeNull();
     expect(track?.getAttribute("stroke-dasharray")).toBeTruthy();
     expect(text).toBe("··");
-    expect(container.querySelector(".usage-ring")).toHaveClass("loading");
+    expect(container.querySelector(".usage-ring")).toHaveClass("usage-ring--loading");
   });
 
   it("clamps out-of-range readings", () => {

@@ -47,8 +47,10 @@ import { useSnapshot, type UseSnapshotResult } from "@/lib/useSnapshot";
 import {
   bindingUtilisation,
   bindingWindow,
+  bindingWindows,
   displayName,
   isEnterprise,
+  type Account,
   type Usage,
   type UsageWindow,
 } from "@/types";
@@ -88,6 +90,12 @@ function bindingReset(usage: Usage | undefined, now: number): string | null {
   return formatCountdown(binding.resetsAt, now) ?? binding.countdown ?? binding.clock ?? null;
 }
 
+/** "5h", "7d" or "spend": the window `bindingReset` describes. */
+function bindingLabel(usage: Usage | undefined): string {
+  const binding = bindingWindow(usage);
+  return bindingWindows(usage).find(([, pct]) => pct === binding?.pct)?.[0] ?? "5h";
+}
+
 interface SwitchErrorState {
   accountNumber: number;
   message: string;
@@ -120,6 +128,13 @@ export interface QuotaDetailsProps {
 export interface QuotaViewProps extends QuotaDetailsProps {
   snap: UseSnapshotResult;
   daemon: UseDaemonStatusResult;
+  /**
+   * The notch's rings (v3.1 scenario 03): a 44 px ring beside the active
+   * account's windows, and a 26 px ring in place of every other row's meter and
+   * percentage. The caller draws them, so it owns their accessible label. The
+   * popover gives none and keeps its meters.
+   */
+  renderRing?: (account: Account, active: boolean, size: number) => ReactNode;
 }
 
 /** The tray popover's content: reads the snapshot and the daemon status itself. */
@@ -137,6 +152,7 @@ export function QuotaView({
   onCommit,
   snap,
   daemon,
+  renderRing,
 }: QuotaViewProps) {
   const { snapshot, live, loading, error, refresh } = snap;
 
@@ -269,6 +285,35 @@ export function QuotaView({
       ? Math.max(0, Math.ceil((Date.parse(phase.deadline) - now) / 1000))
       : null;
 
+  const windowRows = (
+    <div className="pop-win">
+      {/* No rate-limit windows exist on an enterprise plan, so the cap it is
+          actually limited by takes their place rather than leaving the
+          block empty. */}
+      {activeSpend && (
+        <div className="row">
+          <span className="lab">spend</span>
+          <div style={dimStyle}><UsageMeter pct={activeSpend.pct} /></div>
+          <span className="rst">{resetLabel(activeSpend, minuteNow)}</span>
+        </div>
+      )}
+      {fiveHour && (
+        <div className="row">
+          <span className="lab">5h</span>
+          <div style={dimStyle}><UsageMeter pct={fiveHour.pct} /></div>
+          <span className="rst">{resetLabel(fiveHour, minuteNow)}</span>
+        </div>
+      )}
+      {sevenDay && (
+        <div className="row">
+          <span className="lab">7d</span>
+          <div style={dimStyle}><UsageMeter pct={sevenDay.pct} pace={weeklyPaceMark(activeAccount.usage, minuteNow)} /></div>
+          <span className="rst">{resetLabel(sevenDay, minuteNow)}</span>
+        </div>
+      )}
+    </div>
+  );
+
   const projection = projectLimit(activeAccount, activeSamples, minuteNow);
   const bestNext = phase?.kind === "warning" ? null : predictTarget(accounts, settings.settings?.strategy ?? "most-headroom", minuteNow);
 
@@ -323,32 +368,14 @@ export function QuotaView({
           </span>
           {headActions}
         </div>
-        <div className="pop-win">
-          {/* No rate-limit windows exist on an enterprise plan, so the cap it is
-              actually limited by takes their place rather than leaving the
-              block empty. */}
-          {activeSpend && (
-            <div className="row">
-              <span className="lab">spend</span>
-              <div style={dimStyle}><UsageMeter pct={activeSpend.pct} /></div>
-              <span className="rst">{resetLabel(activeSpend, minuteNow)}</span>
-            </div>
-          )}
-          {fiveHour && (
-            <div className="row">
-              <span className="lab">5h</span>
-              <div style={dimStyle}><UsageMeter pct={fiveHour.pct} /></div>
-              <span className="rst">{resetLabel(fiveHour, minuteNow)}</span>
-            </div>
-          )}
-          {sevenDay && (
-            <div className="row">
-              <span className="lab">7d</span>
-              <div style={dimStyle}><UsageMeter pct={sevenDay.pct} pace={weeklyPaceMark(activeAccount.usage, minuteNow)} /></div>
-              <span className="rst">{resetLabel(sevenDay, minuteNow)}</span>
-            </div>
-          )}
-        </div>
+        {renderRing ? (
+          <div className="notch-hgrid">
+            {renderRing(activeAccount, true, 44)}
+            {windowRows}
+          </div>
+        ) : (
+          windowRows
+        )}
         {projection.at !== null && projection.beforeReset && phase?.kind !== "exhausted" && (
           <p className="pop-proj num" style={dimStyle}>
             {projection.at <= minuteNow
@@ -388,6 +415,7 @@ export function QuotaView({
               onClick={() => handleSwitch(account.number)}
             >
               <span className="mark" />
+              {renderRing?.(account, false, 26)}
               <span className="alias" title={displayName(account)}>{displayName(account)}</span>
               <PlanBadge usage={account.usage} />
               {disabled && <span className="pill">held out</span>}
@@ -398,10 +426,15 @@ export function QuotaView({
               {isNext && <span className="pill">next</span>}
               {!isNext && bestNext?.number === account.number && !unavailable && <span className="pill best" title="Auto-switch would pick this account next">best</span>}
               {isPending && <span className="pill">switching…</span>}
-              <div className="pop-meter" style={dimStyle}>
-                <UsageMeter pct={bindingUtilisation(account.usage)} />
-              </div>
-              <span className="rst">{reset}</span>
+              {!renderRing && (
+                <div className="pop-meter" style={dimStyle}>
+                  <UsageMeter pct={bindingUtilisation(account.usage)} />
+                </div>
+              )}
+              <span className="rst">
+                {renderRing && reset ? <span className="w">{bindingLabel(account.usage)} </span> : null}
+                {reset}
+              </span>
               {!unavailable && <span className="pop-go" aria-hidden="true">Switch</span>}
             </button>
           );
