@@ -1103,6 +1103,11 @@ fn menu_point(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
 /// Open the notch's native menu: at a point in the notch window, or at the
 /// cursor. The menu is a separate OS window, so it may extend past the 44 px
 /// notch; the notch itself keeps its size while it is open.
+///
+/// When the popup returns (macOS and Windows block until the menu is gone) the
+/// `notch://menu-closed` event follows, whether the menu opened or not, so the
+/// UI never waits for a menu that is not there. NOT VERIFIED on Linux, where
+/// GTK may return before the menu is dismissed.
 #[tauri::command]
 pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> IpcResult<()> {
     let window = app
@@ -1114,6 +1119,7 @@ pub fn notch_show_menu(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) ->
         Some((x, y)) => window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y)),
         None => window.popup_menu(&menu),
     };
+    crate::notch::emit_menu_closed(&app);
     shown.map_err(|error| IpcError::Internal(error.to_string()))
 }
 

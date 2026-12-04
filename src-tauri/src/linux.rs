@@ -141,9 +141,16 @@ pub fn apply_webkit_env_workarounds() {
 /// Decide from three environment values whether the session is Wayland.
 ///
 /// Wayland if `XDG_SESSION_TYPE` says so, or `WAYLAND_DISPLAY` names a socket
-/// (the display manager does not always set the first). Either is overruled by
-/// `GDK_BACKEND` choosing X11 first, since a GTK app forced onto XWayland
-/// positions its windows like any X11 one. Empty values count as unset.
+/// (the display manager does not always set the first). Either is overruled
+/// only by `GDK_BACKEND` naming X11 **and nothing else**, since a GTK app
+/// forced onto XWayland positions its windows like any X11 one.
+///
+/// An ordered list such as `x11,wayland` is not proof: GDK tries X11 first but
+/// falls back to Wayland when no X server answers, and the environment cannot
+/// say which one won (the active GTK display could, but needs a GTK handle
+/// this crate does not have). Such a list stays Wayland, so the notch is
+/// unsupported and the tray icon stays: the safe side. Empty values and empty
+/// list entries count as unset.
 ///
 /// Pure and not `cfg`-gated, so its tests run on every CI OS.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -154,12 +161,15 @@ fn wayland_from_env(
 ) -> bool {
     let wayland = xdg_session_type.is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"))
         || wayland_display.is_some_and(|v| !v.trim().is_empty());
-    let forced_x11 = gdk_backend.is_some_and(|v| {
-        v.split(',')
-            .next()
-            .is_some_and(|first| first.trim().eq_ignore_ascii_case("x11"))
-    });
-    wayland && !forced_x11
+    wayland && !gdk_backend.is_some_and(is_sole_x11_backend)
+}
+
+/// `GDK_BACKEND` lists exactly one backend and it is X11.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_sole_x11_backend(value: &str) -> bool {
+    let mut entries = value.split(',').map(str::trim).filter(|e| !e.is_empty());
+    let first = entries.next();
+    first.is_some_and(|e| e.eq_ignore_ascii_case("x11")) && entries.next().is_none()
 }
 
 /// Whether the current session is Wayland. Always `false` off Linux.
@@ -429,7 +439,29 @@ mod tests {
     fn gdk_backend_x11_overrules_a_wayland_session() {
         assert!(!wayland_from_env(Some("wayland"), Some("wayland-0"), Some("x11")));
         assert!(!wayland_from_env(Some("wayland"), None, Some(" X11 ")));
-        assert!(!wayland_from_env(Some("wayland"), None, Some("x11,wayland")));
+        assert!(!wayland_from_env(Some("wayland"), None, Some("x11,")));
+    }
+
+    #[test]
+    fn an_ordered_gdk_backend_list_is_not_proof_of_x11() {
+        // GDK tries X11 first but may fall back to Wayland, and the
+        // environment cannot say which one it ended up on.
+        assert!(wayland_from_env(Some("wayland"), None, Some("x11,wayland")));
+        assert!(wayland_from_env(Some("wayland"), None, Some(" x11 , wayland ")));
+        assert!(wayland_from_env(None, Some("wayland-0"), Some("x11,*")));
+        assert!(wayland_from_env(Some("wayland"), None, Some("*,x11")));
+    }
+
+    #[test]
+    fn only_a_sole_x11_entry_is_an_explicit_x11_choice() {
+        assert!(is_sole_x11_backend("x11"));
+        assert!(is_sole_x11_backend(" X11 "));
+        assert!(is_sole_x11_backend("x11,"));
+        assert!(!is_sole_x11_backend("x11,wayland"));
+        assert!(!is_sole_x11_backend("wayland,x11"));
+        assert!(!is_sole_x11_backend("wayland"));
+        assert!(!is_sole_x11_backend(""));
+        assert!(!is_sole_x11_backend(","));
     }
 
     #[test]
