@@ -12,6 +12,7 @@
   },
   "app": {
     "withGlobalTauri": false,
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -37,6 +38,23 @@
         "skipTaskbar": true,
         "visible": false,
         "shadow": true,
+        "theme": null
+      },
+      {
+        "label": "notch",
+        "url": "notch.html",
+        "width": 44,
+        "height": 204,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "shadow": false,
+        "visibleOnAllWorkspaces": true,
+        "acceptFirstMouse": true,
         "theme": null
       }
     ],
@@ -68,7 +86,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Quota visibility and account switching for Claude Code",
-    "longDescription": "A tray application that shows which Claude Code account is active, how much 5-hour and 7-day quota each account has left, and switches between them manually or automatically before a limit lands. It never routes model traffic and has no server.",
+    "longDescription": "A tray and screen-edge notch application that shows which Claude Code account is active, how much 5-hour and 7-day quota each account has left, and switches between them manually or automatically before a limit lands. It never routes model traffic and has no server.",
     "copyright": "MIT. Portions ported from claude-swap (MIT), realiti4/claude-swap.",
     "licenseFile": "../NOTICE",
     "homepage": "https://github.com/yashsoni369/cc-logins",
