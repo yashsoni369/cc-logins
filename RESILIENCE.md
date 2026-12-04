@@ -201,7 +201,13 @@ Linux constraints, and is built so it cannot make them worse:
   window transparency, so on Linux the notch is an opaque square-cornered rectangle instead of the
   curved transparent one. On a Wayland session there is no notch at all and the tray is used.
 - **Never invisible.** The tray icon is hidden only once the notch is enabled, supported and confirmed
-  on screen (shown, and its rectangle intersects the primary work area). A watchdog re-checks every
+  on screen: shown, its rectangle intersects the primary work area, **and its page has said it is
+  ready** (`notch_ready`). A transparent window passes the first two checks even when nothing was
+  drawn, so they are not enough. A notch that is shown but not ready within five seconds is hidden
+  again and given up on (the tray stays, status `showFailed`), and a page that starts loading again
+  is not ready until it says so. The page repeats `notch_ready` every 10 seconds while it is up; if
+  the beats stop for 90 seconds the tray comes back the same way, and a later beat brings the notch
+  back. A watchdog re-checks every
   30 seconds, and 400 ms after the notch is moved or its scale factor changes, and skips the check
   while it is being dragged. A failed check tries to re-place and re-show it; two failures in a row
   hide the notch and bring the tray back, and it stays given up until the next settings change or the

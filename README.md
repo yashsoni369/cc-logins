@@ -196,8 +196,9 @@ Logins** or from the Ctrl/Cmd+K command palette. Closing the main window does no
 
 The tray icon (the menu-bar icon on macOS) is hidden **only** when the notch is switched on in
 Settings, supported on your system, confirmed to be on screen, and its page has reported that it is
-ready (if that takes more than about five seconds, the tray icon stays). In every other case the tray icon
-stays or comes back, and the popover works as it always did:
+ready (if that takes more than about five seconds, the tray icon stays). The notch's page keeps
+reporting that every 10 seconds; if it goes quiet for 90 seconds the tray icon comes back. In every other
+case the tray icon stays or comes back, and the popover works as it always did:
 
 - **Settings → Display → Show the notch** is off, or you chose **Hide notch** from the menu. Turning
   it back on is done only in Settings — there is no tray item for it.
