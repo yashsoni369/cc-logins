@@ -11,7 +11,36 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **The notch**: a dock on the right edge of the primary screen, now the primary surface. Collapsed
+  it is a column of usage rings (up to five accounts, then "+N"); resting the pointer on it opens a
+  read-only peek, and a click expands it to what the tray popover shows. Esc, the collapse button
+  or clicking elsewhere fold it back; it never hides itself. While an automatic switch is armed the
+  peek opens by itself with the countdown, **Switch now** and **Hold 1h**.
+- A **drag grip** along the bottom of the notch moves it up and down the right edge, by pointer or
+  keyboard; the position is saved once per move.
+- A **notch menu** (right-click, or the **⋯** button): Open CC Logins, Settings, Hide notch, Quit.
+- **Settings → Display → Show the notch**, with a note when it can't be shown.
+- **Quit CC Logins** in Settings → About and in the command palette.
+
+### Changed
+
+- The tray icon is hidden while the notch is on, and only then: when the notch is off, unsupported
+  (Linux on a Wayland session) or not confirmed on screen, the tray icon and popover work as
+  before. The app re-checks every 30 seconds and restores the tray after two failed checks in a row.
+- On macOS the Dock icon is shown only while the main window is open.
+- On Linux the notch is an opaque rectangle instead of a curved, transparent window.
+- The settings file gains two additive fields, `notchEnabled` (default `true`, including for an
+  existing install) and `notchOffset`. Saving the notch's position does not cancel an armed
+  auto-switch.
+- Settings: the open-at-login description no longer mentions the tray.
+
+### Notes
+
+- Rolling back to 0.3.0 is safe: 0.3.0 ignores the two new fields and drops them the next time it
+  saves its settings, and the tray icon is the surface again.
+- `"notchEnabled": false` in `settings.json` turns the notch off if the app can't be used to do it.
 
 ## [0.3.0] - 2026-10-09
 
