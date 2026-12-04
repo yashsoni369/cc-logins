@@ -23,6 +23,8 @@ import {
   hasBackend,
   interactiveLogin,
   IpcError,
+  onNavigate,
+  quitApp,
   refreshSnapshot,
   reloginAccount,
   removeAccount,
@@ -289,6 +291,24 @@ function AppContent() {
     setSnapshotOverride(null);
   }, [snapshot]);
 
+  // The notch's menu and "+" ask this window to show a screen (`app://navigate`).
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onNavigate(({ view }) => {
+      if (active) setScreen(view);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
   const daemonPhase = daemon.status?.phase;
   const displaySnapshot: Snapshot | null = snapshotOverride ?? snapshot;
   useQuotaNotifications(displaySnapshot, daemonPhase, settings.settings, clockFormat);
@@ -551,6 +571,7 @@ function AppContent() {
     list.push({ id: "theme-day", group: "Actions", label: "Theme: Day", run: () => theme.setTheme("day") });
     list.push({ id: "theme-night", group: "Actions", label: "Theme: Night", run: () => theme.setTheme("night") });
     list.push({ id: "theme-system", group: "Actions", label: "Theme: match system", run: () => theme.setTheme("system") });
+    list.push({ id: "quit", group: "Actions", label: "Quit CC Logins", run: () => void quitApp().catch(() => {}) });
     return list;
   }, [accountsNow, mutationInFlight, now, handleSwitch, phaseKind, setAutoSwitch, settings, handleAddAccount, handleInteractiveLogin, theme]);
 
