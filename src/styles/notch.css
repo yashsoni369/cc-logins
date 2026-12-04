@@ -37,6 +37,11 @@ body,
   display: flex;
   flex-direction: column;
   width: var(--w);
+  /* The window is never taller than the work area less its margins, so the
+     page isn't either: `--notch-max-h` is set from the screen (NotchPanel).
+     Whatever does not fit is taken from the account list, never from the
+     head, the footer or the grip. */
+  max-height: var(--notch-max-h, none);
   /* In a browser the page is wider than the window would be: dock right. */
   margin-left: auto;
   color: var(--ink);
@@ -57,6 +62,7 @@ body,
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background: var(--shell);
   border-radius: var(--R) 0 0 var(--R);
@@ -237,12 +243,19 @@ body,
 /* ─────────── peek: a read-only glance ─────────── */
 
 .notch .notch-peek {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   cursor: pointer;
 }
 .notch .notch-plist {
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
   gap: 2px;
+  min-height: 0;
+  /* About 5 rows, then it scrolls; sooner on a short work area. */
   max-height: 202px;
   padding: 8px;
   overflow-y: auto;
@@ -343,6 +356,16 @@ body,
 .notch .notch-exp:focus {
   outline: none;
 }
+.notch .notch-exp {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.notch .notch-exp > .pop {
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .notch .notch-head {
   display: flex;
   align-items: center;
@@ -382,12 +405,23 @@ body,
   height: 13px;
 }
 .notch .notch-exp .pop-list {
+  /* About 8 rows, then it scrolls; sooner on a short work area, where the
+     head, the footer and the grip keep their room and the list gives way. */
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 292px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
-.notch[data-shape="square"] .notch-head {
+.notch .who .notch-head.is-inline {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+  padding: 0;
+}
+.notch[data-shape="square"] .notch-head:not(.is-inline) {
   border-bottom: 1px solid var(--line-soft);
   padding-bottom: 6px;
 }

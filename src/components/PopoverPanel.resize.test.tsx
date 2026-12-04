@@ -104,6 +104,11 @@ function fakeLayout() {
   });
 }
 
+/** The newest item: `Array.prototype.at` is newer than this project's TS target. */
+function last<T>(items: readonly T[]): T | undefined {
+  return items[items.length - 1];
+}
+
 /** The window calls are dynamic imports and promises: give them a moment to land. */
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
 
@@ -141,7 +146,7 @@ describe("the popover's window follows its content", () => {
   it("resizes at once when the loading content is replaced by the loaded one", async () => {
     const { rerender } = render(<PopoverPanel />);
     await settle();
-    const loadingHeight = heights().at(-1);
+    const loadingHeight = last(heights());
     expect(loadingHeight).toBeDefined();
 
     mocks.snapshot = loaded;
@@ -149,14 +154,14 @@ describe("the popover's window follows its content", () => {
     rerender(<PopoverPanel />);
     await settle();
 
-    expect(heights().at(-1)).toBeGreaterThan(loadingHeight!);
+    expect(last(heights())).toBeGreaterThan(loadingHeight!);
     expect(screen.getByText("Active")).toBeInTheDocument();
   });
 
   it("watches the new root after loading gives way to data, and lets the old one go", async () => {
     const { rerender } = render(<PopoverPanel />);
     await settle();
-    const first = observers.at(-1)!;
+    const first = last(observers)!;
     expect(first.node).toBe(document.querySelector(".pop"));
     const loadingRoot = first.node;
 
@@ -168,8 +173,8 @@ describe("the popover's window follows its content", () => {
     const root = document.querySelector(".pop");
     expect(root).not.toBe(loadingRoot);
     expect(first.disconnected).toBe(true);
-    expect(observers.at(-1)!.node).toBe(root);
-    expect(observers.at(-1)!.disconnected).toBe(false);
+    expect(last(observers)!.node).toBe(root);
+    expect(last(observers)!.disconnected).toBe(false);
   });
 
   it("resizes when only the content's own state changes, with no focus event", async () => {
@@ -177,7 +182,7 @@ describe("the popover's window follows its content", () => {
     mocks.loading = false;
     render(<PopoverPanel />);
     await settle();
-    const before = heights().at(-1)!;
+    const before = last(heights())!;
 
     // The error line is state inside the content; the panel around it does not render again.
     await act(async () => {
@@ -185,7 +190,7 @@ describe("the popover's window follows its content", () => {
     });
 
     expect(screen.getByText(/Another process is using your accounts right now/)).toBeInTheDocument();
-    expect(heights().at(-1)).toBeGreaterThan(before);
+    expect(last(heights())).toBeGreaterThan(before);
   });
 
   it("does not call setSize again for a re-render that changed nothing", async () => {

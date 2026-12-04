@@ -1,0 +1,510 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { NotchPointer } from "@/lib/api";
+import type { Account, DaemonStatus, NotchStatus, Settings, Snapshot } from "@/types";
+
+// Round 1 of the review: what the notch window does about readiness, the grip,
+// the native pointer and menu events, the clock, and its head.
+
+const mocks = vi.hoisted(() => ({
+  status: null as DaemonStatus | null,
+  snapshot: null as Snapshot | null,
+  notchStatus: null as NotchStatus | null,
+  pointer: null as null | ((pointer: NotchPointer) => void),
+  menuClosed: null as null | (() => void),
+  switchAccount: vi.fn().mockResolvedValue(undefined),
+  refresh: vi.fn().mockResolvedValue(undefined),
+  snooze: vi.fn().mockResolvedValue(undefined),
+  resume: vi.fn().mockResolvedValue(undefined),
+  update: vi.fn().mockResolvedValue(undefined),
+  notchReady: vi.fn(),
+  notchSetMode: vi.fn(),
+  notchShowMenu: vi.fn(),
+  notchDragStart: vi.fn(),
+  notchDragMove: vi.fn(),
+  notchDragEnd: vi.fn(),
+  openMain: vi.fn(),
+}));
+
+vi.mock("@/lib/useDaemonStatus", () => ({
+  useDaemonStatus: () => ({ status: mocks.status, live: true, loading: false, error: null }),
+}));
+vi.mock("@/lib/useSnapshot", () => ({
+  useSnapshot: () => ({
+    snapshot: mocks.snapshot,
+    live: true,
+    loading: false,
+    error: null,
+    refresh: mocks.refresh,
+  }),
+}));
+vi.mock("@/lib/useSettings", () => ({
+  useSettings: () => ({
+    snapshot: null,
+    settings: settingsFixture,
+    live: true,
+    loading: false,
+    error: null,
+    update: mocks.update,
+    snooze: mocks.snooze,
+    resume: mocks.resume,
+  }),
+}));
+vi.mock("@/lib/useTheme", () => ({ useTheme: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ hide: vi.fn(), onFocusChanged: async () => () => {} }),
+}));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  hasBackend: () => true,
+  switchAccount: mocks.switchAccount,
+  notchReady: mocks.notchReady,
+  notchSetMode: mocks.notchSetMode,
+  notchShowMenu: mocks.notchShowMenu,
+  notchDragStart: mocks.notchDragStart,
+  notchDragMove: mocks.notchDragMove,
+  notchDragEnd: mocks.notchDragEnd,
+  openMain: mocks.openMain,
+  getNotchStatus: async () => ({ data: mocks.notchStatus, live: true }),
+  onNotchStatus: async () => () => {},
+  onNotchPointer: async (handler: (pointer: NotchPointer) => void) => {
+    mocks.pointer = handler;
+    return () => {};
+  },
+  onNotchMenuClosed: async (handler: () => void) => {
+    mocks.menuClosed = handler;
+    return () => {};
+  },
+}));
+
+import NotchPanel, { COLLAPSE_DELAY_MS, PEEK_DELAY_MS } from "@/components/notch/NotchPanel";
+
+const settingsFixture: Settings = {
+  autoSwitchEnabled: true,
+  autoSwitchPausedUntil: null,
+  threshold: 85,
+  cooldownSeconds: 300,
+  hysteresisPct: 5,
+  unhealthyTicks: 3,
+  strategy: "most-headroom",
+  graceSeconds: 60,
+  notifyOnSwitch: true,
+  notifyOnExhausted: true,
+  notifyOnExpiry: true,
+  startAtLogin: false,
+  autoCheckUpdates: true,
+  historyRetentionDays: 90,
+  theme: "system",
+  clockFormat: "24h",
+  claudeBinaryPath: null,
+  notchEnabled: true,
+  notchOffset: null,
+};
+
+function account(number: number, alias: string, pct: number, resetsInMinutes = 90): Account {
+  return {
+    number,
+    email: `${alias}@example.com`,
+    alias,
+    active: number === 1,
+    usageStatus: "ok",
+    usage: { fiveHour: { pct, resetsAt: new Date(Date.now() + resetsInMinutes * 60_000).toISOString() } },
+  };
+}
+
+function snapshotOf(accounts: Account[]): Snapshot {
+  return {
+    schemaVersion: 1,
+    activeAccountNumber: 1,
+    environments: [{ id: "native", label: "Native", path: "", kind: "native", status: "live", accounts }],
+  };
+}
+
+const THREE = () => [account(1, "naim", 61), account(2, "personal", 31), account(3, "work", 82)];
+
+function daemon(phase: DaemonStatus["phase"], revision = 1): DaemonStatus {
+  return { revision, policyRevision: revision, phase, updatedAt: "2026-07-28T12:00:00Z" };
+}
+
+/** The newest item: `Array.prototype.at` is newer than this project's TS target. */
+function last<T>(items: readonly T[]): T | undefined {
+  return items[items.length - 1];
+}
+
+const root = () => document.querySelector(".notch") as HTMLElement;
+const mode = () => root().dataset.mode;
+const ringsButton = () => root().querySelector<HTMLElement>(".notch-hit");
+const grip = () => screen.getByRole("slider", { name: "Notch position" });
+
+function advance(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+async function mount() {
+  const view = render(<NotchPanel />);
+  await act(async () => {});
+  return view;
+}
+
+const warning = () =>
+  daemon({ kind: "warning", from: 1, to: 2, deadline: new Date(Date.now() + 23_000).toISOString() });
+
+describe("NotchPanel after review round 1", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    window.history.pushState({}, "", "/notch.html");
+    mocks.pointer = null;
+    mocks.menuClosed = null;
+    mocks.status = daemon({ kind: "monitoring" });
+    mocks.snapshot = snapshotOf(THREE());
+    mocks.notchStatus = {
+      supported: true,
+      enabled: true,
+      active: true,
+      reason: null,
+      shape: "curved",
+      offset: null,
+      mode: "collapsed",
+    };
+    mocks.notchReady.mockResolvedValue(undefined);
+    mocks.notchSetMode.mockImplementation(async (next: NotchStatus["mode"]) => ({ ...mocks.notchStatus, mode: next }));
+    mocks.notchShowMenu.mockResolvedValue(undefined);
+    mocks.notchDragStart.mockResolvedValue(undefined);
+    mocks.notchDragMove.mockResolvedValue(0.5);
+    mocks.notchDragEnd.mockResolvedValue(mocks.notchStatus);
+    mocks.openMain.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  describe("telling the backend it is ready (B1)", () => {
+    it("says so once the UI is up, and only once however it changes afterwards", async () => {
+      await mount();
+      expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(ringsButton()!);
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+
+      expect(mocks.notchReady).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not break when the backend refuses", async () => {
+      mocks.notchReady.mockRejectedValue(new Error("no"));
+
+      await mount();
+
+      expect(mode()).toBe("collapsed");
+    });
+  });
+
+  describe("a resize during a drag (M2)", () => {
+    /** The notch is as tall as the test says, so a content change can be told apart. */
+    function notchHeight(height: { value: number }) {
+      return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const h = this.classList.contains("notch") ? height.value : 0;
+        return { x: 0, y: 0, top: 0, left: 0, right: 44, bottom: h, width: 44, height: h, toJSON: () => ({}) };
+      });
+    }
+
+    it("keeps its size while the grip is held, then takes the auto-peek once the drag has ended", async () => {
+      const { rerender } = await mount();
+      mocks.notchSetMode.mockClear();
+
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 1 });
+      mocks.status = warning();
+      rerender(<NotchPanel />);
+
+      expect(mode()).toBe("collapsed");
+      expect(mocks.notchSetMode).not.toHaveBeenCalled();
+
+      fireEvent.pointerUp(grip(), { pointerId: 1 });
+      await act(async () => {});
+
+      expect(mode()).toBe("peek");
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("peek", expect.any(Number));
+      // The backend ended the drag, and only then was the new size asked for.
+      expect(mocks.notchDragEnd.mock.invocationCallOrder[0]).toBeLessThan(
+        last(mocks.notchSetMode.mock.invocationCallOrder)!,
+      );
+    });
+
+    it("holds a height change in the same mode and sends it after the drag", async () => {
+      const height = { value: 200 };
+      notchHeight(height);
+      const { rerender } = await mount();
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 200);
+      mocks.notchSetMode.mockClear();
+
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 1 });
+      height.value = 260;
+      mocks.snapshot = snapshotOf([...THREE(), account(4, "extra", 5)]);
+      rerender(<NotchPanel />);
+      expect(mocks.notchSetMode).not.toHaveBeenCalled();
+
+      fireEvent.pointerUp(grip(), { pointerId: 1 });
+      await act(async () => {});
+
+      expect(mocks.notchSetMode).toHaveBeenCalledTimes(1);
+      expect(mocks.notchSetMode).toHaveBeenCalledWith("collapsed", 260);
+    });
+
+    it("sends only the last of several requests made during the drag", async () => {
+      const { rerender } = await mount();
+      mocks.notchSetMode.mockClear();
+
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 1 });
+      mocks.status = warning();
+      rerender(<NotchPanel />);
+      // The warning is called off before the drag ends: there is nothing left to open.
+      mocks.status = daemon({ kind: "monitoring" }, 2);
+      rerender(<NotchPanel />);
+      fireEvent.pointerUp(grip(), { pointerId: 1 });
+      await act(async () => {});
+
+      expect(mode()).toBe("collapsed");
+      expect(mocks.notchSetMode).not.toHaveBeenCalledWith("peek", expect.anything());
+    });
+
+    it("resizes freely when no drag is going on", async () => {
+      await mount();
+      mocks.notchSetMode.mockClear();
+
+      fireEvent.click(ringsButton()!);
+
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("expanded", expect.any(Number));
+    });
+  });
+
+  describe("the native pointer (M4)", () => {
+    it("does not peek while the native pointer is over the grip", async () => {
+      await mount();
+
+      act(() => mocks.pointer?.({ inside: true, overGrip: true }));
+      advance(1000);
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("peeks after 120 ms when it is inside but not over the grip", async () => {
+      await mount();
+
+      act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+      advance(PEEK_DELAY_MS - 1);
+      expect(mode()).toBe("collapsed");
+      advance(1);
+      expect(mode()).toBe("peek");
+    });
+
+    it("drops a pending peek when the pointer slides down onto the grip", async () => {
+      await mount();
+
+      act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+      advance(60);
+      act(() => mocks.pointer?.({ inside: true, overGrip: true }));
+      advance(1000);
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("folds the peek when the pointer leaves", async () => {
+      await mount();
+      act(() => mocks.pointer?.({ inside: true, overGrip: false }));
+      advance(PEEK_DELAY_MS);
+      expect(mode()).toBe("peek");
+
+      act(() => mocks.pointer?.({ inside: false, overGrip: false }));
+      advance(COLLAPSE_DELAY_MS);
+
+      expect(mode()).toBe("collapsed");
+    });
+  });
+
+  describe("reset times in the peek (M5)", () => {
+    it("counts from now, not from launch, when the first peek opens long after", async () => {
+      // Resets 90 minutes after launch.
+      await mount();
+
+      advance(30 * 60_000);
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+
+      expect(mode()).toBe("peek");
+      // 30 minutes have gone: an hour less a moment is left, not the 1h 29m it said at launch.
+      expect(within(root()).getAllByText("59m").length).toBeGreaterThan(0);
+      expect(within(root()).queryByText("1h 29m")).not.toBeInTheDocument();
+    });
+
+    it("keeps counting down while the peek stays open, once a minute", async () => {
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+      expect(within(root()).getAllByText("1h 29m").length).toBeGreaterThan(0);
+
+      advance(2 * 60_000);
+
+      expect(within(root()).getAllByText("1h 27m").length).toBeGreaterThan(0);
+    });
+
+    it("reads the clock again at the next peek", async () => {
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+      fireEvent.pointerLeave(root());
+      advance(COLLAPSE_DELAY_MS);
+      expect(mode()).toBe("collapsed");
+
+      advance(20 * 60_000);
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+
+      expect(within(root()).getAllByText("1h 9m").length).toBeGreaterThan(0);
+    });
+
+    it("runs no timer while the notch is collapsed and nothing is counting down", async () => {
+      await mount();
+      const before = vi.getTimerCount();
+
+      advance(10 * 60_000);
+
+      expect(vi.getTimerCount()).toBe(before);
+    });
+  });
+
+  describe("the ⋯ button's menu (M6)", () => {
+    function moreButtonAt(rect: { left: number; bottom: number }) {
+      const real = HTMLElement.prototype.getBoundingClientRect;
+      return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("aria-haspopup") === "menu") {
+          return { x: rect.left, y: rect.bottom - 24, top: rect.bottom - 24, left: rect.left, right: rect.left + 24, bottom: rect.bottom, width: 24, height: 24, toJSON: () => ({}) };
+        }
+        return real.call(this);
+      });
+    }
+
+    it("opens the menu from the button's bottom-left corner, wherever the pointer is", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+      moreButtonAt({ left: 300, bottom: 52 });
+
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+      expect(mocks.notchShowMenu).toHaveBeenLastCalledWith(300, 52);
+    });
+
+    it("lets go of the hold when the menu closes, and folds an expanded notch that lost focus meanwhile", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.blur(window);
+      expect(mode()).toBe("expanded");
+
+      act(() => mocks.menuClosed?.());
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("keeps an expanded notch open when the menu closes and focus never left", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+      act(() => mocks.menuClosed?.());
+      expect(mode()).toBe("expanded");
+
+      // The hold is over: a blur now folds it like any other.
+      fireEvent.blur(window);
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("folds a peek the pointer left for the menu, once the menu closes", async () => {
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.pointerLeave(root());
+      advance(2000);
+      expect(mode()).toBe("peek");
+
+      act(() => mocks.menuClosed?.());
+      advance(COLLAPSE_DELAY_MS);
+
+      expect(mode()).toBe("collapsed");
+    });
+
+    it("leaves a peek the pointer is still on, when the menu closes", async () => {
+      await mount();
+      fireEvent.pointerEnter(ringsButton()!);
+      advance(PEEK_DELAY_MS);
+      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+
+      act(() => mocks.menuClosed?.());
+      advance(2000);
+
+      expect(mode()).toBe("peek");
+    });
+
+    it("does nothing when the menu closes and no menu was held", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+
+      act(() => mocks.menuClosed?.());
+
+      expect(mode()).toBe("expanded");
+    });
+  });
+
+  describe("the expanded head (M8)", () => {
+    it("carries the active account's name and marker in the same row as the buttons", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+
+      const who = root().querySelector(".pop-head .who") as HTMLElement;
+      expect(within(who).getByText("naim")).toBeInTheDocument();
+      expect(within(who).getByText("active")).toBeInTheDocument();
+      expect(who.querySelector(".mark.on")).not.toBeNull();
+      expect(within(who).getByRole("button", { name: "Open the main window" })).toBeInTheDocument();
+      expect(within(who).getByRole("button", { name: /^More/ })).toBeInTheDocument();
+      expect(within(who).getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    });
+
+    it("has exactly one set of head buttons and no separate app-name bar while an account is active", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+
+      expect(screen.getAllByRole("button", { name: "Collapse" })).toHaveLength(1);
+      expect(within(root()).queryByText("CC Logins")).not.toBeInTheDocument();
+    });
+
+    it("keeps the app name and the buttons when there is no account to name", async () => {
+      mocks.snapshot = null;
+      await mount();
+      fireEvent.click(ringsButton()!);
+
+      expect(within(root()).getByText("CC Logins")).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "Collapse" })).toHaveLength(1);
+      expect(within(root()).getByText("Can't load accounts.")).toBeInTheDocument();
+    });
+
+    it("keeps the head first in the tab order, before the account rows", async () => {
+      await mount();
+      fireEvent.click(ringsButton()!);
+
+      const focusable = Array.from(root().querySelectorAll<HTMLElement>("button:not(:disabled)"));
+      const names = focusable.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
+      const collapse = names.indexOf("Collapse");
+      const firstRow = focusable.findIndex((el) => el.classList.contains("pop-item"));
+
+      expect(collapse).toBeGreaterThanOrEqual(0);
+      expect(collapse).toBeLessThan(firstRow);
+    });
+  });
+});
