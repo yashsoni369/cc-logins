@@ -190,6 +190,29 @@ against our own Tauri/WebKitGTK version pairing — I'm relying on the upstream 
 cites and PLAN.md's own prior note ("`linux_fix.rs` exists for a reason") being right that it's worth
 budgeting for before it's hit by a real user, not on having reproduced it myself.
 
+**Update: the notch window (sticky notch).** A third window, the screen-edge notch, shares these
+Linux constraints, and is built so it cannot make them worse:
+
+- **Show path.** The notch is shown and placed by `notch::show_and_place`, which shows the window and
+  never focuses it. It is not focusable except while expanded. It never calls `linux::nudge_window`
+  (that helper focuses and resizes, which is right for the main window and wrong for a window that
+  must not take focus) and never `set_focus`.
+- **Linux shape.** The compositing workaround (`WEBKIT_DISABLE_COMPOSITING_MODE`) stays, and it blocks
+  window transparency, so on Linux the notch is an opaque square-cornered rectangle instead of the
+  curved transparent one. On a Wayland session there is no notch at all and the tray is used.
+- **Never invisible.** The tray icon is hidden only once the notch is enabled, supported and confirmed
+  on screen (shown, and its rectangle intersects the primary work area). A watchdog re-checks every
+  30 seconds, and 400 ms after the notch is moved or its scale factor changes, and skips the check
+  while it is being dragged. A failed check tries to re-place and re-show it; two failures in a row
+  hide the notch and bring the tray back, and it stays given up until the next settings change or the
+  main window is opened or closed. A close request on the notch collapses it instead of closing it.
+  Relaunching the app opens the main window, and `"notchEnabled": false` in `settings.json` is the
+  last resort.
+- **What I could not verify:** all of this is written without a Rust toolchain or a display on the
+  machine it was written on. The show path, the watchdog, window placement on a real compositor and
+  the Linux square shell have not been run and need the Linux and Windows/macOS checks on a real
+  desktop.
+
 ---
 
 ## 6. Startup crash-recovery / interrupted-mutation detection — implemented
