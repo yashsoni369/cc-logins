@@ -11,7 +11,60 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **The notch**: a dock on the right edge of the primary screen, now the primary surface. Collapsed
+  it is a column of usage rings (up to five accounts as five rings; with more, four rings and "+N",
+  so it never grows past five rows; accounts held out of rotation are dropped first, then the
+  active and high-usage ones are kept); resting the pointer on it opens a
+  read-only peek, and a click expands it to what the tray popover shows. Esc, the collapse button
+  or clicking elsewhere fold it back; it never hides itself. While an automatic switch is armed the
+  peek opens by itself with the countdown, **Switch now** (which switches) and **Hold 1h**.
+- A **drag grip** along the bottom of the notch moves it up and down the right edge, by pointer or
+  keyboard; the position is saved once per move.
+- A **notch menu** (right-click, or the **⋯** button): Open CC Logins, Settings, Hide notch, Quit.
+- **Settings → Display → Show the notch**, with a note when it can't be shown.
+- **Quit CC Logins** in Settings → About and in the command palette.
+- **Settings → Privacy & data → Skip Claude Code's "session belongs to another account" prompt**, on by
+  default. Since Claude Code 2.1.333 a running session stops with that prompt when a switch changes the
+  login. With this on, the app adds `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's
+  `settings.json` (`~/.claude`, or `CLAUDE_CONFIG_DIR`) and sets it on the `claude` commands it starts, so
+  running sessions carry on. It needs Claude Code 2.1.337 or later, and says so when yours is older (or
+  that it can't tell). The file is edited in place, never written out again: every other byte stays,
+  including key order, line endings, indent, number spellings and duplicate entries. A value you set
+  yourself (even `"0"`) is never changed; a file that isn't valid JSON, or has a shape the app doesn't edit
+  (an `env` that isn't an object, a repeated key), is left alone and reported. Turning it off removes only
+  what the app added, found through a record it keeps (`account-dialog.json`), in every file the record
+  names, and says so, with a **Retry**, if that couldn't finish. Continuing a session under another
+  account shares its conversation history with that account. The settings file gains one more additive
+  field, `skipAccountDialog` (default `true`, including for an existing install).
+
+### Changed
+
+- The tray icon is hidden while the notch is on, and only then: when the notch is off, unsupported
+  (Linux on a Wayland session) or not confirmed on screen with its page ready, the tray icon and
+  popover work as before. The app re-checks every 30 seconds and restores the tray after two failed checks in a row.
+- On macOS, while the notch is showing, the Dock icon is shown only while the main window is open.
+- On Linux the notch is an opaque rectangle instead of a curved, transparent window.
+- The settings file gains two additive fields, `notchEnabled` (default `true`, including for an
+  existing install) and `notchOffset`. Saving the notch's position does not cancel an armed
+  auto-switch.
+- Settings: the open-at-login description no longer mentions the tray.
+- The notch: a notch shown again after a long hide keeps the tray icon until its page reports in
+  again; a page reload while it is up gets its five seconds at once; the macOS grip zone follows the
+  drawn grip of a short notch (one ring, or the first-run "+"), which now reports its real height; the
+  menu's end is matched to the menu it belongs to (an additive `x-notch-menu-request` header and a
+  `notch://menu-closed` payload of the request's number, `null` as before when none was sent); numbers
+  of held-out accounts keep 4.5:1 contrast in the danger and caution colours; a list of rings that
+  scrolls on a short screen shows a fade at the edge it continues past, with "+N" kept whole; About's
+  buttons are as wide as their label; the palette hides *Refresh usage now* and the auto-switch hold
+  and off actions while there is no account.
+
+### Notes
+
+- Rolling back to 0.3.0 is safe: 0.3.0 ignores the two new fields and drops them the next time it
+  saves its settings, and the tray icon is the surface again.
+- `"notchEnabled": false` in `settings.json` turns the notch off if the app can't be used to do it.
 
 ## [0.3.0] - 2026-10-09
 

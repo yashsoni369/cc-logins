@@ -64,6 +64,8 @@ const settingsFixture: Settings = {
   theme: "system",
   clockFormat: "24h",
   claudeBinaryPath: null,
+  notchEnabled: true,
+  notchOffset: null,
 };
 
 const fixture: Snapshot = {

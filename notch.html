@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>CC Logins — Notch</title>
+    <script>
+      // Keep in sync with index.html's and popover.html's copy of this script
+      // — see the comment in index.html and src/lib/useTheme.ts for why this
+      // exists.
+      (function () {
+        try {
+          var cached = localStorage.getItem("cc-logins:resolved-theme");
+          if (cached === "day") document.documentElement.setAttribute("data-theme", "light");
+          else if (cached === "night") document.documentElement.setAttribute("data-theme", "dark");
+        } catch (e) {}
+      })();
+    </script>
+    <!-- The notch window is transparent (its curved shoulders are drawn by the
+         page), so nothing here may paint a background of its own. -->
+    <style>
+      html,
+      body,
+      #root {
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/notch.tsx"></script>
+  </body>
+</html>

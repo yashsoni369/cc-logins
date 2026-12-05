@@ -1562,7 +1562,7 @@ impl<H: StoreHost> CredentialStore<H> {
 
             if wrote_to_keychain {
                 // Keychain holds the key; keep it out of plaintext config.
-                cfg.remove("primaryApiKey");
+                cfg.shift_remove("primaryApiKey");
             } else {
                 cfg.insert(
                     "primaryApiKey".to_string(),
@@ -1600,7 +1600,7 @@ impl<H: StoreHost> CredentialStore<H> {
         if let Some(cfg) = self.read_global_config() {
             if cfg.get("primaryApiKey").is_some() {
                 if let Err(e) = self.update_global_config(|c| {
-                    c.remove("primaryApiKey");
+                    c.shift_remove("primaryApiKey");
                 }) {
                     log::warn!("Failed to clear primaryApiKey: {e}");
                 }
@@ -2886,6 +2886,33 @@ mod tests {
             data["primaryApiKey"],
             "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"
         );
+    }
+
+    #[test]
+    fn clearing_the_managed_key_keeps_the_other_keys_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = EnvVarScope::set(dir.path());
+        let global_config = dir.path().join(".claude.json");
+        std::fs::write(
+            &global_config,
+            r#"{"zeta":1,"primaryApiKey":"sk-ant-api03-old","oauthAccount":{"emailAddress":"a@example.com"},"alpha":2}"#,
+        )
+        .unwrap();
+
+        let mut store = file_backed_store(dir.path());
+        store
+            .write_credentials(r#"{"claudeAiOauth": {"accessToken": "tok"}}"#)
+            .unwrap();
+
+        let text = std::fs::read_to_string(&global_config).unwrap();
+        let data: Map<String, Value> = serde_json::from_str(&text).unwrap();
+        // Removing a key must not move the last key into its slot.
+        assert_eq!(
+            data.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec!["zeta", "oauthAccount", "alpha"]
+        );
+        assert!(text.find("\"oauthAccount\"").unwrap() < text.find("\"alpha\"").unwrap());
+        assert_eq!(data["oauthAccount"]["emailAddress"], "a@example.com");
     }
 
     #[test]

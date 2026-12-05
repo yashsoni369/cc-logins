@@ -190,6 +190,40 @@ against our own Tauri/WebKitGTK version pairing — I'm relying on the upstream 
 cites and PLAN.md's own prior note ("`linux_fix.rs` exists for a reason") being right that it's worth
 budgeting for before it's hit by a real user, not on having reproduced it myself.
 
+**Update: the notch window (sticky notch).** A third window, the screen-edge notch, shares these
+Linux constraints, and is built so it cannot make them worse:
+
+- **Show path.** The notch is shown and placed by `notch::show_and_place`, which shows the window and
+  never focuses it. It is not focusable except while expanded. It never calls `linux::nudge_window`
+  (that helper focuses and resizes, which is right for the main window and wrong for a window that
+  must not take focus) and never `set_focus`.
+- **Linux shape.** The compositing workaround (`WEBKIT_DISABLE_COMPOSITING_MODE`) stays, and it blocks
+  window transparency, so on Linux the notch is an opaque square-cornered rectangle instead of the
+  curved transparent one. On a Wayland session there is no notch at all and the tray is used.
+- **Never invisible.** The tray icon is hidden only once the notch is enabled, supported and confirmed
+  on screen: shown, its rectangle intersects the primary work area, **and its page has said it is
+  ready** (`notch_ready`). A transparent window passes the first two checks even when nothing was
+  drawn, so they are not enough. A notch that is shown but not ready within five seconds is hidden
+  again and given up on (the tray stays, status `showFailed`), and a page that starts loading again
+  is not ready until it says so. The page repeats `notch_ready` every 10 seconds while it is up; if
+  the beats stop for 90 seconds the tray comes back the same way, and a later beat brings the notch
+  back. Showing the window is not itself a sign of life: a notch shown again after its last beat was
+  90 seconds old or more is asked again, keeps the tray, and has five seconds from the show to beat
+  (a page whose timers were suspended while hidden cannot be taken for a live one). A reload while
+  the notch is up wakes the deadline task, so the new page gets its own five seconds at once, not the
+  old page's remaining 90.
+  A watchdog re-checks every
+  30 seconds, and 400 ms after the notch is moved or its scale factor changes, and skips the check
+  while it is being dragged. A failed check tries to re-place and re-show it; two failures in a row
+  hide the notch and bring the tray back, and it stays given up until the next settings change or the
+  main window is opened or closed. A close request on the notch collapses it instead of closing it.
+  Relaunching the app opens the main window, and `"notchEnabled": false` in `settings.json` is the
+  last resort.
+- **What I could not verify:** all of this is written without a Rust toolchain or a display on the
+  machine it was written on. The show path, the watchdog, window placement on a real compositor and
+  the Linux square shell have not been run and need the Linux and Windows/macOS checks on a real
+  desktop.
+
 ---
 
 ## 6. Startup crash-recovery / interrupted-mutation detection — implemented

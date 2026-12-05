@@ -1961,6 +1961,13 @@ table.accts tbody tr.acct-row.is-active:hover td {
   color: var(--ink);
 }
 
+/* About's buttons are as wide as their label, as in the v3.2 mockup, not
+   stretched across the value column (a column flex container stretches its
+   children). Quit, "Check for updates" and "Download and install" alike. */
+.field .v > .about-btn {
+  width: fit-content;
+}
+
 .about-note {
   font-size: 12px;
   color: var(--muted);

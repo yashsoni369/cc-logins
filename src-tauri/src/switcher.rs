@@ -2757,7 +2757,7 @@ fn set_account_enabled_with_timeout(
         .and_then(Value::as_object_mut)
     {
         if enabled {
-            record.remove("disabled");
+            record.shift_remove("disabled");
         } else {
             record.insert("disabled".to_string(), Value::Bool(true));
         }
@@ -2822,7 +2822,7 @@ fn set_account_alias_with_timeout(
             record.insert("alias".to_string(), Value::String(a.to_string()));
         }
         None => {
-            record.remove("alias");
+            record.shift_remove("alias");
         }
     }
     data.insert(
@@ -2888,7 +2888,7 @@ fn remove_account_with_timeout(number: u32, timeout: Duration) -> Result<(), Swi
 
     // 1. The registry, durably, so nothing references the files below.
     if let Some(accounts) = data.get_mut("accounts").and_then(Value::as_object_mut) {
-        accounts.remove(&num);
+        accounts.shift_remove(&num);
     }
     if let Some(sequence) = data.get_mut("sequence").and_then(Value::as_array_mut) {
         sequence.retain(|entry| !registry_entry_is(entry, number));
@@ -2897,7 +2897,7 @@ fn remove_account_with_timeout(number: u32, timeout: Duration) -> Result<(), Swi
         .get("activeAccountNumber")
         .is_some_and(|entry| registry_entry_is(entry, number))
     {
-        data.remove("activeAccountNumber");
+        data.shift_remove("activeAccountNumber");
     }
     data.insert(
         "lastUpdated".to_string(),

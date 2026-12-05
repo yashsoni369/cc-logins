@@ -5,16 +5,77 @@ import Toggle from "./Toggle";
 import RulePreview from "./settings/RulePreview";
 import Segmented, { type SegOption } from "./ui/Segmented";
 import type { UseUpdateResult } from "../lib/useUpdate";
-import { claudeBinaryStatus, IpcError } from "../lib/api";
+import {
+  accountDialogStatus,
+  claudeBinaryStatus,
+  getNotchStatus,
+  IpcError,
+  onAccountDialogStatus,
+  onNotchStatus,
+  retryAccountDialog,
+} from "../lib/api";
 import { ensureNotificationPermission, useAutostart } from "../lib/notifications";
 import { useNow, type ClockFormat } from "../lib/time";
 import { useBurnSamples } from "../lib/useBurnSamples";
 import type { UseSettingsResult } from "../lib/useSettings";
 import type { Theme } from "../lib/useTheme";
-import type { ClaudeBinaryStatus, Settings, Snapshot } from "../types";
+import type { AccountDialogStatus, ClaudeBinaryStatus, NotchStatus, Settings, Snapshot } from "../types";
 
 /** `undefined` while still fetching; `null` once known unavailable (no backend). */
 type Loadable<T> = T | null | undefined;
+
+/** First Claude Code release that understands the "skip the account prompt" setting. */
+const ACCOUNT_DIALOG_MIN_VERSION = "2.1.337";
+
+/** One line under the "skip the account prompt" switch; `warn` lines use the caution colour. */
+interface DialogNote {
+  text: string;
+  warn: boolean;
+}
+
+/**
+ * What to say about how the "skip the account prompt" setting landed in Claude
+ * Code's settings.json. Nothing while there is no result yet, and nothing for
+ * a plain "off". A file the app declined to touch, a removal that has not
+ * finished, and a Claude Code that is too old (or of unknown version) are
+ * worth saying. Nothing here quotes the file: the status carries none of it.
+ */
+function accountDialogNotes(status: AccountDialogStatus | null | undefined, on: boolean): DialogNote[] {
+  if (!status) return [];
+  const notes: DialogNote[] = [];
+  if (status.state === "invalid") {
+    notes.push({ text: `Not changed: ${status.path} isn't valid JSON`, warn: true });
+  } else if (status.state === "unsupported") {
+    notes.push({ text: `Not changed: ${status.path} has a shape this app doesn't edit`, warn: true });
+  } else if (status.state === "error") {
+    notes.push({
+      text: `Couldn't change ${status.path}${status.detail ? `: ${status.detail}` : "."}`,
+      warn: true,
+    });
+  } else if (on && status.state === "applied") {
+    notes.push({ text: `Set in ${status.path}`, warn: false });
+  } else if (on && status.state === "userValue") {
+    notes.push({ text: status.userValue === "off" ? "Left as you set it (off)" : "Left as you set it", warn: false });
+  } else if (on && status.state === "busy") {
+    notes.push({ text: "Another change is in progress; look again in a moment.", warn: false });
+  }
+  if (!on && status.removalPending) {
+    notes.push({ text: "Couldn't remove the setting yet", warn: true });
+  }
+  if (on) {
+    const version = status.claudeVersion;
+    if (version.state === "known" && version.tooOld) {
+      const installed = version.value ? `Claude Code ${version.value} is installed; this` : "This";
+      notes.push({
+        text: `${installed} needs Claude Code ${ACCOUNT_DIALOG_MIN_VERSION}+ for this to take effect.`,
+        warn: true,
+      });
+    } else if (version.state === "unknown") {
+      notes.push({ text: "Claude Code version unknown", warn: false });
+    }
+  }
+  return notes;
+}
 
 /** Discretised view of `graceSeconds` — the real field is continuous, this control picks among three common values. */
 type GracePeriod = "off" | "60s" | "5m";
@@ -133,12 +194,48 @@ export default function SettingsScreen({
   // draft above because this field commits on blur/Enter, not a timer.
   const [binaryDraft, setBinaryDraft] = useState<string | null>(null);
   const [binaryStatus, setBinaryStatus] = useState<Loadable<ClaudeBinaryStatus>>(undefined);
+  const [dialogStatus, setDialogStatus] = useState<Loadable<AccountDialogStatus>>(undefined);
 
   const now = useNow();
   const accounts = useMemo(() => snapshot?.environments.flatMap((e) => e.accounts) ?? [], [snapshot]);
   const { activeSamples } = useBurnSamples(accounts, snapshot);
   const persistStartAtLogin = useCallback((enabled: boolean) => update({ startAtLogin: enabled }), [update]);
   const autostart = useAutostart(persistStartAtLogin);
+
+  // What the notch is doing right now. Only a real backend reports it, so a
+  // browser showing sample data never claims the notch failed.
+  const [notch, setNotch] = useState<NotchStatus | null>(null);
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    getNotchStatus()
+      .then((result) => {
+        if (active && result.live) setNotch(result.data);
+      })
+      .catch(() => {});
+    onNotchStatus((next) => {
+      if (active) setNotch(next);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+  const notchNote =
+    notch === null
+      ? null
+      : notch.reason === "wayland"
+        ? "Not available on Wayland; using the tray icon."
+        : // No reason yet means the notch is still on its way up (the first
+          // second after launch, or until its page reports ready): not a failure.
+          notch.enabled && !notch.active && notch.reason !== null
+          ? "Couldn't show the notch; using the tray icon."
+          : null;
 
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -153,14 +250,48 @@ export default function SettingsScreen({
       });
   }, []);
 
+  // Counts the statuses that arrived as events, so a read that was already on
+  // its way never replaces a newer one that an event brought.
+  const dialogEvents = useRef(0);
+
+  const refreshDialogStatus = useCallback(() => {
+    const seen = dialogEvents.current;
+    accountDialogStatus()
+      .then((result) => {
+        if (mounted.current && dialogEvents.current === seen) setDialogStatus(result.data);
+      })
+      .catch(() => {
+        if (mounted.current && dialogEvents.current === seen) setDialogStatus(null);
+      });
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     refreshBinaryStatus();
+    // Subscribe first, then read: a result that lands between the two is
+    // neither missed nor overwritten by an older read.
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onAccountDialogStatus((next) => {
+      if (!active) return;
+      dialogEvents.current += 1;
+      setDialogStatus(next);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {})
+      .then(() => {
+        if (active) refreshDialogStatus();
+      });
     return () => {
+      active = false;
+      unlisten?.();
       mounted.current = false;
       if (commitTimer.current != null) clearTimeout(commitTimer.current);
     };
-  }, [refreshBinaryStatus]);
+  }, [refreshBinaryStatus, refreshDialogStatus]);
 
   /**
    * Sends only named fields; the shared owner adopts the canonical response.
@@ -249,6 +380,27 @@ export default function SettingsScreen({
     });
   }, [commit, settings, refreshBinaryStatus]);
 
+  /**
+   * The backend rewrites Claude Code's settings.json after this save, off the
+   * UI thread, and sends an `account-dialog-status` event when it is done.
+   */
+  const commitSkipAccountDialog = useCallback(
+    (value: boolean) => {
+      void commit({ skipAccountDialog: value });
+    },
+    [commit],
+  );
+
+  /** Ask the backend to try the removal again; its answer is the new status. */
+  const retryDialog = useCallback(() => {
+    retryAccountDialog()
+      .then((next) => {
+        dialogEvents.current += 1;
+        if (mounted.current) setDialogStatus(next);
+      })
+      .catch(() => {});
+  }, []);
+
   if (loading || !settings) {
     return (
       <div className="pane">
@@ -265,6 +417,10 @@ export default function SettingsScreen({
   const grace = nearest<GracePeriod>(["off", "60s", "5m"], settings.graceSeconds, (id) => GRACE_SECONDS[id]);
   const cooldown = nearest<Cooldown>(["5m", "15m", "1h"], settings.cooldownSeconds, (id) => COOLDOWN_SECONDS[id]);
   const retention = nearest<Retention>(["7", "14", "30", "90"], settings.historyRetentionDays, Number);
+  // A backend that predates the setting does not send it; that means on.
+  const skipAccountDialog = settings.skipAccountDialog ?? true;
+  const dialogNotes = accountDialogNotes(dialogStatus, skipAccountDialog);
+  const showDialogRetry = !skipAccountDialog && dialogStatus?.removalPending === true;
 
   return (
     <div className="pane settings">
@@ -427,7 +583,7 @@ export default function SettingsScreen({
           <div className="field">
             <div className="k">
               Open at login
-              <i>Start CC Logins in the tray when you sign in to this computer.</i>
+              <i>Start CC Logins when you sign in to this computer.</i>
             </div>
             <div className="v">
               <Toggle
@@ -485,6 +641,25 @@ export default function SettingsScreen({
               />
             </div>
           </div>
+
+          <div className="field">
+            <div className="k">
+              Show the notch
+              <i>A small dock on the right edge of the screen. The tray icon is hidden while the notch is showing, and comes back if it can't be shown.</i>
+            </div>
+            <div className="v">
+              <Toggle
+                checked={settings.notchEnabled}
+                ariaLabel="Show the notch"
+                onChange={(v) => commitField("notchEnabled", v)}
+              />
+              {notchNote && (
+                <span role="status" style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {notchNote}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -527,8 +702,9 @@ export default function SettingsScreen({
             <div className="v">
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
                 This app keeps your accounts in its own folder, separate from any other tool&apos;s, so a fault on
-                either side can only affect its own store. Switching installs the chosen login into Claude Code&apos;s
-                official location, the only thing anything else here touches. Exact paths are under About.
+                either side can only affect its own store. Switching installs the chosen login into Claude
+                Code&apos;s official location. When &ldquo;Skip Claude Code&apos;s prompt&rdquo; below is on, CC
+                Logins also adds one setting to Claude Code&apos;s settings.json. Exact paths are under About.
               </span>
             </div>
           </div>
@@ -548,6 +724,34 @@ export default function SettingsScreen({
                 Only the current version is sent, and nothing is installed without you asking.
                 Turning this off leaves the manual check below working.
               </span>
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="k">
+              Skip Claude Code&apos;s &ldquo;session belongs to another account&rdquo; prompt
+              <i>Continuing a session under another account shares its conversation history with that account.</i>
+            </div>
+            <div className="v">
+              <Toggle
+                checked={skipAccountDialog}
+                ariaLabel="Skip Claude Code's session belongs to another account prompt"
+                onChange={commitSkipAccountDialog}
+              />
+              {dialogNotes.map((note) => (
+                <span
+                  key={note.text}
+                  role="status"
+                  style={{ fontSize: 12, color: note.warn ? "var(--caution)" : "var(--muted)" }}
+                >
+                  {note.text}
+                </span>
+              ))}
+              {showDialogRetry && (
+                <button type="button" className="btn" onClick={retryDialog}>
+                  Retry
+                </button>
+              )}
             </div>
           </div>
         </div>

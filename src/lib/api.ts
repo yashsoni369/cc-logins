@@ -20,12 +20,17 @@
 
 import type {
   Account,
+  AccountDialogStatus,
   ClaudeBinaryStatus,
   DaemonStatus,
   DataLocations,
   DayStat,
   Environment,
   HistorySummary,
+  MainView,
+  NotchMode,
+  NotchStatus,
+  NudgeStep,
   Sample,
   Settings,
   SettingsPatch,
@@ -162,11 +167,16 @@ export function hasBackend(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+  headers?: Record<string, string>,
+): Promise<T> {
   // Imported lazily so a plain-browser session never even loads the Tauri API.
   const { invoke } = await import("@tauri-apps/api/core");
   try {
-    return await invoke<T>(command, args);
+    // Without headers the call is exactly `invoke(command, args)`.
+    return await (headers ? invoke<T>(command, args, { headers }) : invoke<T>(command, args));
   } catch (raw) {
     throw toIpcError(raw);
   }
@@ -289,6 +299,58 @@ export async function onDaemonStatusUpdated(
   if (!hasBackend()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<DaemonStatus>("daemon://status", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://status`, emitted by the backend whenever the notch's
+ * status changes. No-op without a backend.
+ */
+export async function onNotchStatus(handler: (status: NotchStatus) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NotchStatus>("notch://status", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://pointer`: the pointer entered or left the notch, or
+ * moved on or off its grip. Sent on macOS only, where a window of an inactive
+ * app gets no hover events.
+ */
+export async function onNotchPointer(handler: (pointer: NotchPointer) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NotchPointer>("notch://pointer", (event) => handler(event.payload));
+}
+
+/**
+ * Subscribes to `notch://menu-closed`: the native notch menu is gone (an item
+ * was chosen or it was dismissed). The handler gets no argument.
+ *
+ * The event carries the id of the menu request that it ends (see
+ * [`notchShowMenu`]), or `null` from a backend that does not tag them. A
+ * numbered end of a menu that is not the latest one this page asked for is
+ * dropped: it is a late announcement of an earlier menu, and must not release
+ * whatever the current menu holds (R5). An untagged one always counts, which
+ * is how it worked before ids. No-op without a backend.
+ */
+export async function onNotchMenuClosed(handler: () => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<number | null>("notch://menu-closed", (event) => {
+    const request = event.payload;
+    if (typeof request === "number" && request !== lastMenuRequest) return;
+    handler();
+  });
+}
+
+/**
+ * Subscribes to `app://navigate`: another window asks the main window to show
+ * one of its screens.
+ */
+export async function onNavigate(handler: (navigate: NavigatePayload) => void): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NavigatePayload>("app://navigate", (event) => handler(event.payload));
 }
 
 // ─── writers ─────────────────────────────────────────────────────────────────
@@ -619,6 +681,8 @@ export const DEFAULT_SETTINGS: Settings = {
   clockFormat: "system",
   claudeBinaryPath: null,
   displayMode: "used",
+  notchEnabled: true,
+  notchOffset: null,
 };
 
 /** Current settings. Falls back to the same defaults the backend ships with. */
@@ -682,6 +746,128 @@ export async function getDaemonStatus(): Promise<Sourced<DaemonStatus>> {
   return { data: await call<DaemonStatus>("get_daemon_status"), live: true };
 }
 
+// ─── notch ───────────────────────────────────────────────────────────────────
+// The notch window's commands. Unlike the writers above these touch no
+// credentials, only a window and one position setting, so without a backend
+// (a plain browser showing sample data) they quietly do nothing instead of
+// throwing: the notch page is meant to be viewable there.
+
+/** Payload of `notch://pointer`. */
+export interface NotchPointer {
+  inside: boolean;
+  /** Inside, and within the bottom 14 logical px of the window: the drag grip. */
+  overGrip: boolean;
+}
+
+/** Payload of `app://navigate`. */
+export interface NavigatePayload {
+  view: MainView;
+}
+
+/** What the notch reports with no backend: on, centred, collapsed, not yet shown. */
+const SAMPLE_NOTCH_STATUS: NotchStatus = {
+  supported: true,
+  enabled: true,
+  active: false,
+  reason: null,
+  shape: "curved",
+  offset: null,
+  mode: "collapsed",
+};
+
+export async function getNotchStatus(): Promise<Sourced<NotchStatus>> {
+  if (!hasBackend()) return { data: SAMPLE_NOTCH_STATUS, live: false };
+  return { data: await call<NotchStatus>("notch_status"), live: true };
+}
+
+/**
+ * Switch the notch's size. `contentHeight` is the measured content height in
+ * logical px; leave it out (or pass 0) to keep the last one the backend has,
+ * as when collapsing on Esc.
+ */
+export async function notchSetMode(mode: NotchMode, contentHeight = 0): Promise<NotchStatus> {
+  if (!hasBackend()) return { ...SAMPLE_NOTCH_STATUS, mode };
+  return call<NotchStatus>("notch_set_mode", { mode, contentHeight });
+}
+
+/** Start dragging the grip. The size stays frozen until `notchDragEnd`. */
+export async function notchDragStart(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("notch_drag_start");
+}
+
+/** Follow the cursor, vertically. Resolves to the offset reached (0..1). */
+export async function notchDragMove(): Promise<number> {
+  if (!hasBackend()) return 0.5;
+  return call<number>("notch_drag_move");
+}
+
+/** End the drag; the backend saves the position once. */
+export async function notchDragEnd(): Promise<NotchStatus> {
+  if (!hasBackend()) return SAMPLE_NOTCH_STATUS;
+  return call<NotchStatus>("notch_drag_end");
+}
+
+/** One keyboard step on the grip. Resolves to the offset reached (0..1). */
+export async function notchNudge(step: NudgeStep): Promise<number> {
+  if (!hasBackend()) return 0.5;
+  return call<number>("notch_nudge", { step });
+}
+
+/** Save the position a nudge left unsaved. */
+export async function notchCommitOffset(): Promise<NotchStatus> {
+  if (!hasBackend()) return SAMPLE_NOTCH_STATUS;
+  return call<NotchStatus>("notch_commit_offset");
+}
+
+/** The id of the latest menu this page asked for. */
+let lastMenuRequest = 0;
+
+/** The header that carries a menu request's id (`MENU_REQUEST_HEADER` in notch.rs). */
+export const NOTCH_MENU_REQUEST_HEADER = "x-notch-menu-request";
+
+/**
+ * Open the native notch menu at a point in the notch window (logical px), or
+ * at the cursor when no point is given. The backend emits `notch://menu-closed`
+ * once the menu is gone.
+ *
+ * Each call is numbered, in a header so the arguments stay as they were, and
+ * the backend sends the number back with the event: [`onNotchMenuClosed`] then
+ * ignores the end of any menu but the latest. A backend that does not read the
+ * header sends an untagged event, which counts as the end of the current menu.
+ */
+export async function notchShowMenu(x?: number, y?: number): Promise<void> {
+  if (!hasBackend()) return;
+  lastMenuRequest += 1;
+  const headers = { [NOTCH_MENU_REQUEST_HEADER]: String(lastMenuRequest) };
+  await call<void>("notch_show_menu", { x, y }, headers);
+}
+
+/**
+ * Tell the backend the notch's interactive UI has mounted. Until it hears
+ * this, the backend keeps the tray icon: a transparent window that never drew
+ * anything must not be the only way into the app. The notch calls it once
+ * when it mounts and then every 10 s while it stays mounted (the heartbeat):
+ * the backend keeps the tray icon hidden only while these keep coming. A
+ * no-op without a backend.
+ */
+export async function notchReady(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("notch_ready");
+}
+
+/** Show the main window, on a given screen if asked. */
+export async function openMain(view?: MainView): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("open_main", { view });
+}
+
+/** Quit the app. */
+export async function quitApp(): Promise<void> {
+  if (!hasBackend()) return;
+  await call<void>("quit_app");
+}
+
 // ─── about ───────────────────────────────────────────────────────────────
 
 /** Resolved once per session: the version cannot change while the app runs. */
@@ -724,6 +910,40 @@ export async function dataLocations(): Promise<Sourced<DataLocations | null>> {
 export async function claudeBinaryStatus(): Promise<Sourced<ClaudeBinaryStatus | null>> {
   if (!hasBackend()) return { data: null, live: false };
   return { data: await call<ClaudeBinaryStatus>("claude_binary_status"), live: true };
+}
+
+/**
+ * What the "skip Claude Code's account prompt" setting looks like right now.
+ * Like [`claudeBinaryStatus`] a read-only status, so it degrades to `null`
+ * with no backend. Change the setting itself with
+ * `updateSettings({ skipAccountDialog })`; the result follows by event (see
+ * [`onAccountDialogStatus`]), because writing the file takes a moment.
+ */
+export async function accountDialogStatus(): Promise<Sourced<AccountDialogStatus | null>> {
+  if (!hasBackend()) return { data: null, live: false };
+  return { data: await call<AccountDialogStatus>("account_dialog_status"), live: true };
+}
+
+/**
+ * Subscribes to `account-dialog-status`: sent whenever the result changes
+ * (start-up, a save of the setting, a retry, the Claude Code version arriving).
+ * Subscribe before the first [`accountDialogStatus`] read. No-op without a
+ * backend.
+ */
+export async function onAccountDialogStatus(
+  handler: (status: AccountDialogStatus) => void,
+): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AccountDialogStatus>("account-dialog-status", (event) => handler(event.payload));
+}
+
+/**
+ * Try again to make Claude Code's settings.json match the saved setting: the
+ * "Retry" next to a removal that could not finish.
+ */
+export async function retryAccountDialog(): Promise<AccountDialogStatus> {
+  return call<AccountDialogStatus>("retry_account_dialog");
 }
 
 /**

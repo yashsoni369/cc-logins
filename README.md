@@ -21,10 +21,11 @@ by [Yash Soni](https://github.com/yashsoni369), founder of
 seven days, and a timeline of when each account's 5-hour window
 resets.](docs/screenshots/dashboard.png)
 
-A tray application for developers who hold more than one Claude subscription and run Claude Code
-all day. It shows which account is active and how much 5-hour and 7-day quota each account has
-left, and switches between them — one click, or automatically before a limit lands. Windows,
-macOS, and Linux.
+A small always-on-screen app for developers who hold more than one Claude subscription and run
+Claude Code all day. It shows which account is active and how much 5-hour and 7-day quota each
+account has left, and switches between them — one click, or automatically before a limit lands. It
+lives in a notch on the right screen edge, with the tray icon as the fallback. Windows, macOS, and
+Linux.
 
 This project is young; expect rough edges, and see
 [Before you install this](#before-you-install-this-what-it-does-with-your-tokens) for what it does
@@ -50,6 +51,21 @@ What it does **not** do:
   It runs once about half a minute after launch and then daily, and **Settings → Check for
   updates automatically** turns it off — the manual check in About keeps working either way.
   Nothing installs without you asking.
+
+**One setting it adds to Claude Code.** With **Settings → Privacy & data → Skip Claude Code's "session
+belongs to another account" prompt** on (the default), the app adds one entry,
+`env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"`, to Claude Code's own `settings.json`
+(`~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names). Since Claude Code 2.1.333 a running
+session stops with that prompt when a switch changes the login; Claude Code 2.1.337 and later read the
+entry and carry on instead, and it takes effect for sessions started after it is applied. The file is
+edited in place, never written over: every other byte survives (key order, line endings, indent,
+numbers, even repeated entries), a value you set yourself is never changed, and a file that isn't valid
+JSON, or has a shape the app doesn't edit, is left alone and reported in Settings. Turning the setting off
+removes only what the app added, which it records in its own data folder, and says so if it couldn't
+finish. Claude Code takes no lock on its settings file, so a save of its own in the few milliseconds
+between the app's last check and its replacement of the file could be overwritten; the app checks again
+right before, and keeps the change you made if the file moved. **Continuing a session under another
+account shares its conversation history with that account.**
 
 This distinction matters because Anthropic's terms treat it as the line between what's allowed and
 what isn't. They accept per-profile switching between real, individually-authenticated accounts
@@ -158,6 +174,70 @@ running before trusting it with your tokens.** Building from source remains the 
   distro keep completely separate logins. This app detects both and presents them as separate
   environments to switch between, rather than silently only seeing one.
 
+## The notch
+
+<!-- TODO(Yash): notch screenshot -->
+
+A narrow dock on the right edge of your primary screen. It has three sizes:
+
+- **Collapsed** — a column of small usage rings, one per account, with a dot on the active one. It
+  shows up to five accounts as five rings. With more than five it shows four rings and "+N" for
+  the rest, so it is never taller than five rows. Which accounts get a ring: accounts held out of
+  auto-switch rotation are dropped first; then the active account is kept, then accounts at 90% or
+  more, then 75% or more, then the rest by account number. If more accounts than rings are over
+  90%, the active one and the lowest-numbered of them are kept, so not every
+  high-usage account is guaranteed a ring. An account with no reading shows `··`, never 0.
+- **Peek** — rest the pointer on it for a moment and it widens into a read-only glance: names, the
+  binding usage figure and when it resets. Resting the pointer on it never switches accounts. While
+  auto-switch has a switch armed, it opens by itself with the countdown and two buttons, **Switch
+  now** (which does switch) and **Hold 1h**.
+- **Expanded** — click it. It shows what the tray popover shows: the active account, the others as
+  Switch rows, the Off / On / Hold 1h control and Refresh. **Esc**, the collapse button or clicking
+  elsewhere folds it back to collapsed; it never hides itself.
+
+A grip along the bottom edge drags it up and down (it stays on the right edge, inside the work
+area); with the grip focused, the arrow keys, Page Up/Down, Home and End move it. The position is
+saved as a fraction of the distance it can travel along the edge, so it stays on screen if the
+resolution changes; if it can't be placed on the primary screen it goes back to the centre. On Linux the notch is a plain
+opaque rectangle rather than a curved, transparent one.
+
+### Menu, and how to quit
+
+Right-click the notch, or use the **⋯** button in the expanded view, for **Open CC Logins**,
+**Settings**, **Hide notch** and **Quit**. You can also quit from **Settings → About → Quit CC
+Logins** or from the Ctrl/Cmd+K command palette. Closing the main window does not quit the app.
+
+### The tray icon while the notch is on
+
+The tray icon (the menu-bar icon on macOS) is hidden **only** when the notch is switched on in
+Settings, supported on your system, confirmed to be on screen, and its page has reported that it is
+ready (if that takes more than about five seconds, the tray icon stays). The notch's page keeps
+reporting that every 10 seconds; if it goes quiet for 90 seconds the tray icon comes back. Showing
+the notch again after it was hidden for a while does not count as a sign of life: if its last report is
+90 seconds old or more, the tray icon stays until the page reports again (a page that is alive does so
+at once; one that stays silent is hidden again after five seconds). In every other case the tray icon stays or comes back, and the popover works as it always did:
+
+- **Settings → Display → Show the notch** is off, or you chose **Hide notch** from the menu. Turning
+  it back on is done only in Settings — there is no tray item for it.
+- **Linux on a Wayland session**: there is no notch; the tray is used. (On X11 the notch is used.)
+- **The notch couldn't be shown, or isn't visible** (for example after a monitor change): the app
+  re-checks about every 30 seconds, and after two failed checks in a row hides the notch and brings
+  the tray icon back. Settings says "Couldn't show the notch; using the tray icon."
+
+While the notch is showing on macOS, the Dock icon is shown only while the main window is open; in
+every other case it is shown as before.
+
+### If you can't find it
+
+- **Start CC Logins again.** The running copy opens its main window; **Settings → Display → Show
+  the notch** turns the notch off (the tray comes back) or on again.
+- **Last resort**, if the app won't show a window at all: quit it, open `settings.json` in the
+  settings folder (see [Where your data lives](#where-your-data-lives)), set `"notchEnabled": false`,
+  and start the app again. The tray icon is back.
+
+There is no global keyboard shortcut for the notch, so keyboard-only use goes through the main
+window (Ctrl/Cmd+K, or the Settings and Home screens).
+
 ## Screenshots
 
 Account names and organisations are masked in these — the app itself masks addresses on screen for
@@ -167,8 +247,9 @@ the same reason, since people screenshot it.
 utilisation and reset countdown, and a switch one click
 away.](docs/screenshots/tray.png)
 
-The popover is the surface most of the time — one glance from the corner of the eye, one click to
-move. The window is for when you want detail.
+When the notch is off or can't be shown, the popover is the surface — one glance from the corner of
+the eye, one click to move. The window is for when you want detail. With the notch on, the notch
+shows the same thing (see [The notch](#the-notch)).
 
 <details>
 <summary><b>More screenshots</b> — accounts, per-account history, settings</summary>
@@ -215,8 +296,8 @@ strategy and grace period.](docs/screenshots/settings.png)
   nothing.
 - **A 60-second grace period before an armed automatic switch fires.** When auto-switch is on and
   a threshold is crossed, the backend publishes the chosen target and exact deadline. The popover
-  renders that authoritative countdown rather than trying to recreate the decision from quota
-  percentages. **Hold 1h** is persisted, so it remains paused across popover closes and app
+  and the notch render that authoritative countdown rather than trying to recreate the decision from quota
+  percentages. **Hold 1h** is persisted, so it remains paused across popover or notch closes and app
   restarts. Silently swapping credentials out from under a task in progress is worse than the rate
   limit it's trying to avoid.
 - **A stopped WSL distro is never woken by a background poll.** Touching a WSL distro's files over
@@ -231,7 +312,7 @@ strategy and grace period.](docs/screenshots/settings.png)
 Anthropic's usage endpoint allows only about 30 reads per hour per account, so the polling cadence
 is fixed rather than configurable: roughly every 5 minutes, tightening automatically as an account
 approaches its limit and backing off after a rate limit. A **Refresh** button on the Accounts
-screen and in the tray popover fetches on demand, itself rate-limited so it can't outpace the
+screen, in the tray popover and in the expanded notch fetches on demand, itself rate-limited so it can't outpace the
 background poller.
 
 ## Troubleshooting
@@ -267,6 +348,7 @@ either; the fallback, the Settings field, and the environment variable work iden
 | Account vault | `%APPDATA%\cc-logins\accounts` (Windows) · `~/Library/Application Support/cc-logins/accounts` (macOS) · `~/.local/share/cc-logins/accounts` (Linux) |
 | Settings and usage history | the same `cc-logins` directory |
 | Log file | `%APPDATA%\cc-logins\app.log` · `~/Library/Application Support/cc-logins/app.log` · `~/.local/share/cc-logins/app.log` |
+| Record of what the app added to Claude Code's `settings.json` | `account-dialog.json` in the same `cc-logins` directory |
 
 Switches are journaled across the active credential, global config, and account sequence. If the
 process terminates between those writes, startup restores a noncommitted switch or verifies a
