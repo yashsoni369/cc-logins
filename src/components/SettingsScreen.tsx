@@ -5,16 +5,58 @@ import Toggle from "./Toggle";
 import RulePreview from "./settings/RulePreview";
 import Segmented, { type SegOption } from "./ui/Segmented";
 import type { UseUpdateResult } from "../lib/useUpdate";
-import { claudeBinaryStatus, getNotchStatus, IpcError, onNotchStatus } from "../lib/api";
+import { accountDialogStatus, claudeBinaryStatus, getNotchStatus, IpcError, onNotchStatus } from "../lib/api";
 import { ensureNotificationPermission, useAutostart } from "../lib/notifications";
 import { useNow, type ClockFormat } from "../lib/time";
 import { useBurnSamples } from "../lib/useBurnSamples";
 import type { UseSettingsResult } from "../lib/useSettings";
 import type { Theme } from "../lib/useTheme";
-import type { ClaudeBinaryStatus, NotchStatus, Settings, Snapshot } from "../types";
+import type { AccountDialogStatus, ClaudeBinaryStatus, NotchStatus, Settings, Snapshot } from "../types";
 
 /** `undefined` while still fetching; `null` once known unavailable (no backend). */
 type Loadable<T> = T | null | undefined;
+
+/** First Claude Code release that understands the "skip the account prompt" setting. */
+const ACCOUNT_DIALOG_MIN_VERSION = "2.1.337";
+
+/** One line under the "skip the account prompt" switch; `warn` lines use the caution colour. */
+interface DialogNote {
+  text: string;
+  warn: boolean;
+}
+
+/**
+ * What to say about how the "skip the account prompt" setting landed in Claude
+ * Code's settings.json. Nothing while the status is unknown, and nothing for
+ * a plain "off". A file the app declined to touch, and a Claude Code too old
+ * to read the setting, are worth saying either way.
+ */
+function accountDialogNotes(status: AccountDialogStatus | null | undefined, on: boolean): DialogNote[] {
+  if (!status) return [];
+  const notes: DialogNote[] = [];
+  if (status.state === "invalid") {
+    notes.push({ text: `Not changed: ${status.path} isn't valid JSON`, warn: true });
+  } else if (status.state === "error") {
+    notes.push({
+      text: `Couldn't change ${status.path}${status.detail ? `: ${status.detail}` : "."}`,
+      warn: true,
+    });
+  } else if (on && status.state === "applied") {
+    notes.push({ text: `Set in ${status.path}`, warn: false });
+  } else if (on && status.state === "userValue") {
+    notes.push({ text: `Left as you set it (${status.detail ?? ""})`, warn: false });
+  } else if (on && status.state === "busy") {
+    notes.push({ text: "Another change is in progress; look again in a moment.", warn: false });
+  }
+  if (on && status.versionTooOld) {
+    const installed = status.claudeVersion ? `Claude Code ${status.claudeVersion} is installed; this` : "This";
+    notes.push({
+      text: `${installed} needs Claude Code ${ACCOUNT_DIALOG_MIN_VERSION}+ for this to take effect.`,
+      warn: true,
+    });
+  }
+  return notes;
+}
 
 /** Discretised view of `graceSeconds` — the real field is continuous, this control picks among three common values. */
 type GracePeriod = "off" | "60s" | "5m";
@@ -133,6 +175,7 @@ export default function SettingsScreen({
   // draft above because this field commits on blur/Enter, not a timer.
   const [binaryDraft, setBinaryDraft] = useState<string | null>(null);
   const [binaryStatus, setBinaryStatus] = useState<Loadable<ClaudeBinaryStatus>>(undefined);
+  const [dialogStatus, setDialogStatus] = useState<Loadable<AccountDialogStatus>>(undefined);
 
   const now = useNow();
   const accounts = useMemo(() => snapshot?.environments.flatMap((e) => e.accounts) ?? [], [snapshot]);
@@ -188,14 +231,25 @@ export default function SettingsScreen({
       });
   }, []);
 
+  const refreshDialogStatus = useCallback(() => {
+    accountDialogStatus()
+      .then((result) => {
+        if (mounted.current) setDialogStatus(result.data);
+      })
+      .catch(() => {
+        if (mounted.current) setDialogStatus(null);
+      });
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     refreshBinaryStatus();
+    refreshDialogStatus();
     return () => {
       mounted.current = false;
       if (commitTimer.current != null) clearTimeout(commitTimer.current);
     };
-  }, [refreshBinaryStatus]);
+  }, [refreshBinaryStatus, refreshDialogStatus]);
 
   /**
    * Sends only named fields; the shared owner adopts the canonical response.
@@ -284,6 +338,16 @@ export default function SettingsScreen({
     });
   }, [commit, settings, refreshBinaryStatus]);
 
+  /** The backend rewrites Claude Code's settings.json as part of this save, so look again once it is done. */
+  const commitSkipAccountDialog = useCallback(
+    (value: boolean) => {
+      void commit({ skipAccountDialog: value }).then((ok) => {
+        if (ok) refreshDialogStatus();
+      });
+    },
+    [commit, refreshDialogStatus],
+  );
+
   if (loading || !settings) {
     return (
       <div className="pane">
@@ -300,6 +364,9 @@ export default function SettingsScreen({
   const grace = nearest<GracePeriod>(["off", "60s", "5m"], settings.graceSeconds, (id) => GRACE_SECONDS[id]);
   const cooldown = nearest<Cooldown>(["5m", "15m", "1h"], settings.cooldownSeconds, (id) => COOLDOWN_SECONDS[id]);
   const retention = nearest<Retention>(["7", "14", "30", "90"], settings.historyRetentionDays, Number);
+  // A backend that predates the setting does not send it; that means on.
+  const skipAccountDialog = settings.skipAccountDialog ?? true;
+  const dialogNotes = accountDialogNotes(dialogStatus, skipAccountDialog);
 
   return (
     <div className="pane settings">
@@ -582,7 +649,8 @@ export default function SettingsScreen({
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
                 This app keeps your accounts in its own folder, separate from any other tool&apos;s, so a fault on
                 either side can only affect its own store. Switching installs the chosen login into Claude Code&apos;s
-                official location, the only thing anything else here touches. Exact paths are under About.
+                official location and, if &ldquo;Skip Claude Code&apos;s prompt&rdquo; below is on, one setting in
+                Claude Code&apos;s settings.json. Exact paths are under About.
               </span>
             </div>
           </div>
@@ -602,6 +670,29 @@ export default function SettingsScreen({
                 Only the current version is sent, and nothing is installed without you asking.
                 Turning this off leaves the manual check below working.
               </span>
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="k">
+              Skip Claude Code&apos;s &ldquo;session belongs to another account&rdquo; prompt
+              <i>Continuing a session under another account shares its conversation history with that account.</i>
+            </div>
+            <div className="v">
+              <Toggle
+                checked={skipAccountDialog}
+                ariaLabel="Skip Claude Code's session belongs to another account prompt"
+                onChange={commitSkipAccountDialog}
+              />
+              {dialogNotes.map((note) => (
+                <span
+                  key={note.text}
+                  role="status"
+                  style={{ fontSize: 12, color: note.warn ? "var(--caution)" : "var(--muted)" }}
+                >
+                  {note.text}
+                </span>
+              ))}
             </div>
           </div>
         </div>

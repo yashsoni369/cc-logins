@@ -20,6 +20,7 @@
 
 import type {
   Account,
+  AccountDialogStatus,
   ClaudeBinaryStatus,
   DaemonStatus,
   DataLocations,
@@ -909,6 +910,17 @@ export async function dataLocations(): Promise<Sourced<DataLocations | null>> {
 export async function claudeBinaryStatus(): Promise<Sourced<ClaudeBinaryStatus | null>> {
   if (!hasBackend()) return { data: null, live: false };
   return { data: await call<ClaudeBinaryStatus>("claude_binary_status"), live: true };
+}
+
+/**
+ * How the "skip Claude Code's account prompt" setting last landed in its
+ * settings.json. Like [`claudeBinaryStatus`] a read-only status, so it degrades
+ * to `null` with no backend. Change the setting itself with
+ * `updateSettings({ skipAccountDialog })`.
+ */
+export async function accountDialogStatus(): Promise<Sourced<AccountDialogStatus | null>> {
+  if (!hasBackend()) return { data: null, live: false };
+  return { data: await call<AccountDialogStatus>("account_dialog_status"), live: true };
 }
 
 /**

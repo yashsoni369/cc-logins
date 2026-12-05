@@ -8,6 +8,7 @@
 //! Portions of the credential, path and usage logic are ported from
 //! claude-swap (MIT) — https://github.com/realiti4/claude-swap
 
+pub mod account_dialog;
 pub mod claude_cli;
 pub mod claude_locks;
 pub mod commands;
@@ -318,6 +319,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(poller::TrayCache::default())
         .manage(tray_menu::TrayMenuState::default())
+        .manage(account_dialog::LastStatus::default())
         // Managed here, not in `setup`: a config-declared window's webview can
         // invoke a command before `setup` has run.
         .manage(app_state)
@@ -352,6 +354,7 @@ pub fn run() {
             commands::resume_auto_switch,
             commands::data_locations,
             commands::claude_binary_status,
+            commands::account_dialog_status,
             commands::open_main,
             commands::quit_app,
             commands::notch_show_menu,
@@ -400,6 +403,19 @@ pub fn run() {
             // Off the UI thread: it waits on the vault lock. After the
             // single-instance check, so a rejected second launch never sweeps.
             tauri::async_runtime::spawn_blocking(sweep_orphaned_backups);
+
+            // Claude Code's "session belongs to another account" prompt: make
+            // settings.json match the setting, and note which Claude Code is
+            // installed. Off the UI thread (it runs `claude --version`), and
+            // nothing waits for it; the Settings screen asks for the result.
+            {
+                let account_dialog_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = account_dialog_handle.state::<commands::AppState>();
+                    let last = account_dialog_handle.state::<account_dialog::LastStatus>();
+                    commands::refresh_account_dialog(&state, &last, true);
+                });
+            }
 
             // A hard process termination leaves Claude Code's proper-lockfile
             // directories behind. Claude Code deliberately protects a fresh

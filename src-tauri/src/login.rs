@@ -387,6 +387,7 @@ fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
     match plan {
         LaunchPlan::WindowsRaw { program, raw_args } => {
             let mut cmd = std::process::Command::new(program);
+            cmd.env(crate::account_dialog::ENV_KEY, "1");
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -408,7 +409,10 @@ fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
             args,
             tracks_window_lifetime,
         } => {
-            let child = std::process::Command::new(program).args(args).spawn()?;
+            let child = std::process::Command::new(program)
+                .args(args)
+                .env(crate::account_dialog::ENV_KEY, "1")
+                .spawn()?;
             Ok((child, *tracks_window_lifetime))
         }
     }
@@ -438,7 +442,8 @@ fn try_read_valid_credential(path: &Path) -> Option<String> {
 fn verify_login_status(claude_path: &Path, config_dir: &Path) -> bool {
     let mut cmd = std::process::Command::new(claude_path);
     cmd.args(["auth", "status"])
-        .env("CLAUDE_CONFIG_DIR", config_dir);
+        .env("CLAUDE_CONFIG_DIR", config_dir)
+        .env(crate::account_dialog::ENV_KEY, "1");
     // A silent check, unlike the sign-in terminal above, which is meant to be
     // seen — so it must not flash a console of its own.
     #[cfg(windows)]

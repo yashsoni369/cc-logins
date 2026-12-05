@@ -985,6 +985,54 @@ fn claude_binary_status_from(
     }
 }
 
+// ─── Claude Code's "session belongs to another account" prompt ───────────────
+
+/// Make Claude Code's `settings.json` match the "skip the account prompt"
+/// setting and remember what happened in `last`, for [`account_dialog_status`].
+///
+/// `detect_version` also asks the installed `claude` for its version (a short
+/// child process), which only startup does; a later call keeps the version
+/// found then. Blocking: call it off the UI thread, or for a few kilobytes of
+/// file work.
+pub fn refresh_account_dialog(
+    state: &AppState,
+    last: &crate::account_dialog::LastStatus,
+    detect_version: bool,
+) -> crate::account_dialog::Status {
+    let settings = state.settings.snapshot().settings;
+    let ledger = state.data_dir.join(crate::account_dialog::LEDGER_FILE);
+    let applied = crate::account_dialog::apply(settings.skip_account_dialog, &ledger);
+    let version = if detect_version {
+        let binary = settings.claude_binary_path.map(std::path::PathBuf::from);
+        let found = crate::claude_cli::resolve(binary)
+            .ok()
+            .and_then(|resolved| crate::claude_cli::detect_version(&resolved.path));
+        match &found {
+            Some(version) => log::info!("Claude Code version: {version}"),
+            None => log::info!("Claude Code version: unknown"),
+        }
+        found
+    } else {
+        last.get().and_then(|previous| previous.claude_version)
+    };
+    let status = applied.with_version(version);
+    last.set(status.clone());
+    status
+}
+
+/// The last outcome of the "skip the account prompt" setting.
+#[tauri::command]
+pub fn account_dialog_status(
+    state: tauri::State<'_, AppState>,
+    last: tauri::State<'_, crate::account_dialog::LastStatus>,
+) -> crate::account_dialog::Status {
+    last.get().unwrap_or_else(|| {
+        crate::account_dialog::Status::pending(
+            state.settings.snapshot().settings.skip_account_dialog,
+        )
+    })
+}
+
 // ─── settings ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
@@ -1014,11 +1062,18 @@ pub fn get_daemon_status(state: tauri::State<'_, AppState>) -> crate::runtime::D
 pub fn update_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    last_account_dialog: tauri::State<'_, crate::account_dialog::LastStatus>,
     input: UpdateSettingsInput,
 ) -> IpcResult<crate::settings::SettingsSnapshot> {
+    let skip_account_dialog_changed = input.patch.skip_account_dialog.is_some();
     let updated = update_settings_at(&state, input, chrono::Utc::now(), |snapshot| {
         app.emit(SETTINGS_UPDATED_EVENT, snapshot)
     })?;
+    // Written before this returns, so the Settings screen's next read of the
+    // status already reflects the switch. A few kilobytes of file work.
+    if skip_account_dialog_changed {
+        refresh_account_dialog(&state, &last_account_dialog, false);
+    }
     // The notch switch decides which entry point the app shows, and the
     // notch's own state may have changed with it.
     crate::entry_points::apply(&app);

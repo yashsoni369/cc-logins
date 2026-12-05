@@ -230,6 +230,16 @@ pub struct Settings {
     /// fraction rather than pixels so a change of resolution or scaling keeps
     /// the notch on screen.
     pub notch_offset: Option<f64>,
+
+    /// Keep Claude Code from stopping running sessions with its "This session
+    /// belongs to another account" prompt when a switch changes the login, by
+    /// setting `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` in its `settings.json`
+    /// (see [`crate::account_dialog`]). On by default, including for a file
+    /// that has no such key, because every switch otherwise interrupts any
+    /// session that is running. The cost is stated next to the switch:
+    /// continuing a session under another account shares its conversation
+    /// history with that account.
+    pub skip_account_dialog: bool,
 }
 
 impl Default for Settings {
@@ -255,6 +265,7 @@ impl Default for Settings {
             claude_binary_path: None,
             notch_enabled: true,
             notch_offset: None,
+            skip_account_dialog: true,
         }
     }
 }
@@ -328,6 +339,7 @@ pub struct SettingsPatch {
     /// Nested like the pause: omitted keeps the position, `null` centres.
     #[serde(default, deserialize_with = "deserialize_present_nullable")]
     pub notch_offset: Option<Option<f64>>,
+    pub skip_account_dialog: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -360,6 +372,7 @@ impl SettingsPatch {
             claude_binary_path,
             notch_enabled,
             notch_offset,
+            skip_account_dialog,
         } = self;
         (notch_enabled.is_some() || notch_offset.is_some())
             && auto_switch_enabled.is_none()
@@ -380,6 +393,7 @@ impl SettingsPatch {
             && display_mode.is_none()
             && history_retention_days.is_none()
             && claude_binary_path.is_none()
+            && skip_account_dialog.is_none()
     }
 }
 
@@ -620,6 +634,9 @@ fn apply_patch(settings: &mut Settings, patch: SettingsPatch) {
     }
     if let Some(value) = patch.notch_offset {
         settings.notch_offset = value;
+    }
+    if let Some(value) = patch.skip_account_dialog {
+        settings.skip_account_dialog = value;
     }
 }
 
@@ -1507,5 +1524,98 @@ mod tests {
         assert!(!policy.has_changed().unwrap());
         assert_eq!(policy.borrow().revision, 1);
         assert_eq!(load(dir.path()), centred.settings);
+    }
+
+    #[test]
+    fn skipping_the_account_prompt_is_on_by_default() {
+        assert!(Settings::default().skip_account_dialog);
+    }
+
+    #[test]
+    fn an_older_settings_file_without_the_field_loads_with_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            settings_path(dir.path()),
+            r#"{"threshold": 71, "notchEnabled": false}"#,
+        )
+        .unwrap();
+
+        let loaded = load(dir.path());
+
+        assert!(loaded.skip_account_dialog);
+        assert_eq!(loaded.threshold, 71);
+        assert!(!loaded.notch_enabled);
+    }
+
+    #[test]
+    fn the_account_prompt_field_round_trips_through_disk_in_camel_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            skip_account_dialog: false,
+            ..Settings::default()
+        };
+
+        save(dir.path(), &settings).unwrap();
+
+        let text = std::fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(text.contains("\"skipAccountDialog\": false"), "{text}");
+        assert!(!load(dir.path()).skip_account_dialog);
+    }
+
+    #[test]
+    fn a_patch_sets_the_account_prompt_field_and_publishes_a_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf(), fixed_now());
+        let mut policy = store.subscribe_policy();
+        policy.mark_unchanged();
+        let patch: SettingsPatch = serde_json::from_str(r#"{"skipAccountDialog":false}"#).unwrap();
+        assert_eq!(patch.skip_account_dialog, Some(false));
+        assert!(!patch.touches_only_notch());
+
+        let result = store.update(0, patch, fixed_now()).unwrap();
+
+        assert!(!result.settings.skip_account_dialog);
+        assert!(!load(dir.path()).skip_account_dialog);
+        assert!(policy.has_changed().unwrap());
+    }
+
+    #[test]
+    fn the_account_prompt_field_is_not_a_notch_field() {
+        let with_notch = SettingsPatch {
+            notch_enabled: Some(false),
+            skip_account_dialog: Some(true),
+            ..SettingsPatch::default()
+        };
+        assert!(!with_notch.touches_only_notch());
+    }
+
+    #[test]
+    fn an_omitted_account_prompt_field_keeps_the_current_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf(), fixed_now());
+        store
+            .update(
+                0,
+                SettingsPatch {
+                    skip_account_dialog: Some(false),
+                    ..SettingsPatch::default()
+                },
+                fixed_now(),
+            )
+            .unwrap();
+
+        let result = store
+            .update(
+                1,
+                SettingsPatch {
+                    threshold: Some(75),
+                    ..SettingsPatch::default()
+                },
+                fixed_now(),
+            )
+            .unwrap();
+
+        assert!(!result.settings.skip_account_dialog);
+        assert_eq!(result.settings.threshold, 75);
     }
 }

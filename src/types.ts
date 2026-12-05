@@ -396,6 +396,13 @@ export interface Settings {
    * notch's own drag grip, not by a settings control.
    */
   notchOffset: number | null;
+  /**
+   * Keep Claude Code from stopping running sessions with its "session belongs
+   * to another account" prompt, by setting one key in its settings.json. On by
+   * default. Optional because an older backend does not send it: the UI treats
+   * a missing value as on. Mirrors `Settings::skip_account_dialog`.
+   */
+  skipAccountDialog?: boolean;
 }
 
 export interface SettingsSnapshot {
@@ -485,6 +492,26 @@ export interface ClaudeBinaryStatus {
   source: "env-override" | "setting" | "path" | "well-known" | null;
   /** User-facing sentence explaining why nothing was found, else null. */
   message: string | null;
+}
+
+/** How the "skip the account prompt" setting stands in Claude Code's settings.json. */
+export type AccountDialogState = "applied" | "userValue" | "invalid" | "off" | "busy" | "error";
+
+/**
+ * The last outcome of the "skip the account prompt" setting, mirroring
+ * `src-tauri/src/account_dialog.rs::Status`.
+ */
+export interface AccountDialogStatus {
+  enabled: boolean;
+  /** The settings.json that was looked at. */
+  path: string;
+  state: AccountDialogState;
+  /** The user's own value, the reason a file was skipped, or an error; else null. */
+  detail: string | null;
+  /** Installed Claude Code as major.minor.patch, when known. */
+  claudeVersion: string | null;
+  /** Known to be older than the first Claude Code that understands the setting. */
+  versionTooOld: boolean;
 }
 
 // ── history ───────────────────────────────────────────────────────────────

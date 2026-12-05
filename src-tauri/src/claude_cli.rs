@@ -595,6 +595,69 @@ pub fn resolve(settings_override: Option<PathBuf>) -> Result<Resolved, NotFound>
     resolve_in(&ctx, &is_executable_file)
 }
 
+/// Read `major.minor.patch` out of `claude --version` output such as
+/// `2.1.337 (Claude Code)`. The first word that looks like a version wins, so
+/// a leading `v`, extra lines and trailing text are all tolerated; `None` when
+/// nothing does.
+pub fn parse_version(stdout: &str) -> Option<(u64, u64, u64)> {
+    stdout.split_whitespace().find_map(|word| {
+        let word = word.trim_start_matches(['v', 'V', '(']);
+        let mut parts = word.split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        let minor = parts.next()?.parse::<u64>().ok()?;
+        let patch = parts
+            .next()?
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u64>()
+            .ok()?;
+        Some((major, minor, patch))
+    })
+}
+
+/// Ask `claude` for its version, as `major.minor.patch`.
+///
+/// Runs `<claude> --version` with a five second cap and no console window, and
+/// kills it when the cap passes. `None` when it cannot be started, does not
+/// answer in time, or prints nothing that parses: the caller treats "unknown"
+/// as "do not warn".
+pub fn detect_version(path: &Path) -> Option<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let mut cmd = std::process::Command::new(path);
+    cmd.arg("--version")
+        .env(crate::account_dialog::ENV_KEY, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    let (major, minor, patch) = parse_version(&text)?;
+    Some(format!("{major}.{minor}.{patch}"))
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1263,5 +1326,40 @@ mod tests {
         let msg = not_found.to_string();
         assert!(msg.contains("Looked on PATH."), "got {msg}");
         assert!(!msg.contains("and 0 more"), "got {msg}");
+    }
+
+    // -- parse_version ----------------------------------------------------------
+
+    #[test]
+    fn parse_version_reads_the_usual_output() {
+        assert_eq!(parse_version("2.1.337 (Claude Code)"), Some((2, 1, 337)));
+        assert_eq!(parse_version("2.1.337 (Claude Code)\n"), Some((2, 1, 337)));
+    }
+
+    #[test]
+    fn parse_version_tolerates_a_prefix_extra_lines_and_a_suffix() {
+        assert_eq!(parse_version("v2.1.337"), Some((2, 1, 337)));
+        assert_eq!(
+            parse_version("warming up...\nClaude Code 2.1.340\nbye"),
+            Some((2, 1, 340))
+        );
+        assert_eq!(parse_version("10.0.1-beta.2"), Some((10, 0, 1)));
+    }
+
+    #[test]
+    fn parse_version_is_none_for_junk() {
+        assert_eq!(parse_version(""), None);
+        assert_eq!(parse_version("not a version"), None);
+        assert_eq!(parse_version("2.1"), None);
+        assert_eq!(parse_version("a.b.c"), None);
+    }
+
+    #[test]
+    fn parse_version_orders_against_the_minimum() {
+        let minimum = crate::account_dialog::MIN_VERSION;
+        assert!(parse_version("2.1.336").unwrap() < minimum);
+        assert!(parse_version("2.1.337").unwrap() >= minimum);
+        assert!(parse_version("2.2.0").unwrap() >= minimum);
+        assert!(parse_version("1.9.999").unwrap() < minimum);
     }
 }

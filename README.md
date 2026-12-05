@@ -52,6 +52,17 @@ What it does **not** do:
   updates automatically** turns it off — the manual check in About keeps working either way.
   Nothing installs without you asking.
 
+**One setting it adds to Claude Code.** With **Settings → Privacy & data → Skip Claude Code's "session
+belongs to another account" prompt** on (the default), the app adds one entry,
+`env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"`, to Claude Code's own `settings.json`
+(`~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names). Since Claude Code 2.1.333 a running
+session stops with that prompt when a switch changes the login; Claude Code 2.1.337 and later read the
+entry and carry on instead, and it takes effect for sessions started after it is applied. The entry is
+merged in, never written over the file: other keys and their order survive, a value you set yourself is
+never changed, and a file that isn't valid JSON is left alone. Turning the setting off removes only what
+the app added, which it records in its own data folder. **Continuing a session under another account
+shares its conversation history with that account.**
+
 This distinction matters because Anthropic's terms treat it as the line between what's allowed and
 what isn't. They accept per-profile switching between real, individually-authenticated accounts
 using the official client — refresh a token, hand it to the real binary, done. They ban relay
@@ -333,6 +344,7 @@ either; the fallback, the Settings field, and the environment variable work iden
 | Account vault | `%APPDATA%\cc-logins\accounts` (Windows) · `~/Library/Application Support/cc-logins/accounts` (macOS) · `~/.local/share/cc-logins/accounts` (Linux) |
 | Settings and usage history | the same `cc-logins` directory |
 | Log file | `%APPDATA%\cc-logins\app.log` · `~/Library/Application Support/cc-logins/app.log` · `~/.local/share/cc-logins/app.log` |
+| Record of what the app added to Claude Code's `settings.json` | `account-dialog.json` in the same `cc-logins` directory |
 
 Switches are journaled across the active credential, global config, and account sequence. If the
 process terminates between those writes, startup restores a noncommitted switch or verifies a

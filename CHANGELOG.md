@@ -25,6 +25,16 @@ A breaking change to any of those bumps the minor version, since major is pinned
 - A **notch menu** (right-click, or the **⋯** button): Open CC Logins, Settings, Hide notch, Quit.
 - **Settings → Display → Show the notch**, with a note when it can't be shown.
 - **Quit CC Logins** in Settings → About and in the command palette.
+- **Settings → Privacy & data → Skip Claude Code's "session belongs to another account" prompt**, on by
+  default. Since Claude Code 2.1.333 a running session stops with that prompt when a switch changes the
+  login. With this on, the app adds `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's
+  `settings.json` (`~/.claude`, or `CLAUDE_CONFIG_DIR`) and sets it on the `claude` commands it starts, so
+  running sessions carry on. It needs Claude Code 2.1.337 or later, and says so when yours is older. The
+  file is merged, never overwritten: other keys, their order, line endings and indent stay; a value you
+  set yourself (even `"0"`) is never changed; a file that isn't valid JSON is left alone and reported.
+  Turning it off removes only what the app added, using a record it keeps (`account-dialog.json`). Continuing
+  a session under another account shares its conversation history with that account. The settings file
+  gains one more additive field, `skipAccountDialog` (default `true`, including for an existing install).
 
 ### Changed
 
