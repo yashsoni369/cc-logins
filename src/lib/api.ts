@@ -913,14 +913,37 @@ export async function claudeBinaryStatus(): Promise<Sourced<ClaudeBinaryStatus |
 }
 
 /**
- * How the "skip Claude Code's account prompt" setting last landed in its
- * settings.json. Like [`claudeBinaryStatus`] a read-only status, so it degrades
- * to `null` with no backend. Change the setting itself with
- * `updateSettings({ skipAccountDialog })`.
+ * What the "skip Claude Code's account prompt" setting looks like right now.
+ * Like [`claudeBinaryStatus`] a read-only status, so it degrades to `null`
+ * with no backend. Change the setting itself with
+ * `updateSettings({ skipAccountDialog })`; the result follows by event (see
+ * [`onAccountDialogStatus`]), because writing the file takes a moment.
  */
 export async function accountDialogStatus(): Promise<Sourced<AccountDialogStatus | null>> {
   if (!hasBackend()) return { data: null, live: false };
   return { data: await call<AccountDialogStatus>("account_dialog_status"), live: true };
+}
+
+/**
+ * Subscribes to `account-dialog-status`: sent whenever the result changes
+ * (start-up, a save of the setting, a retry, the Claude Code version arriving).
+ * Subscribe before the first [`accountDialogStatus`] read. No-op without a
+ * backend.
+ */
+export async function onAccountDialogStatus(
+  handler: (status: AccountDialogStatus) => void,
+): Promise<Unlisten> {
+  if (!hasBackend()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AccountDialogStatus>("account-dialog-status", (event) => handler(event.payload));
+}
+
+/**
+ * Try again to make Claude Code's settings.json match the saved setting: the
+ * "Retry" next to a removal that could not finish.
+ */
+export async function retryAccountDialog(): Promise<AccountDialogStatus> {
+  return call<AccountDialogStatus>("retry_account_dialog");
 }
 
 /**

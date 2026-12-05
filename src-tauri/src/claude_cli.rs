@@ -615,47 +615,119 @@ pub fn parse_version(stdout: &str) -> Option<(u64, u64, u64)> {
     })
 }
 
+/// How long `claude --version` may take.
+const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How much of a probe's output is read once it has finished.
+const PROBE_READ_CAP: u64 = 4096;
+
+/// A probe that writes more than this is stopped.
+const PROBE_OUTPUT_CAP: u64 = 1 << 20;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Ask `claude` for its version, as `major.minor.patch`.
 ///
-/// Runs `<claude> --version` with a five second cap and no console window, and
-/// kills it when the cap passes. `None` when it cannot be started, does not
-/// answer in time, or prints nothing that parses: the caller treats "unknown"
-/// as "do not warn".
+/// Runs `<claude> --version` with a five second cap and no console window (see
+/// [`run_bounded`]). `None` when it cannot be started, does not answer in time,
+/// or prints nothing that parses: the caller shows that as "version unknown".
 pub fn detect_version(path: &Path) -> Option<String> {
-    use std::io::Read;
-    use std::process::Stdio;
-
     let mut cmd = std::process::Command::new(path);
     cmd.arg("--version")
-        .env(crate::account_dialog::ENV_KEY, "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .env(crate::account_dialog::ENV_KEY, "1");
+    let output = run_bounded(&mut cmd, VERSION_TIMEOUT)?;
+    let (major, minor, patch) = parse_version(&String::from_utf8_lossy(&output))?;
+    Some(format!("{major}.{minor}.{patch}"))
+}
+
+/// Run `cmd` for at most `timeout` and return the first [`PROBE_READ_CAP`]
+/// bytes it printed, or `None` when it could not be started, ran out of time,
+/// or wrote more than [`PROBE_OUTPUT_CAP`].
+///
+/// Output goes to an anonymous temporary file, not a pipe, so a wrapper that
+/// exits while something it started keeps the output open cannot make a read
+/// wait, and a program that fills a pipe cannot make the wait for it hang.
+/// A program that overruns is killed with everything it started: its process
+/// group on Unix, its process tree (`taskkill /T`) on Windows, where a
+/// `claude.cmd` shim runs through `cmd.exe` and killing only that would leave
+/// the real program running.
+fn run_bounded(cmd: &mut std::process::Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::process::Stdio;
+
+    let mut output = tempfile::tempfile().ok()?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::from(output.try_clone().ok()?))
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().ok()?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+            Ok(None) => {
+                let flooding = output
+                    .metadata()
+                    .is_ok_and(|meta| meta.len() > PROBE_OUTPUT_CAP);
+                if flooding || std::time::Instant::now() >= deadline {
+                    kill_tree(&mut child);
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            _ => {
+            Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
             }
         }
     }
-    let mut text = String::new();
-    child.stdout.take()?.read_to_string(&mut text).ok()?;
-    let (major, minor, patch) = parse_version(&text)?;
-    Some(format!("{major}.{minor}.{patch}"))
+    output.seek(SeekFrom::Start(0)).ok()?;
+    let mut bytes = Vec::new();
+    (&output)
+        .take(PROBE_READ_CAP)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// Kill a probe that is still running, and what it started.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The probe leads its own process group (`run_bounded` made it), and it
+        // has not been waited for, so its id cannot belong to anything else.
+        let group = child.id() as libc::pid_t;
+        // SAFETY: `killpg` only sends a signal.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        let pid = child.id().to_string();
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", pid.as_str()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 // ---------------------------------------------------------------------------
@@ -1361,5 +1433,138 @@ mod tests {
         assert!(parse_version("2.1.337").unwrap() >= minimum);
         assert!(parse_version("2.2.0").unwrap() >= minimum);
         assert!(parse_version("1.9.999").unwrap() < minimum);
+    }
+
+    // -- run_bounded --------------------------------------------------------------
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_that_answers_is_read() {
+        let out = run_bounded(
+            &mut sh("echo '2.1.340 (Claude Code)'"),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(
+            parse_version(&String::from_utf8_lossy(&out)),
+            Some((2, 1, 340))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_first_four_kib_of_a_long_answer_are_read() {
+        let out = run_bounded(
+            &mut sh("printf '2.1.340 (Claude Code)\\n'; head -c 10000 /dev/zero | tr '\\0' x"),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(out.len(), 4096);
+        assert_eq!(
+            parse_version(&String::from_utf8_lossy(&out)),
+            Some((2, 1, 340))
+        );
+
+        let late = run_bounded(
+            &mut sh("head -c 10000 /dev/zero | tr '\\0' x; echo ' 2.1.340'"),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(late.len(), 4096);
+        assert_eq!(parse_version(&String::from_utf8_lossy(&late)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_that_floods_its_output_is_stopped() {
+        let started = std::time::Instant::now();
+        let out = run_bounded(&mut sh("yes"), std::time::Duration::from_secs(30));
+        assert!(out.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_that_never_answers_is_stopped_at_the_deadline() {
+        let started = std::time::Instant::now();
+        let out = run_bounded(&mut sh("sleep 30"), std::time::Duration::from_millis(300));
+        assert!(out.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapper_that_exits_while_something_it_started_holds_the_output_does_not_hang() {
+        let started = std::time::Instant::now();
+        let out = run_bounded(
+            &mut sh("(sleep 5; echo late) & echo '2.1.340 (Claude Code)'"),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(
+            parse_version(&String::from_utf8_lossy(&out)),
+            Some((2, 1, 340))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_probe_started_is_killed_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            "sleep 30 & echo $! > \"$0\"; wait",
+            pid_file.to_str().unwrap(),
+        ]);
+        let out = run_bounded(&mut cmd, std::time::Duration::from_millis(700));
+        assert!(out.is_none());
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        // Gone, or a zombie nobody has collected yet.
+        let gone = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(stat) => stat
+                .rsplit(')')
+                .next()
+                .is_some_and(|rest| rest.trim_start().starts_with('Z')),
+        };
+        for _ in 0..80 {
+            if gone() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("process {pid} is still running");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_probe_that_never_answers_is_stopped_with_its_children_on_windows() {
+        let started = std::time::Instant::now();
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/c", "ping", "-n", "30", "127.0.0.1"]);
+        let out = run_bounded(&mut cmd, std::time::Duration::from_millis(500));
+        assert!(out.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    }
+
+    #[test]
+    fn a_missing_program_is_just_an_unknown_version() {
+        assert_eq!(
+            detect_version(Path::new("/definitely/not/here/claude")),
+            None
+        );
     }
 }

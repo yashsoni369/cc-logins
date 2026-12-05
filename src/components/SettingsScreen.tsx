@@ -5,7 +5,15 @@ import Toggle from "./Toggle";
 import RulePreview from "./settings/RulePreview";
 import Segmented, { type SegOption } from "./ui/Segmented";
 import type { UseUpdateResult } from "../lib/useUpdate";
-import { accountDialogStatus, claudeBinaryStatus, getNotchStatus, IpcError, onNotchStatus } from "../lib/api";
+import {
+  accountDialogStatus,
+  claudeBinaryStatus,
+  getNotchStatus,
+  IpcError,
+  onAccountDialogStatus,
+  onNotchStatus,
+  retryAccountDialog,
+} from "../lib/api";
 import { ensureNotificationPermission, useAutostart } from "../lib/notifications";
 import { useNow, type ClockFormat } from "../lib/time";
 import { useBurnSamples } from "../lib/useBurnSamples";
@@ -27,15 +35,18 @@ interface DialogNote {
 
 /**
  * What to say about how the "skip the account prompt" setting landed in Claude
- * Code's settings.json. Nothing while the status is unknown, and nothing for
- * a plain "off". A file the app declined to touch, and a Claude Code too old
- * to read the setting, are worth saying either way.
+ * Code's settings.json. Nothing while there is no result yet, and nothing for
+ * a plain "off". A file the app declined to touch, a removal that has not
+ * finished, and a Claude Code that is too old (or of unknown version) are
+ * worth saying. Nothing here quotes the file: the status carries none of it.
  */
 function accountDialogNotes(status: AccountDialogStatus | null | undefined, on: boolean): DialogNote[] {
   if (!status) return [];
   const notes: DialogNote[] = [];
   if (status.state === "invalid") {
     notes.push({ text: `Not changed: ${status.path} isn't valid JSON`, warn: true });
+  } else if (status.state === "unsupported") {
+    notes.push({ text: `Not changed: ${status.path} has a shape this app doesn't edit`, warn: true });
   } else if (status.state === "error") {
     notes.push({
       text: `Couldn't change ${status.path}${status.detail ? `: ${status.detail}` : "."}`,
@@ -44,16 +55,24 @@ function accountDialogNotes(status: AccountDialogStatus | null | undefined, on: 
   } else if (on && status.state === "applied") {
     notes.push({ text: `Set in ${status.path}`, warn: false });
   } else if (on && status.state === "userValue") {
-    notes.push({ text: `Left as you set it (${status.detail ?? ""})`, warn: false });
+    notes.push({ text: status.userValue === "off" ? "Left as you set it (off)" : "Left as you set it", warn: false });
   } else if (on && status.state === "busy") {
     notes.push({ text: "Another change is in progress; look again in a moment.", warn: false });
   }
-  if (on && status.versionTooOld) {
-    const installed = status.claudeVersion ? `Claude Code ${status.claudeVersion} is installed; this` : "This";
-    notes.push({
-      text: `${installed} needs Claude Code ${ACCOUNT_DIALOG_MIN_VERSION}+ for this to take effect.`,
-      warn: true,
-    });
+  if (!on && status.removalPending) {
+    notes.push({ text: "Couldn't remove the setting yet", warn: true });
+  }
+  if (on) {
+    const version = status.claudeVersion;
+    if (version.state === "known" && version.tooOld) {
+      const installed = version.value ? `Claude Code ${version.value} is installed; this` : "This";
+      notes.push({
+        text: `${installed} needs Claude Code ${ACCOUNT_DIALOG_MIN_VERSION}+ for this to take effect.`,
+        warn: true,
+      });
+    } else if (version.state === "unknown") {
+      notes.push({ text: "Claude Code version unknown", warn: false });
+    }
   }
   return notes;
 }
@@ -231,21 +250,44 @@ export default function SettingsScreen({
       });
   }, []);
 
+  // Counts the statuses that arrived as events, so a read that was already on
+  // its way never replaces a newer one that an event brought.
+  const dialogEvents = useRef(0);
+
   const refreshDialogStatus = useCallback(() => {
+    const seen = dialogEvents.current;
     accountDialogStatus()
       .then((result) => {
-        if (mounted.current) setDialogStatus(result.data);
+        if (mounted.current && dialogEvents.current === seen) setDialogStatus(result.data);
       })
       .catch(() => {
-        if (mounted.current) setDialogStatus(null);
+        if (mounted.current && dialogEvents.current === seen) setDialogStatus(null);
       });
   }, []);
 
   useEffect(() => {
     mounted.current = true;
     refreshBinaryStatus();
-    refreshDialogStatus();
+    // Subscribe first, then read: a result that lands between the two is
+    // neither missed nor overwritten by an older read.
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onAccountDialogStatus((next) => {
+      if (!active) return;
+      dialogEvents.current += 1;
+      setDialogStatus(next);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {})
+      .then(() => {
+        if (active) refreshDialogStatus();
+      });
     return () => {
+      active = false;
+      unlisten?.();
       mounted.current = false;
       if (commitTimer.current != null) clearTimeout(commitTimer.current);
     };
@@ -338,15 +380,26 @@ export default function SettingsScreen({
     });
   }, [commit, settings, refreshBinaryStatus]);
 
-  /** The backend rewrites Claude Code's settings.json as part of this save, so look again once it is done. */
+  /**
+   * The backend rewrites Claude Code's settings.json after this save, off the
+   * UI thread, and sends an `account-dialog-status` event when it is done.
+   */
   const commitSkipAccountDialog = useCallback(
     (value: boolean) => {
-      void commit({ skipAccountDialog: value }).then((ok) => {
-        if (ok) refreshDialogStatus();
-      });
+      void commit({ skipAccountDialog: value });
     },
-    [commit, refreshDialogStatus],
+    [commit],
   );
+
+  /** Ask the backend to try the removal again; its answer is the new status. */
+  const retryDialog = useCallback(() => {
+    retryAccountDialog()
+      .then((next) => {
+        dialogEvents.current += 1;
+        if (mounted.current) setDialogStatus(next);
+      })
+      .catch(() => {});
+  }, []);
 
   if (loading || !settings) {
     return (
@@ -367,6 +420,7 @@ export default function SettingsScreen({
   // A backend that predates the setting does not send it; that means on.
   const skipAccountDialog = settings.skipAccountDialog ?? true;
   const dialogNotes = accountDialogNotes(dialogStatus, skipAccountDialog);
+  const showDialogRetry = !skipAccountDialog && dialogStatus?.removalPending === true;
 
   return (
     <div className="pane settings">
@@ -648,9 +702,9 @@ export default function SettingsScreen({
             <div className="v">
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
                 This app keeps your accounts in its own folder, separate from any other tool&apos;s, so a fault on
-                either side can only affect its own store. Switching installs the chosen login into Claude Code&apos;s
-                official location and, if &ldquo;Skip Claude Code&apos;s prompt&rdquo; below is on, one setting in
-                Claude Code&apos;s settings.json. Exact paths are under About.
+                either side can only affect its own store. Switching installs the chosen login into Claude
+                Code&apos;s official location. When &ldquo;Skip Claude Code&apos;s prompt&rdquo; below is on, CC
+                Logins also adds one setting to Claude Code&apos;s settings.json. Exact paths are under About.
               </span>
             </div>
           </div>
@@ -693,6 +747,11 @@ export default function SettingsScreen({
                   {note.text}
                 </span>
               ))}
+              {showDialogRetry && (
+                <button type="button" className="btn" onClick={retryDialog}>
+                  Retry
+                </button>
+              )}
             </div>
           </div>
         </div>

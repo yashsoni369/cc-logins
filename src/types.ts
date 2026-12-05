@@ -494,24 +494,52 @@ export interface ClaudeBinaryStatus {
   message: string | null;
 }
 
-/** How the "skip the account prompt" setting stands in Claude Code's settings.json. */
-export type AccountDialogState = "applied" | "userValue" | "invalid" | "off" | "busy" | "error";
+/**
+ * How Claude Code's settings.json came out for the "skip the account prompt"
+ * setting. `pending` means no result for the current setting yet.
+ */
+export type AccountDialogState =
+  | "pending"
+  | "applied"
+  | "userValue"
+  | "invalid"
+  | "unsupported"
+  | "off"
+  | "busy"
+  | "error";
+
+/** Which kind of value of their own the user has set: `"0"` (off) or anything else. */
+export type AccountDialogUserValue = "off" | "other";
+
+/** The installed Claude Code, known separately from the file's result. */
+export interface AccountDialogVersion {
+  state: "pending" | "known" | "unknown";
+  /** major.minor.patch when known. */
+  value: string | null;
+  /** Known to be older than the first Claude Code that understands the setting. */
+  tooOld: boolean;
+}
 
 /**
- * The last outcome of the "skip the account prompt" setting, mirroring
- * `src-tauri/src/account_dialog.rs::Status`.
+ * What the Settings screen is told about the "skip the account prompt"
+ * setting, mirroring `src-tauri/src/account_dialog.rs::Status`. Nothing in it
+ * comes from inside the user's settings.json.
  */
 export interface AccountDialogStatus {
+  /** The saved setting this result is for ... */
   enabled: boolean;
+  /** ... and the settings revision it was read at. */
+  preferenceRevision: number;
   /** The settings.json that was looked at. */
   path: string;
   state: AccountDialogState;
-  /** The user's own value, the reason a file was skipped, or an error; else null. */
+  /** A fixed sentence for `busy` and `error`, else null. */
   detail: string | null;
-  /** Installed Claude Code as major.minor.patch, when known. */
-  claudeVersion: string | null;
-  /** Known to be older than the first Claude Code that understands the setting. */
-  versionTooOld: boolean;
+  /** With `userValue`: what kind of value it is. */
+  userValue: AccountDialogUserValue | null;
+  /** The setting is off, but something this app added is still in the file. */
+  removalPending: boolean;
+  claudeVersion: AccountDialogVersion;
 }
 
 // ── history ───────────────────────────────────────────────────────────────

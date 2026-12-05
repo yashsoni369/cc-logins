@@ -29,12 +29,15 @@ A breaking change to any of those bumps the minor version, since major is pinned
   default. Since Claude Code 2.1.333 a running session stops with that prompt when a switch changes the
   login. With this on, the app adds `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's
   `settings.json` (`~/.claude`, or `CLAUDE_CONFIG_DIR`) and sets it on the `claude` commands it starts, so
-  running sessions carry on. It needs Claude Code 2.1.337 or later, and says so when yours is older. The
-  file is merged, never overwritten: other keys, their order, line endings and indent stay; a value you
-  set yourself (even `"0"`) is never changed; a file that isn't valid JSON is left alone and reported.
-  Turning it off removes only what the app added, using a record it keeps (`account-dialog.json`). Continuing
-  a session under another account shares its conversation history with that account. The settings file
-  gains one more additive field, `skipAccountDialog` (default `true`, including for an existing install).
+  running sessions carry on. It needs Claude Code 2.1.337 or later, and says so when yours is older (or
+  that it can't tell). The file is edited in place, never written out again: every other byte stays,
+  including key order, line endings, indent, number spellings and duplicate entries. A value you set
+  yourself (even `"0"`) is never changed; a file that isn't valid JSON, or has a shape the app doesn't edit
+  (an `env` that isn't an object, a repeated key), is left alone and reported. Turning it off removes only
+  what the app added, found through a record it keeps (`account-dialog.json`), in every file the record
+  names, and says so, with a **Retry**, if that couldn't finish. Continuing a session under another
+  account shares its conversation history with that account. The settings file gains one more additive
+  field, `skipAccountDialog` (default `true`, including for an existing install).
 
 ### Changed
 

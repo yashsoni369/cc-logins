@@ -57,11 +57,15 @@ belongs to another account" prompt** on (the default), the app adds one entry,
 `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"`, to Claude Code's own `settings.json`
 (`~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names). Since Claude Code 2.1.333 a running
 session stops with that prompt when a switch changes the login; Claude Code 2.1.337 and later read the
-entry and carry on instead, and it takes effect for sessions started after it is applied. The entry is
-merged in, never written over the file: other keys and their order survive, a value you set yourself is
-never changed, and a file that isn't valid JSON is left alone. Turning the setting off removes only what
-the app added, which it records in its own data folder. **Continuing a session under another account
-shares its conversation history with that account.**
+entry and carry on instead, and it takes effect for sessions started after it is applied. The file is
+edited in place, never written over: every other byte survives (key order, line endings, indent,
+numbers, even repeated entries), a value you set yourself is never changed, and a file that isn't valid
+JSON, or has a shape the app doesn't edit, is left alone and reported in Settings. Turning the setting off
+removes only what the app added, which it records in its own data folder, and says so if it couldn't
+finish. Claude Code takes no lock on its settings file, so a save of its own in the few milliseconds
+between the app's last check and its replacement of the file could be overwritten; the app checks again
+right before, and keeps the change you made if the file moved. **Continuing a session under another
+account shares its conversation history with that account.**
 
 This distinction matters because Anthropic's terms treat it as the line between what's allowed and
 what isn't. They accept per-profile switching between real, individually-authenticated accounts
