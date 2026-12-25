@@ -72,7 +72,7 @@ export function quotaNotices(
   ) {
     out.push({
       title: `You're on ${nameOf(next.activeNumber)} now`,
-      body: `${nameOf(prev.activeNumber)} was almost empty. Open chats follow on the next message.`,
+      body: `Switched from ${nameOf(prev.activeNumber)}. Open chats follow on the next message.`,
     });
   }
 

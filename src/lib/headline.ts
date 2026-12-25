@@ -43,6 +43,15 @@ export function amountText(account: Account, countFable: boolean, mode: DisplayM
   return money.left === null ? `${dollars(money.spent, money.currency)} spent` : `${dollars(money.left, money.currency)} left`;
 }
 
+/** Why auto-switch moves on: "is 85% used", "has 15% left". */
+function standing(account: Account | undefined, countFable: boolean, mode: DisplayMode): string {
+  const r = account ? readingOf(account, countFable) : null;
+  if (r?.kind === "credits") return "is on paid credits";
+  if (r?.kind !== "plan") return "is almost empty";
+  if (isEmpty(r)) return "is empty";
+  return mode === "used" ? `is ${shownPct(r.limit.used, mode)}% used` : `has ${shownPct(r.limit.used, mode)}% left`;
+}
+
 export function headline(input: HeadlineInput): Headline {
   const { accounts, forecast, phase, auto, countFable, offline, next, now, clock, mode } = input;
   const byNumber = new Map(accounts.map((a) => [a.number, a]));
@@ -67,7 +76,7 @@ export function headline(input: HeadlineInput): Headline {
     const when = seconds > 90 ? `in ${Math.ceil(seconds / 60)} minutes` : seconds > 0 ? `in ${seconds} second${seconds === 1 ? "" : "s"}` : "now";
     return {
       title: `Moving you to ${nameOf(phase.to)} ${when}`,
-      text: `${nameOf(phase.from)} is almost empty. Your open chats carry on.`,
+      text: `${nameOf(phase.from)} ${standing(byNumber.get(phase.from), countFable, mode)}. Your open chats carry on.`,
       actions: [
         { do: "stay", label: "Stay for 1 hour" },
         { do: "switch", account: phase.to, label: "Switch now", main: true },
@@ -168,12 +177,11 @@ export function headline(input: HeadlineInput): Headline {
 
   // The move is due: the strip below already starts with the next account.
   if (auto && first && first.account !== null && first.account !== active.number) {
-    const left = amountText(active, countFable, mode);
     return {
       title: `${nameOf(first.account)} takes over now`,
       text: isApiAccount(active)
         ? `${name} costs money per use, and ${nameOf(first.account)} still has room in its plan.`
-        : `${name} is ${isEmpty(reading) ? "empty" : `almost empty${left ? ` (${left})` : ""}`}. Your open chats carry on.`,
+        : `${name} ${standing(active, countFable, mode)}. Your open chats carry on.`,
       actions: [ADD, { do: "stay", label: "Stay for 1 hour" }],
     };
   }
@@ -222,7 +230,7 @@ export function headline(input: HeadlineInput): Headline {
     const text =
       move !== null
         ? move.from - now < 5 * 60_000
-          ? `${name} is ${reading.kind === "credits" ? "on paid credits" : "almost empty"}, so ${nameOf(move.account)} takes over now.`
+          ? `${name} ${standing(active, countFable, mode)}, so ${nameOf(move.account)} takes over now.`
           : `${name} carries you until about ${aboutClock(move.from, clock)}, then ${nameOf(move.account)} takes over.`
         : reading.kind === "money" && reading.money.left === null
           ? `${name} has no limit. It only costs money.`

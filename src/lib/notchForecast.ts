@@ -127,7 +127,7 @@ export function lastsText(options: {
   const refillAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   if (Number.isFinite(refillAt) && at >= refillAt) return `${mode === "left" ? "Enough" : "Fine"} until it resets.${byHand}`;
   const then = auto && next ? `, then ${next}` : "";
-  if (at <= now) return then ? `Almost empty. ${next} is next.` : `Almost empty.${byHand}`;
+  if (at <= now) return then ? `${next} takes over now.` : `Almost empty.${byHand}`;
   return `Until ${aboutWhen(at, clock, now)}${then}.${byHand}`;
 }
 
