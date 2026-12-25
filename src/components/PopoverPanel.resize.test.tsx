@@ -99,7 +99,7 @@ class FakeResizeObserver {
 /** A popover is as tall as its text is long: any text that appears or goes changes the height. */
 function fakeLayout() {
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const height = this.classList.contains("pop") ? 120 + (this.textContent?.length ?? 0) : 0;
+    const height = this.classList.contains("ntray") ? 120 + (this.textContent?.length ?? 0) : 0;
     return { x: 0, y: 0, top: 0, left: 0, right: 364, bottom: height, width: 364, height, toJSON: () => ({}) };
   });
 }
@@ -131,6 +131,7 @@ describe("the popover's window follows its content", () => {
           };
           sizes.push(value.Logical.height);
         }
+        if (command === "history_samples") return [];
         if (command === "switch_account") throw { kind: "busy" };
         return undefined;
       },
@@ -155,26 +156,22 @@ describe("the popover's window follows its content", () => {
     await settle();
 
     expect(last(heights())).toBeGreaterThan(loadingHeight!);
-    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Active" })).toBeInTheDocument();
   });
 
-  it("watches the new root after loading gives way to data, and lets the old one go", async () => {
+  it("keeps watching the same root when loading gives way to data", async () => {
     const { rerender } = render(<PopoverPanel />);
     await settle();
-    const first = last(observers)!;
-    expect(first.node).toBe(document.querySelector(".pop"));
-    const loadingRoot = first.node;
+    const watching = last(observers)!;
+    expect(watching.node).toBe(document.querySelector(".ntray"));
 
     mocks.snapshot = loaded;
     mocks.loading = false;
     rerender(<PopoverPanel />);
     await settle();
 
-    const root = document.querySelector(".pop");
-    expect(root).not.toBe(loadingRoot);
-    expect(first.disconnected).toBe(true);
-    expect(last(observers)!.node).toBe(root);
-    expect(last(observers)!.disconnected).toBe(false);
+    expect(document.querySelector(".ntray")).toBe(watching.node);
+    expect(watching.disconnected).toBe(false);
   });
 
   it("resizes when only the content's own state changes, with no focus event", async () => {
@@ -186,10 +183,10 @@ describe("the popover's window follows its content", () => {
 
     // The error line is state inside the content; the panel around it does not render again.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Next/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Switch to Next" }));
     });
 
-    expect(screen.getByText(/Another process is using your accounts right now/)).toBeInTheDocument();
+    expect(screen.getByText(/Another program is using your accounts right now/)).toBeInTheDocument();
     expect(last(heights())).toBeGreaterThan(before);
   });
 

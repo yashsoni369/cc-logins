@@ -164,8 +164,8 @@ describe("the notch and the usage snapshot (B5)", () => {
 
     fireEvent.click(root().querySelector<HTMLElement>(".ntab")!);
 
-    expect(root().querySelector(".pop-head .alias")).toHaveTextContent("naim");
-    expect(root().querySelector(".loading")).toBeNull();
+    expect(root().querySelector(".nhero h2")).toHaveTextContent("naim");
+    expect(root()).not.toHaveTextContent("Reading your accounts");
   });
 
   it("reads the daemon status once too", async () => {

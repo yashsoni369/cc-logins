@@ -411,44 +411,46 @@ describe("NotchPanel after review round 1", () => {
   });
 
   describe("reset times in the peek (M5)", () => {
-    it("counts from now, not from launch, when the first peek opens long after", async () => {
+    const resetText = () => root().querySelector(".nread .sub")!.textContent!;
+
+    it("reads the clock when it opens, not at launch", async () => {
       // Resets 90 minutes after launch.
       await mount();
 
-      advance(30 * 60_000);
+      advance(95 * 60_000);
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
 
       expect(mode()).toBe("peek");
-      // 30 minutes have gone: an hour less a moment is left, not the 1h 29m it said at launch.
-      expect(within(root()).getAllByText("59m").length).toBeGreaterThan(0);
-      expect(within(root()).queryByText("1h 29m")).not.toBeInTheDocument();
+      expect(resetText()).toMatch(/any minute/);
     });
 
-    it("keeps counting down while the peek stays open, once a minute", async () => {
+    it("keeps up while the peek stays open, once a minute", async () => {
       await mount();
+      advance(88 * 60_000);
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      expect(within(root()).getAllByText("1h 29m").length).toBeGreaterThan(0);
+      expect(resetText()).toMatch(/\d\d:\d\d/);
 
-      advance(2 * 60_000);
+      advance(3 * 60_000);
 
-      expect(within(root()).getAllByText("1h 27m").length).toBeGreaterThan(0);
+      expect(resetText()).toMatch(/any minute/);
     });
 
     it("reads the clock again at the next peek", async () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
+      expect(resetText()).toMatch(/\d\d:\d\d/);
       fireEvent.pointerLeave(root());
       advance(COLLAPSE_DELAY_MS);
       expect(mode()).toBe("collapsed");
 
-      advance(20 * 60_000);
+      advance(95 * 60_000);
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
 
-      expect(within(root()).getAllByText("1h 9m").length).toBeGreaterThan(0);
+      expect(resetText()).toMatch(/any minute/);
     });
 
     it("runs no timer while the notch is collapsed and nothing is counting down", async () => {
@@ -461,27 +463,7 @@ describe("NotchPanel after review round 1", () => {
     });
   });
 
-  describe("the ⋯ button's menu (M6)", () => {
-    function moreButtonAt(rect: { left: number; bottom: number }) {
-      const real = HTMLElement.prototype.getBoundingClientRect;
-      return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-        if (this.getAttribute("aria-haspopup") === "menu") {
-          return { x: rect.left, y: rect.bottom - 24, top: rect.bottom - 24, left: rect.left, right: rect.left + 24, bottom: rect.bottom, width: 24, height: 24, toJSON: () => ({}) };
-        }
-        return real.call(this);
-      });
-    }
-
-    it("opens the menu from the button's bottom-left corner, wherever the pointer is", async () => {
-      await mount();
-      fireEvent.click(ringsButton()!);
-      moreButtonAt({ left: 300, bottom: 52 });
-
-      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
-
-      expect(mocks.notchShowMenu).toHaveBeenLastCalledWith(300, 52);
-    });
-
+  describe("the end of the native menu (M6)", () => {
     it("lets go of the hold when the menu closes, and folds an expanded notch that lost focus meanwhile", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
@@ -687,7 +669,8 @@ describe("NotchPanel after review round 1", () => {
 
       await mount();
 
-      expect(root().style.getPropertyValue("--notch-max-h")).toBe("224px");
+      const dock = root().closest<HTMLElement>(".ndock")!;
+      expect(dock.style.getPropertyValue("--notch-max-h")).toBe("224px");
       const shell = root().querySelector(".notch-shell")!;
       const children = Array.from(shell.children);
       expect(children[0]).toBe(ringsButton());
@@ -697,35 +680,32 @@ describe("NotchPanel after review round 1", () => {
   });
 
   describe("the expanded head (M8)", () => {
-    it("carries the active account's name and marker in the same row as the buttons", async () => {
+    it("names the account in use and says so", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      const who = root().querySelector(".pop-head .who") as HTMLElement;
-      expect(within(who).getByText("naim")).toBeInTheDocument();
-      expect(within(who).getByText("active")).toBeInTheDocument();
-      expect(who.querySelector(".mark.on")).not.toBeNull();
-      expect(within(who).getByRole("button", { name: "Open the main window" })).toBeInTheDocument();
-      expect(within(who).getByRole("button", { name: /^More/ })).toBeInTheDocument();
-      expect(within(who).getByRole("button", { name: "Close" })).toBeInTheDocument();
+      const hero = root().querySelector(".nhero") as HTMLElement;
+      expect(within(hero).getByRole("heading", { name: "naim" })).toBeInTheDocument();
+      expect(within(hero).getByText("In use now")).toBeInTheDocument();
     });
 
-    it("has exactly one set of head buttons and no separate app-name bar while an account is active", async () => {
+    it("has one bar with one set of buttons, titled by what it shows", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
       expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
-      expect(within(root()).queryByText("CC Logins")).not.toBeInTheDocument();
+      expect(root().querySelectorAll(".nbar")).toHaveLength(1);
+      expect(root().querySelector(".nbar b")).toHaveTextContent("What's used");
     });
 
-    it("keeps the app name and the buttons when there is no account to name", async () => {
+    it("keeps the bar and its buttons when the accounts can't be read", async () => {
       mocks.snapshot = null;
       await mount();
       fireEvent.click(ringsButton()!);
 
-      expect(within(root()).getByText("CC Logins")).toBeInTheDocument();
+      expect(root().querySelector(".nbar b")).toHaveTextContent("Can't load your accounts");
       expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
-      expect(within(root()).getByText("Can't load accounts.")).toBeInTheDocument();
+      expect(within(root()).getByRole("button", { name: "Try again" })).toBeInTheDocument();
     });
 
     it("keeps the head first in the tab order, before the account rows", async () => {
@@ -734,8 +714,8 @@ describe("NotchPanel after review round 1", () => {
 
       const focusable = Array.from(root().querySelectorAll<HTMLElement>("button:not(:disabled)"));
       const names = focusable.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
-      const collapse = names.indexOf("Collapse");
-      const firstRow = focusable.findIndex((el) => el.classList.contains("pop-item"));
+      const collapse = names.indexOf("Close");
+      const firstRow = focusable.findIndex((el) => el.classList.contains("ngo"));
 
       expect(collapse).toBeGreaterThanOrEqual(0);
       expect(collapse).toBeLessThan(firstRow);
@@ -811,24 +791,6 @@ describe("NotchPanel after review round 1", () => {
 
         expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", NOTCH_MIN_HEIGHT);
         expect(NOTCH_MIN_HEIGHT).toBe(40);
-      });
-    });
-
-    describe("the +N tile (U1)", () => {
-      it("is the sticky row when accounts do not fit, and absent when they do", async () => {
-        mocks.snapshot = snapshotOf(Array.from({ length: 7 }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
-        await mount();
-
-        const more = root().querySelector(".nrow-more");
-        expect(more).not.toBeNull();
-        expect(within(more as HTMLElement).getByText("+3")).toBeInTheDocument();
-        expect(root().querySelectorAll(".nrow-more")).toHaveLength(1);
-      });
-
-      it("is not there for a notch whose accounts all fit", async () => {
-        await mount();
-
-        expect(root().querySelector(".nrow-more")).toBeNull();
       });
     });
 

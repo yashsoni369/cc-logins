@@ -639,7 +639,7 @@ b.bad {
   font-size: 13px;
 }
 
-/* On a short screen the list gives way first, so "Switch for me" stays in view. */
+/* On a short screen the list gives way first, so "Auto-switch" stays in view. */
 .npanel > .nlist {
   flex: 0 1 auto;
   min-height: 118px;

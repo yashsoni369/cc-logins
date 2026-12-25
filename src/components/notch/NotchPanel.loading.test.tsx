@@ -115,11 +115,11 @@ const root = () => document.querySelector(".notch") as HTMLElement;
 const mode = () => root().dataset.mode;
 const ringsButton = () => root().querySelector<HTMLElement>(".ntab");
 
-/** The notch is as tall as what it shows: the grip, plus a row per ring, peek row and list item. */
+/** The notch is as tall as what it shows: the grip and one row, plus one per meter, reading and account. */
 function heightFollowsContent() {
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const rows = this.classList.contains("notch") ? this.querySelectorAll(".nrow, .nprow, .pop-item").length : 0;
-    const h = this.classList.contains("notch") ? 14 + 38 * rows : 0;
+    const rows = 1 + this.querySelectorAll(".nmeter, .nread, .ngo").length;
+    const h = this.classList.contains("notch") ? 18 + 38 * rows : 0;
     return { x: 0, y: 0, top: 0, left: 0, right: 44, bottom: h, width: 44, height: h, toJSON: () => ({}) };
   });
 }
@@ -173,28 +173,27 @@ describe("the notch going from loading to data", () => {
   });
 
   describe("collapsed", () => {
-    it("shows placeholder rings while it loads, then one ring per account, in the same size", async () => {
+    it("shows the loader, then the account in use and a meter per other one, in the same size", async () => {
       const view = await mountLoading();
       expect(mode()).toBe("collapsed");
       expect(screen.getByRole("status")).toHaveTextContent("Loading");
-      expect(root().querySelectorAll(".usage-ring--loading")).toHaveLength(3);
+      expect(root().querySelectorAll(".nmeter")).toHaveLength(0);
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
       expect(mode()).toBe("collapsed");
       expect(screen.queryByText("Loading")).not.toBeInTheDocument();
-      expect(root().querySelectorAll(".usage-ring--loading")).toHaveLength(0);
-      expect(root().querySelectorAll(".usage-ring")).toHaveLength(4);
-      expect(root().querySelectorAll(".nrow.is-active .mark.on")).toHaveLength(1);
+      expect(root().querySelector(".ntab b")).toHaveTextContent(/^61$/);
+      expect(root().querySelectorAll(".nmeter")).toHaveLength(3);
     });
 
     it("reports the new height once, in the same mode, and no other mode", async () => {
       const view = await mountLoading();
-      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 14 + 38 * 3);
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 18 + 38);
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
-      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 14 + 38 * 4);
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 18 + 38 * 4);
       expect(new Set(sizes().map(([size]) => size))).toEqual(new Set(["collapsed"]));
     });
 
@@ -230,17 +229,17 @@ describe("the notch going from loading to data", () => {
       return view;
     }
 
-    it("shows its loading line, then the accounts, and stays a peek", async () => {
+    it("shows its loading line, then the account in use, and stays a peek", async () => {
       const view = await peekWhileLoading();
-      expect(within(root()).getByText("Loading")).toBeInTheDocument();
-      expect(within(root()).queryByText("personal")).not.toBeInTheDocument();
+      expect(within(root()).getByText("Reading your accounts")).toBeInTheDocument();
+      expect(within(root()).queryByText("naim")).not.toBeInTheDocument();
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
       expect(mode()).toBe("peek");
-      expect(within(root()).queryByText("Loading")).not.toBeInTheDocument();
-      expect(within(root()).getByText("personal")).toBeInTheDocument();
-      expect(within(root()).getByText("work")).toBeInTheDocument();
+      expect(within(root()).queryByText("Reading your accounts")).not.toBeInTheDocument();
+      expect(within(root()).getByText("naim")).toBeInTheDocument();
+      expect(root().querySelectorAll(".nread")).toHaveLength(1);
     });
 
     it("reports the peek's new height, and folds as usual when the pointer leaves afterwards", async () => {
@@ -267,15 +266,15 @@ describe("the notch going from loading to data", () => {
 
     it("shows its loading line, then the account rows, and stays expanded", async () => {
       const view = await expandedWhileLoading();
-      expect(within(root()).getByText("Loading")).toBeInTheDocument();
+      expect(within(root()).getByText("Reading your accounts")).toBeInTheDocument();
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
       expect(mode()).toBe("expanded");
-      expect(within(root()).queryByText("Loading")).not.toBeInTheDocument();
-      // The active account is the card above the list: the other three are its rows.
-      expect(root().querySelectorAll(".pop-item")).toHaveLength(3);
-      expect(root().querySelector(".pop-head")).not.toBeNull();
+      expect(within(root()).queryByText("Reading your accounts")).not.toBeInTheDocument();
+      // The account in use is the card above the list: the other three are its rows.
+      expect(root().querySelectorAll(".ngo")).toHaveLength(3);
+      expect(root().querySelector(".nhero")).not.toBeNull();
       expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
     });
 
@@ -308,9 +307,9 @@ describe("the notch going from loading to data", () => {
 
       expect(mode()).toBe("collapsed");
       expect(screen.queryByText("Loading")).not.toBeInTheDocument();
-      expect(root().querySelector(".nring-add")).not.toBeNull();
+      expect(root().querySelector(".ntab")).toHaveTextContent("+add");
       expect(ringsButton()).toHaveAttribute("aria-label", expect.stringMatching(/no accounts yet/i));
-      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 14 + 38);
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 18 + 38);
     });
 
     it("goes from loading to the first-run plus when the install is not configured", async () => {
@@ -318,8 +317,8 @@ describe("the notch going from loading to data", () => {
 
       await dataArrives(view, { error: new IpcError("notConfigured") });
 
-      expect(root().querySelector(".nring-add")).not.toBeNull();
-      expect(root().querySelectorAll(".usage-ring--loading")).toHaveLength(0);
+      expect(root().querySelector(".ntab")).toHaveTextContent("+add");
+      expect(screen.queryByText("Loading")).not.toBeInTheDocument();
     });
 
     it("goes from loading to the failed ring when the first snapshot fails", async () => {
@@ -327,8 +326,8 @@ describe("the notch going from loading to data", () => {
 
       await dataArrives(view, { error: new Error("usage service unreachable") });
 
-      expect(ringsButton()).toHaveAttribute("aria-label", expect.stringMatching(/can't load accounts/i));
-      expect(root().querySelectorAll(".usage-ring--loading")).toHaveLength(0);
+      expect(ringsButton()).toHaveAttribute("aria-label", expect.stringMatching(/can't load your accounts/i));
+      expect(screen.queryByText("Loading")).not.toBeInTheDocument();
     });
 
     it("keeps an open peek while it goes from loading to the empty shell", async () => {
@@ -339,7 +338,8 @@ describe("the notch going from loading to data", () => {
       await dataArrives(view, { snapshot: snapshotOf([]) });
 
       expect(mode()).toBe("peek");
-      expect(within(root()).queryByText("Loading")).not.toBeInTheDocument();
+      expect(within(root()).queryByText("Reading your accounts")).not.toBeInTheDocument();
+      expect(within(root()).getByText("No accounts yet")).toBeInTheDocument();
     });
   });
 });

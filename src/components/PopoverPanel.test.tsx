@@ -1,33 +1,37 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DaemonStatus, Settings, Snapshot } from "@/types";
+import { DEFAULT_SETTINGS } from "@/lib/api";
+import { refillTime } from "@/lib/words";
+import type { Account, DaemonStatus, Settings, Snapshot } from "@/types";
 
 const mocks = vi.hoisted(() => ({
   status: null as DaemonStatus | null,
-  switchAccount: vi.fn().mockResolvedValue(undefined),
-  refresh: vi.fn().mockResolvedValue(undefined),
-  snooze: vi.fn().mockResolvedValue(undefined),
-  resume: vi.fn().mockResolvedValue(undefined),
-  update: vi.fn().mockResolvedValue(undefined),
+  snapshot: null as Snapshot | null,
+  settings: null as Settings | null,
+  backend: false,
+  switchAccount: vi.fn(),
+  setAccountEnabled: vi.fn(),
+  refreshSnapshot: vi.fn(),
+  openMain: vi.fn(),
+  quitApp: vi.fn(),
+  refresh: vi.fn(),
+  snooze: vi.fn(),
+  resume: vi.fn(),
+  update: vi.fn(),
 }));
 
 vi.mock("@/lib/useDaemonStatus", () => ({
   useDaemonStatus: () => ({ status: mocks.status, live: true, loading: false, error: null }),
 }));
 vi.mock("@/lib/useSnapshot", () => ({
-  useSnapshot: () => ({
-    snapshot: fixture,
-    live: true,
-    loading: false,
-    error: null,
-    refresh: mocks.refresh,
-  }),
+  useSnapshot: () => ({ snapshot: mocks.snapshot, live: true, loading: false, error: null, refresh: mocks.refresh }),
 }));
 vi.mock("@/lib/useSettings", () => ({
   useSettings: () => ({
     snapshot: null,
-    settings: settingsFixture,
+    settings: mocks.settings,
     live: true,
     loading: false,
     error: null,
@@ -36,385 +40,274 @@ vi.mock("@/lib/useSettings", () => ({
     resume: mocks.resume,
   }),
 }));
-vi.mock("@/lib/useTheme", () => ({ useTheme: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  hasBackend: () => false,
+  hasBackend: () => mocks.backend,
   switchAccount: mocks.switchAccount,
+  setAccountEnabled: mocks.setAccountEnabled,
+  refreshSnapshot: mocks.refreshSnapshot,
+  openMain: mocks.openMain,
+  quitApp: mocks.quitApp,
 }));
 
 import PopoverPanel from "@/components/PopoverPanel";
 
-// The popover has no clock-format provider, so it reads the setting from here.
-const settingsFixture: Settings = {
-  autoSwitchEnabled: true,
-  autoSwitchPausedUntil: null,
-  threshold: 85,
-  cooldownSeconds: 300,
-  hysteresisPct: 5,
-  unhealthyTicks: 3,
-  strategy: "most-headroom",
-  graceSeconds: 60,
-  notifyOnSwitch: true,
-  notifyOnExhausted: true,
-  notifyOnExpiry: true,
-  startAtLogin: false,
-  autoCheckUpdates: true,
-  historyRetentionDays: 90,
-  theme: "system",
-  clockFormat: "24h",
-  claudeBinaryPath: null,
-  notchEnabled: true,
-  notchOffset: null,
-};
+const NOW = Date.parse("2026-07-28T12:00:00Z");
+const inHours = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
 
-const fixture: Snapshot = {
-  schemaVersion: 1,
-  activeAccountNumber: 1,
-  environments: [
-    {
-      id: "native",
-      label: "Native",
-      path: "",
-      kind: "native",
-      status: "live",
-      accounts: [
-        {
-          number: 1,
-          email: "active@example.com",
-          alias: "Active",
-          active: true,
-          usageStatus: "ok",
-          usage: { sevenDay: { pct: 99 } },
-        },
-        {
-          number: 2,
-          email: "next@example.com",
-          alias: "Next",
-          active: false,
-          usageStatus: "ok",
-          usage: { sevenDay: { pct: 10 } },
-        },
-      ],
-    },
-  ],
-};
+const active: Account = { number: 1, email: "active@example.com", alias: "Active", active: true, usageStatus: "ok", usage: { sevenDay: { pct: 99 } } };
+const next: Account = { number: 2, email: "next@example.com", alias: "Next", active: false, usageStatus: "ok", usage: { sevenDay: { pct: 10 } } };
 
-function status(phase: DaemonStatus["phase"], revision = 1): DaemonStatus {
-  return {
-    revision,
-    policyRevision: revision,
-    phase,
-    updatedAt: "2026-07-28T12:00:00Z",
+let revision = 0;
+function phase(kind: DaemonStatus["phase"]) {
+  revision += 1;
+  mocks.status = { revision, policyRevision: revision, phase: kind, updatedAt: inHours(0) };
+}
+function accounts(...list: Account[]) {
+  mocks.snapshot = {
+    schemaVersion: 1,
+    activeAccountNumber: 1,
+    environments: [{ id: "native", label: "Native", path: "", kind: "native", status: "live", accounts: list }],
   };
 }
+const row = (name: string) => within(screen.getByRole("list", { name: "Your other accounts" })).getByTitle(name).closest<HTMLElement>(".nacc")!;
+const plain = (text: string | null) => (text ?? "").replace(/\u00a0/g, " ");
 
-describe("PopoverPanel authoritative daemon phases", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.status = status({ kind: "monitoring" });
-    fixture.environments[0]!.accounts[1]!.usageStatus = "ok";
-    fixture.environments[0]!.accounts[0]!.usage = { sevenDay: { pct: 99 } };
-  });
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(NOW);
+  for (const call of [mocks.switchAccount, mocks.setAccountEnabled, mocks.openMain, mocks.quitApp, mocks.refresh, mocks.snooze, mocks.resume, mocks.update]) {
+    call.mockResolvedValue(undefined);
+  }
+  mocks.backend = false;
+  mocks.settings = { ...DEFAULT_SETTINGS, autoSwitchEnabled: true, clockFormat: "24h", displayMode: "used" };
+  phase({ kind: "monitoring" });
+  accounts(active, next);
+});
+afterEach(() => vi.useRealTimers());
 
-  it("does not infer warning or exhaustion from high usage", () => {
-    const { rerender } = render(<PopoverPanel />);
-    expect(screen.queryByText(/switching in/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/all accounts at their limit/i)).not.toBeInTheDocument();
-
-    mocks.status = status({ kind: "disabled" }, 2);
-    rerender(<PopoverPanel />);
-    expect(screen.getByText(/auto-switch off/i)).toBeInTheDocument();
-    expect(screen.queryByText(/switching in/i)).not.toBeInTheDocument();
-  });
-
-  it("renders the backend warning target and deadline without switching at zero", () => {
-    mocks.status = status({
-      kind: "warning",
-      from: 1,
-      to: 2,
-      deadline: new Date(Date.now() - 1000).toISOString(),
-    });
+describe("the small panel says what the backend says", () => {
+  it("does not read high use as a switch or as empty", () => {
     render(<PopoverPanel />);
+    expect(screen.getByText("What's used")).toBeInTheDocument();
+    expect(screen.queryByText(/Moving to|empty/i)).not.toBeInTheDocument();
+  });
 
-    expect(screen.getByText(/switching now/i)).toBeInTheDocument();
-    expect(screen.getByText("next")).toBeInTheDocument();
+  it("counts a planned switch down without doing it itself at zero", () => {
+    phase({ kind: "warning", from: 1, to: 2, deadline: new Date(NOW + 2000).toISOString() });
+    render(<PopoverPanel />);
+    expect(screen.getByText("Moving to Next in 2s")).toBeInTheDocument();
+
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(screen.getByText("Moving to Next now")).toBeInTheDocument();
     expect(mocks.switchAccount).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Hold 1h" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Stay for 1 hour" }));
     expect(mocks.snooze).toHaveBeenCalledWith(3600);
-  });
-
-  it("renders persisted pause and resume, plus cooldown", () => {
-    mocks.status = status({ kind: "paused", until: "2026-07-28T13:00:00Z" });
-    const { rerender } = render(<PopoverPanel />);
-    expect(screen.getByText(/paused until/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
-    expect(mocks.resume).toHaveBeenCalledOnce();
-
-    mocks.status = status({ kind: "cooldown", until: "2026-07-28T12:05:00Z" }, 2);
-    rerender(<PopoverPanel />);
-    expect(screen.getByText(/cooldown until/i)).toBeInTheDocument();
-  });
-
-  it("renders backend-only exhausted, degraded, and recovery-required states", () => {
-    mocks.status = status({ kind: "exhausted", earliestReset: null });
-    const { rerender } = render(<PopoverPanel />);
-    expect(screen.getByText(/all accounts at their limit/i)).toBeInTheDocument();
-    expect(screen.queryByText(/notify me at reset/i)).not.toBeInTheDocument();
-
-    mocks.status = status({ kind: "degraded", reason: "usageUnknown" }, 2);
-    rerender(<PopoverPanel />);
-    expect(screen.getByText(/usage is currently unknown/i)).toBeInTheDocument();
-
-    mocks.status = status({ kind: "recoveryRequired", detail: "journal requires repair" }, 3);
-    rerender(<PopoverPanel />);
-    expect(screen.getByText(/recovery required/i)).toBeInTheDocument();
-    expect(screen.getByText(/journal requires repair/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Next/i })).toBeDisabled();
-  });
-
-  it("keeps direct account switching manual-only and never calls preview_target", () => {
-    render(<PopoverPanel />);
-    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch now" }));
     expect(mocks.switchAccount).toHaveBeenCalledWith(2);
   });
 
-  it("labels a dead credential distinctly and disables manual activation", () => {
-    fixture.environments[0]!.accounts[1]!.usageStatus = "reloginrequired";
-    render(<PopoverPanel />);
-
-    // The pill is abbreviated to survive a 364px row. A title on an element
-    // that already has text does not reach the accessible name, so the button
-    // is named by the short form and the full phrase is hover-only.
-    const account = screen.getByRole("button", { name: /Next.*Re-login/i });
-    expect(account).toBeDisabled();
-    expect(screen.getByTitle("Re-login required")).toBeInTheDocument();
-    expect(screen.queryByText(/expired/i)).not.toBeInTheDocument();
-    fireEvent.click(account);
-    expect(mocks.switchAccount).not.toHaveBeenCalled();
-  });
-});
-
-describe("PopoverPanel reset readouts", () => {
-  const pinned = new Date("2026-07-28T12:00:00Z");
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.useFakeTimers();
-    vi.setSystemTime(pinned);
-    mocks.status = status({ kind: "monitoring" });
-    fixture.environments[0]!.accounts[1]!.usageStatus = "ok";
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    fixture.environments[0]!.accounts[0]!.usage = { sevenDay: { pct: 99 } };
-  });
-
-  it("shows time remaining rather than the wall clock the backend sent", () => {
-    fixture.environments[0]!.accounts[0]!.usage = {
-      sevenDay: {
-        pct: 99,
-        resetsAt: new Date(pinned.getTime() + 3 * 3_600_000 + 5 * 60_000).toISOString(),
-        countdown: "stale countdown",
-        clock: "23:59",
-      },
-    };
-    render(<PopoverPanel />);
-
-    expect(screen.getByText(/3h/)).toBeInTheDocument();
-    expect(screen.queryByText("stale countdown")).not.toBeInTheDocument();
-    expect(screen.queryByText("23:59")).not.toBeInTheDocument();
-  });
-
-  // Stale beats blank: without a parseable instant we still say something.
-  it("falls back to the backend countdown, then its clock, then a dash", () => {
-    fixture.environments[0]!.accounts[0]!.usage = {
-      sevenDay: { pct: 99, countdown: "4h 21m", clock: "23:59" },
-    };
+  it("says until when it stays, and starts again on request", () => {
+    phase({ kind: "paused", until: inHours(1) });
     const { rerender } = render(<PopoverPanel />);
-    expect(screen.getByText("4h 21m")).toBeInTheDocument();
-    expect(screen.queryByText("23:59")).not.toBeInTheDocument();
+    expect(screen.getByText(/^Staying here until/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start now" }));
+    expect(mocks.resume).toHaveBeenCalledOnce();
 
-    fixture.environments[0]!.accounts[0]!.usage = { sevenDay: { pct: 99, clock: "23:59" } };
-    mocks.status = status({ kind: "monitoring" }, 2);
+    phase({ kind: "cooldown", until: inHours(0.1) });
     rerender(<PopoverPanel />);
-    expect(screen.getByText("23:59")).toBeInTheDocument();
+    expect(screen.getByText(/^Just switched\. It stays here at least until/)).toBeInTheDocument();
+  });
 
-    fixture.environments[0]!.accounts[0]!.usage = { sevenDay: { pct: 99 } };
-    mocks.status = status({ kind: "monitoring" }, 3);
+  it("says when everything is empty, and when the first one is back", () => {
+    phase({ kind: "exhausted", earliestReset: null });
+    const { rerender } = render(<PopoverPanel />);
+    expect(screen.getByText("Everything is empty")).toBeInTheDocument();
+
+    phase({ kind: "exhausted", earliestReset: inHours(2) });
     rerender(<PopoverPanel />);
-    expect(screen.getByText("—")).toBeInTheDocument();
+    const when = plain(refillTime(inHours(2), "24h", NOW));
+    expect(screen.getByText(`Empty until ${when}`)).toBeInTheDocument();
+  });
+
+  it("blocks every change after a switch that stopped halfway, and shows the exact reason", () => {
+    phase({ kind: "recoveryRequired", detail: "journal requires repair" });
+    render(<PopoverPanel />);
+    expect(screen.getByText("Needs a restart")).toBeInTheDocument();
+    expect(screen.getByText("journal requires repair")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch to Next" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Auto-switch" })).toBeDisabled();
+  });
+
+  it("says when the numbers are old", () => {
+    phase({ kind: "degraded", reason: "usageUnknown" });
+    accounts({ ...active, usageStatus: "stale", usageAgeSeconds: 40 * 60 }, next);
+    render(<PopoverPanel />);
+    expect(screen.getByTitle("Updated 40 min ago")).toBeInTheDocument();
+    expect(screen.getByText("Claude sent no numbers this time. CC Logins keeps trying.")).toBeInTheDocument();
+  });
+
+  it("says when there are no accounts, or none could be loaded", () => {
+    accounts();
+    const { rerender } = render(<PopoverPanel />);
+    expect(screen.getByText("No accounts yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add an account" }));
+    expect(mocks.openMain).toHaveBeenCalledWith("home");
+
+    mocks.snapshot = null;
+    rerender(<PopoverPanel />);
+    expect(screen.getByText("Can't load your accounts")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(mocks.refresh).toHaveBeenCalledOnce();
   });
 });
 
-/*
- * A meter says a switch target sits at 88%; it cannot say whether that clears
- * in twenty minutes or six days. These cover the readout that answers it.
- */
-describe("PopoverPanel switch-target resets", () => {
-  const pinned = new Date("2026-07-28T12:00:00Z");
-  const target = () => fixture.environments[0]!.accounts[1]!;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.useFakeTimers();
-    vi.setSystemTime(pinned);
-    mocks.status = status({ kind: "monitoring" });
-    target().usageStatus = "ok";
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    target().usageStatus = "ok";
-    target().usage = { sevenDay: { pct: 10 } };
-  });
-
-  it("shows when the target's quota frees up", () => {
-    target().usage = {
-      sevenDay: { pct: 10, resetsAt: new Date(pinned.getTime() + 2 * 86_400_000).toISOString() },
-    };
+describe("the other accounts", () => {
+  it("switches only when asked", () => {
     render(<PopoverPanel />);
-
-    expect(screen.getByText("2d 0h")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Next, / }));
+    expect(mocks.switchAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Next" }));
+    expect(mocks.switchAccount).toHaveBeenCalledWith(2);
   });
 
-  // The percentage comes from the binding window, so the time beside it must
-  // too — pairing 90% with the seven-day clock would describe neither.
-  it("reads the reset from the same window the meter measures", () => {
-    target().usage = {
-      fiveHour: { pct: 90, resetsAt: new Date(pinned.getTime() + 2 * 3_600_000).toISOString() },
-      sevenDay: { pct: 40, resetsAt: new Date(pinned.getTime() + 5 * 86_400_000).toISOString() },
-    };
+  it("says in plain words why a switch failed", async () => {
+    mocks.switchAccount.mockRejectedValue(new Error("Try again later."));
     render(<PopoverPanel />);
-
-    expect(screen.getByText("2h 0m")).toBeInTheDocument();
-    expect(screen.queryByText("5d 0h")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Next" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again later.");
+    expect(screen.getByRole("button", { name: "Switch to Next" })).toBeEnabled();
   });
 
-  // A column of em dashes reads as a broken readout rather than an absent one,
-  // and these rows are switch buttons, not a report. The active account's own
-  // readout keeps its dash — there the row exists to be read.
-  it("says nothing at all when the reset is unknown", () => {
-    target().usage = { sevenDay: { pct: 10 } };
+  it("offers a sign-in, not a switch, when the sign-in has ended", () => {
+    accounts(active, { ...next, usageStatus: "reloginrequired" });
     render(<PopoverPanel />);
-
-    expect(screen.getByRole("button", { name: /Next/ }).textContent).not.toContain("—");
+    expect(within(row("Next")).getByText("Signed out")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Switch to Next" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in: Next" }));
+    expect(mocks.openMain).toHaveBeenCalledWith("home");
   });
 
-  it("stays quiet for an account that cannot be switched to", () => {
-    target().usageStatus = "reloginrequired";
-    target().usage = {
-      sevenDay: { pct: 10, resetsAt: new Date(pinned.getTime() + 2 * 86_400_000).toISOString() },
-    };
+  it("opens a row with its limits, and pauses it from there", () => {
+    accounts(active, { ...next, usage: { fiveHour: { pct: 90, resetsAt: inHours(2) }, sevenDay: { pct: 40, resetsAt: inHours(100) } } });
     render(<PopoverPanel />);
+    const open = screen.getByRole("button", { name: /^Next, / });
+    fireEvent.click(open);
 
-    // When the account is unreachable, its quota is not what stands in the way.
-    expect(screen.queryByText("2d 0h")).not.toBeInTheDocument();
-    expect(screen.getByText("Re-login")).toBeInTheDocument();
+    expect(open).toHaveAttribute("aria-expanded", "true");
+    expect(within(row("Next")).getByText("90% used")).toBeInTheDocument();
+    expect(within(row("Next")).getByText("40% used")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(mocks.setAccountEnabled).toHaveBeenCalledWith(2, false);
   });
 
-  // The staleness pill was the price of the reset column. Losing it silently
-  // from the active header too was the deliberate half of that trade.
-  it("no longer prints how old the reading is", () => {
+  // The number is the fullest limit's, so the time beside it must be too.
+  it("gives the reset of the same limit the number is about", () => {
+    accounts(active, { ...next, usage: { fiveHour: { pct: 90, resetsAt: inHours(2) }, sevenDay: { pct: 40, resetsAt: inHours(100) } } });
     render(<PopoverPanel />);
-
-    expect(screen.queryByText(/\d+[mhd] old/)).not.toBeInTheDocument();
-  });
-});
-
-/*
- * Aliases are free text and domains have no length bound, so a name can be
- * arbitrarily long. Truncation is CSS's job — jsdom has no layout — but the
- * DOM contract that makes truncation safe is testable: the full value must
- * still reach the accessibility tree and the title, or a clipped row becomes
- * an unidentifiable one.
- */
-describe("PopoverPanel long names", () => {
-  const LONG_DOMAIN = "yash@really-long-company-domain-name-with-subdomains.co.uk";
-  const LONG_ALIAS = "production-account-for-the-main-workspace-europe-west";
-  const target = () => fixture.environments[0]!.accounts[1]!;
-  const active = () => fixture.environments[0]!.accounts[0]!;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.status = status({ kind: "monitoring" });
-  });
-  afterEach(() => {
-    target().alias = "Next";
-    target().email = "next@example.com";
-    active().alias = "Active";
-    active().email = "active@example.com";
+    const when = plain(refillTime(inHours(2), "24h", NOW));
+    expect(within(row("Next")).getByText(`5-hour, ${when}`)).toBeInTheDocument();
   });
 
-  it("renders a long masked domain in full, and repeats it on the title", () => {
-    target().alias = undefined;
-    target().email = LONG_DOMAIN;
+  it("falls back to the backend's own words when there is no exact time", () => {
+    accounts(active, { ...next, usage: { sevenDay: { pct: 10, countdown: "4h 21m" } } });
     render(<PopoverPanel />);
+    expect(within(row("Next")).getByText("Week, in 4h 21m")).toBeInTheDocument();
+  });
 
+  it("never shows an account without a reading as zero", () => {
+    accounts(active, { ...next, usage: undefined });
+    render(<PopoverPanel />);
+    expect(within(row("Next")).getByText("No usage data yet")).toBeInTheDocument();
+    expect(row("Next")).not.toHaveTextContent("0%");
+  });
+
+  it("marks the one auto-switch would pick", () => {
+    render(<PopoverPanel />);
+    expect(within(row("Next")).getByText("Next", { selector: ".npill" })).toBeInTheDocument();
+  });
+
+  it("keeps a long name whole for the ear and the tooltip", () => {
+    const long = "production-account-for-the-main-workspace-europe-west";
+    accounts({ ...active, alias: long }, { ...next, alias: undefined, email: "yash@really-long-company-domain-name-with-subdomains.co.uk" });
+    render(<PopoverPanel />);
+    expect(screen.getByRole("heading", { name: long })).toHaveAttribute("title", long);
     const masked = "y•••@really-long-company-domain-name-with-subdomains.co.uk";
     expect(screen.getByTitle(masked)).toHaveTextContent(masked);
   });
 
-  it("does the same for a long alias on the active account", () => {
-    active().alias = LONG_ALIAS;
+  it("moves between the rows with the arrow keys", () => {
+    accounts(active, next, { ...next, number: 3, alias: "Third" });
     render(<PopoverPanel />);
-
-    expect(screen.getByTitle(LONG_ALIAS)).toHaveTextContent(LONG_ALIAS);
-  });
-
-  // The banner exists to show the countdown. A long name must not be able to
-  // take its place, so the name is the element that yields.
-  it("keeps the switch countdown alongside a long name in the warning banner", () => {
-    target().alias = LONG_ALIAS;
-    mocks.status = status({ kind: "warning", from: 1, to: 2, deadline: "2026-07-28T12:00:12Z" }, 2);
-    render(<PopoverPanel />);
-
-    // The name also appears on its own switch row, so scope to the banner.
-    const banner = screen.getByRole("status");
-    expect(within(banner).getByText(new RegExp(LONG_ALIAS))).toBeInTheDocument();
-    expect(within(banner).getByText(/switching in \d+s|switching now/)).toBeInTheDocument();
-  });
-
-  it("still shows a name with no @ in it rather than dropping the row", () => {
-    target().alias = undefined;
-    target().email = "not-an-email-address-just-a-long-token";
-    render(<PopoverPanel />);
-
-    expect(screen.getByTitle("not-an-email-address-just-a-long-token")).toBeInTheDocument();
+    const [first, second] = [screen.getByRole("button", { name: /^Next, / }), screen.getByRole("button", { name: /^Third, / })];
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowUp" });
+    expect(first).toHaveFocus();
   });
 });
 
-describe("PopoverPanel auto-switch control", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    fixture.environments[0]!.accounts[1]!.usageStatus = "ok";
+describe("the small panel's controls", () => {
+  it.each([
+    ["monitoring" as const, true],
+    ["disabled" as const, false],
+  ])("shows auto-switch as the backend has it (%s) and flips it", (kind, on) => {
+    phase({ kind });
+    render(<PopoverPanel />);
+    const toggle = screen.getByRole("switch", { name: "Auto-switch" });
+    expect(toggle).toHaveAttribute("aria-checked", String(on));
+    fireEvent.click(toggle);
+    expect(mocks.update).toHaveBeenCalledWith({ autoSwitchEnabled: !on });
   });
 
-  it("reads its value from the daemon phase and turns auto-switch off", () => {
-    mocks.status = status({ kind: "monitoring" });
-    render(<PopoverPanel />);
-    const group = within(screen.getByRole("radiogroup", { name: "Auto-switch" }));
-    expect(group.getByRole("radio", { name: "On", checked: true })).toBeInTheDocument();
-    fireEvent.click(group.getByRole("radio", { name: "Off" }));
-    expect(mocks.update).toHaveBeenCalledWith({ autoSwitchEnabled: false });
-  });
+  const menu = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    return within(screen.getByRole("menu", { name: "More" }));
+  };
 
-  it("holds for an hour through the same snooze the warning banner uses", () => {
-    mocks.status = status({ kind: "monitoring" });
+  it("has a menu for the rest, with no widget choice in the tray", () => {
     render(<PopoverPanel />);
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Auto-switch" })).getByRole("radio", { name: "Hold 1h" }));
+    expect(menu().getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settings", "Stay here for 1 hour", "Quit CC Logins"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stay here for 1 hour" }));
     expect(mocks.snooze).toHaveBeenCalledWith(3600);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    fireEvent.click(menu().getByRole("menuitem", { name: "Settings" }));
+    expect(mocks.openMain).toHaveBeenCalledWith("settings");
+    fireEvent.click(menu().getByRole("menuitem", { name: "Quit CC Logins" }));
+    expect(mocks.quitApp).toHaveBeenCalledOnce();
   });
 
-  it("turns auto-switch on from off", () => {
-    mocks.status = status({ kind: "disabled" });
+  it("closes only the menu on Escape, and gives the focus back", () => {
     render(<PopoverPanel />);
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Auto-switch" })).getByRole("radio", { name: "On" }));
-    expect(mocks.update).toHaveBeenCalledWith({ autoSwitchEnabled: true });
+    const items = menu().getAllByRole("menuitem");
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0]!, { key: "ArrowUp" });
+    expect(items[2]).toHaveFocus();
+
+    const escape = !fireEvent.keyDown(items[2]!, { key: "Escape" });
+    expect(escape).toBe(true); // Handled, so the panel behind it stays open.
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More" })).toHaveFocus();
   });
 
-  it("marks the account auto-switch would pick", () => {
-    mocks.status = status({ kind: "monitoring" });
+  it("checks the numbers only when asked, and says when it can check again", async () => {
+    mocks.backend = true;
+    mockWindows("popover");
+    mockIPC((command) => (command === "history_samples" ? [] : undefined), { shouldMockEvents: true });
+    mocks.refreshSnapshot.mockResolvedValue({ refreshed: false, retryAfterSeconds: 30 });
     render(<PopoverPanel />);
-    expect(within(screen.getByRole("button", { name: /Next/ })).getByText("best")).toBeInTheDocument();
+    expect(mocks.refreshSnapshot).not.toHaveBeenCalled();
+
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check the numbers now" })));
+    expect(mocks.refreshSnapshot).toHaveBeenCalledOnce();
+    // A refused check must not look like one that found nothing new.
+    expect(screen.getByTitle("These are the newest numbers")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check the numbers now" })).toBeDisabled();
+    // The window calls are dynamic imports: let them land while the window is still there.
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
   });
 });

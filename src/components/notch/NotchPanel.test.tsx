@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { refillTime } from "@/lib/words";
 import type { Account, DaemonStatus, NotchStatus, Settings, Snapshot } from "@/types";
 
 const mocks = vi.hoisted(() => ({
@@ -177,28 +178,36 @@ describe("NotchPanel", () => {
   });
 
   describe("collapsed", () => {
-    it("is 44 px wide with one ring per account and a dot on the active one", async () => {
+    it("shows one dial for the account in use and a small meter for each other one", async () => {
       await mount();
 
       expect(mode()).toBe("collapsed");
-      expect(root().querySelectorAll(".usage-ring")).toHaveLength(4);
-      expect(root().querySelectorAll(".nrow.is-active .mark.on")).toHaveLength(1);
+      expect(root().querySelectorAll(".ntab svg")).toHaveLength(1);
+      expect(root().querySelector(".ntab b")).toHaveTextContent(/^61$/);
+      expect(root().querySelectorAll(".nmeter")).toHaveLength(3);
+      expect(ringsButton()).toHaveAccessibleName(/naim.*61%/);
       expect(screen.getByRole("slider", { name: "Widget position" })).toBeInTheDocument();
     });
 
-    it("shows four rings and +N for the accounts that do not fit the five rows", async () => {
-      mocks.snapshot = snapshotOf(Array.from({ length: 7 }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
-      await mount();
+    it("shows up to six meters, and four and +N when more accounts do not fit", async () => {
+      const many = (count: number) => snapshotOf(Array.from({ length: count }, (_, i) => account(i + 1, `acct${i + 1}`, 10)));
+      mocks.snapshot = many(7);
+      const { rerender } = await mount();
+      expect(root().querySelectorAll(".nmeter")).toHaveLength(6);
+      expect(within(root()).queryByText(/^\+\d/)).not.toBeInTheDocument();
 
-      expect(root().querySelectorAll(".usage-ring")).toHaveLength(4);
+      mocks.snapshot = many(8);
+      rerender(<NotchPanel />);
+      expect(root().querySelectorAll(".nmeter")).toHaveLength(4);
       expect(within(root()).getByText("+3")).toBeInTheDocument();
     });
 
-    it("reads an unknown usage as two dots, never zero", async () => {
+    it("shows an unknown reading as a dash, never zero", async () => {
       mocks.snapshot = snapshotOf([account(1, "naim", null, { usageStatus: "unknown" })]);
       await mount();
 
-      expect(root().querySelector(".usage-ring text")).toHaveTextContent("··");
+      expect(root().querySelector(".ntab b")).toHaveTextContent("–");
+      expect(ringsButton()!.textContent).not.toMatch(/0/);
     });
 
     it("takes its shape from the backend", async () => {
@@ -302,39 +311,54 @@ describe("NotchPanel", () => {
   });
 
   describe("peek", () => {
-    it("lists every account read-only: no row is a button", async () => {
+    it("shows the account in use only, with nothing on it that switches", async () => {
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
 
       const list = within(root()).getByRole("list");
-      expect(within(list).getAllByRole("listitem")).toHaveLength(4);
-      expect(within(list).queryAllByRole("button")).toHaveLength(0);
-      expect(within(root()).queryByRole("button", { name: /switch/i })).not.toBeInTheDocument();
-      expect(within(list).getByText("held out")).toBeInTheDocument();
+      expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+      expect(within(root()).getByText("naim")).toBeInTheDocument();
+      expect(within(root()).queryByText("personal")).not.toBeInTheDocument();
+      expect(within(root()).getAllByRole("button").map((button) => button.textContent)).toEqual(["See all accounts"]);
+
+      fireEvent.click(within(root()).getByRole("button", { name: "See all accounts" }));
+      expect(mode()).toBe("expanded");
+      expect(mocks.switchAccount).not.toHaveBeenCalled();
     });
 
-    it("shows when the binding window resets and no reading age", async () => {
+    it("shows the time the limit resets and no reading age", async () => {
+      const resetsAt = mocks.snapshot!.environments[0]!.accounts[0]!.usage!.fiveHour!.resetsAt!;
+      const at = refillTime(resetsAt, "24h", Date.now())!.replace(/\u00a0/g, " ");
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
 
-      expect(within(root()).getAllByText("5h").length).toBeGreaterThan(0);
-      expect(root().textContent).toMatch(/1h 3\dm|1h 29m|1h 30m/);
+      expect(at).toMatch(/\d\d:\d\d/);
+      expect(root().querySelector(".nread .sub")).toHaveTextContent(at);
       expect(root().textContent).not.toMatch(/updated/i);
     });
 
-    it("labels a stale reading with its age and an account that needs a fresh sign-in", async () => {
-      mocks.snapshot = snapshotOf([
-        account(1, "naim", 61, { usageStatus: "stale", usageAgeSeconds: 14 * 60 }),
-        account(2, "work", 78, { usageStatus: "reloginrequired" }),
-      ]);
+    it("labels a stale reading with its age", async () => {
+      mocks.snapshot = snapshotOf([account(1, "naim", 61, { usageStatus: "stale", usageAgeSeconds: 14 * 60 })]);
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
 
-      expect(within(root()).getByText("stale 14m")).toBeInTheDocument();
-      expect(within(root()).getByText("Re-login")).toBeInTheDocument();
+      expect(root().querySelector(".nlook")).toHaveTextContent(/Updated 14 min ago/);
+    });
+
+    it("says when the account is signed out, and offers the sign-in", async () => {
+      mocks.snapshot = snapshotOf([account(1, "naim", 61, { usageStatus: "reloginrequired" })]);
+      await mount();
+      expect(root().querySelector(".ntab")).toHaveTextContent("!sign in");
+      hoverRings();
+      advance(PEEK_DELAY_MS);
+
+      expect(root().querySelector(".nlook")).toHaveTextContent(/is signed out/);
+      fireEvent.click(within(root()).getByRole("button", { name: "Sign in" }));
+      expect(mocks.openMain).toHaveBeenCalledWith("home");
+      expect(mode()).toBe("peek");
     });
 
     it("says no accounts yet when there are none, and the + opens the main window", async () => {
@@ -347,23 +371,26 @@ describe("NotchPanel", () => {
 
       hoverRings();
       advance(PEEK_DELAY_MS);
-      expect(within(root()).getByText("No accounts yet — open the app to add one.")).toBeInTheDocument();
-      fireEvent.click(within(root()).getByRole("button", { name: "Open app" }));
+      expect(within(root()).getByText("No accounts yet")).toBeInTheDocument();
+      fireEvent.click(within(root()).getByRole("button", { name: "Open CC Logins" }));
       expect(mocks.openMain).toHaveBeenCalledTimes(2);
       expect(mocks.openMain).toHaveBeenLastCalledWith("home");
     });
   });
 
   describe("expanded", () => {
-    it("shows the head with open, menu and collapse, then the popover's content", async () => {
+    it("shows the bar with check, open and close, then the account in use and the others", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      const head = root().querySelector(".notch-head") as HTMLElement;
-      expect(within(head).getByRole("button", { name: "Open the main window" })).toBeInTheDocument();
-      expect(within(head).getByRole("button", { name: /^More/ })).toBeInTheDocument();
-      expect(within(head).getByRole("button", { name: "Close" })).toBeInTheDocument();
-      expect(within(root()).getByRole("button", { name: /personal/i })).toBeInTheDocument();
+      const bar = root().querySelector(".nbar") as HTMLElement;
+      expect(within(bar).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+        "Check the numbers now",
+        "Open CC Logins",
+        "Close",
+      ]);
+      expect(root().querySelector(".nhero h2")).toHaveTextContent("naim");
+      expect(within(root()).getByRole("button", { name: "Switch to personal" })).toBeInTheDocument();
     });
 
     it("collapses on Escape through notchSetMode and never hides the window", async () => {
@@ -412,15 +439,16 @@ describe("NotchPanel", () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      fireEvent.click(screen.getByRole("button", { name: "Open the main window" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open CC Logins" }));
 
-      expect(mocks.openMain).toHaveBeenCalledWith();
+      expect(mocks.openMain).toHaveBeenCalledWith(undefined);
+      expect(mode()).toBe("collapsed");
     });
 
     it("moves between rows with the arrow keys", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
-      const rows = Array.from(root().querySelectorAll<HTMLElement>(".pop-item:not(:disabled)"));
+      const rows = Array.from(root().querySelectorAll<HTMLElement>(".ngo"));
       expect(rows.length).toBeGreaterThan(1);
 
       rows[0]!.focus();
@@ -435,21 +463,21 @@ describe("NotchPanel", () => {
     const warning = () =>
       daemon({ kind: "warning", from: 1, to: 2, deadline: new Date(Date.now() + 23_000).toISOString() });
 
-    it("opens the peek by itself with the countdown, Switch now and Hold 1h, without taking focus", async () => {
+    it("opens the peek by itself with the countdown, Switch now and Stay for 1 hour, without taking focus", async () => {
       mocks.status = warning();
       await mount();
 
       expect(mode()).toBe("peek");
-      expect(within(root()).getByText("Switch planned to personal")).toBeInTheDocument();
-      expect(within(root()).getByText("switching in 23s")).toBeInTheDocument();
+      const head = root().querySelector(".nhead");
+      expect(head).toHaveTextContent("personal takes over in 23s");
       expect(within(root()).getByRole("button", { name: "Switch now" })).toBeInTheDocument();
       expect(document.activeElement).toBe(document.body);
 
       advance(5000);
-      expect(within(root()).getByText("switching in 18s")).toBeInTheDocument();
+      expect(head).toHaveTextContent("personal takes over in 18s");
     });
 
-    it("stays open when the pointer passes, and Hold 1h pauses auto-switch", async () => {
+    it("stays open when the pointer passes, and Stay for 1 hour pauses auto-switch", async () => {
       mocks.status = warning();
       await mount();
 
@@ -527,18 +555,9 @@ describe("NotchPanel", () => {
       expect(mocks.notchShowMenu).toHaveBeenLastCalledWith(12, 34);
 
       fireEvent.click(ringsButton()!);
-      const row = within(root()).getByRole("button", { name: /personal/i });
+      const row = within(root()).getByRole("button", { name: /^personal, / });
       fireEvent.contextMenu(row, { clientX: 100, clientY: 200 });
       expect(mocks.notchShowMenu).toHaveBeenLastCalledWith(100, 200);
-    });
-
-    it("opens under the more button, with no point", async () => {
-      await mount();
-      fireEvent.click(ringsButton()!);
-
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-
-      expect(mocks.notchShowMenu).toHaveBeenCalledWith(undefined, undefined);
     });
 
     it("keeps an expanded notch open on blur while the menu is up, until the menu ends", async () => {
@@ -628,7 +647,7 @@ describe("NotchPanel", () => {
     it("says so, above the notch", async () => {
       await mount();
 
-      expect(screen.getByText(/Sample data — these are not your real accounts or usage\./)).toBeInTheDocument();
+      expect(screen.getByText("Sample data. These are not your real accounts.")).toBeInTheDocument();
     });
 
     it("renders a scenario from the query string", async () => {

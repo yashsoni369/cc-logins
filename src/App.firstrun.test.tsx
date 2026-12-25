@@ -30,6 +30,8 @@ vi.mock("@/lib/useSnapshot", () => ({
   useSnapshot: () => mocks.snap,
 }));
 
+// Loaded up front: the first load of a lazy screen can outlast the wait on a busy machine.
+import "./components/CommandPalette";
 import App from "./App";
 
 function setSnap(partial: Partial<UseSnapshotResult>) {
