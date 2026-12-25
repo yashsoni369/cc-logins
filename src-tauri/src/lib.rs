@@ -515,11 +515,14 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // TODO(M1): replace with a real reading from the credential store.
+            // No reading yet: the poller paints the first real one.
             // A failure here must not abort startup — see `poller::paint_icon`'s
             // "never fails the caller" contract, the same one every mutating
             // command's tray paint relies on.
-            poller::paint_icon(&handle, IconSpec::resting(61.0, AmbientTheme::detect()));
+            poller::paint_icon(
+                &handle,
+                IconSpec::blank(tray::State::Stale, AmbientTheme::detect()),
+            );
 
             // Show the notch, confirm it is on screen, and only then hide the
             // tray icon: the tray is built above exactly as before and may

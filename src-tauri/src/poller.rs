@@ -1046,12 +1046,7 @@ pub fn publish_snapshot(app: &AppHandle, snapshot: &Snapshot) {
 /// [`publish_snapshot`] with the fresh snapshot once it completes. Same
 /// never-fails-the-caller contract as [`publish_snapshot`].
 pub fn publish_switching(app: &AppHandle) {
-    let spec = IconSpec {
-        utilisation: None,
-        state: TrayState::Switching,
-        spin: 0.0,
-        theme: ambient_theme_cached(),
-    };
+    let spec = IconSpec::blank(TrayState::Switching, ambient_theme_cached());
     paint_icon(app, spec);
 }
 
@@ -1564,13 +1559,18 @@ fn tray_spec_for(snapshot: &Snapshot, theme: AmbientTheme) -> IconSpec {
             IconSpec::resting(a.credit_utilisation().unwrap_or(0.0) as f32, theme)
         }
         Some(a) => match a.binding_utilisation() {
-            Some(u) => IconSpec::resting(u as f32, theme),
-            None => IconSpec {
-                utilisation: None,
-                state: TrayState::Stale,
-                spin: 0.0,
-                theme,
-            },
+            Some(u) => {
+                let used = |w: &Option<crate::model::UsageWindow>| w.as_ref().map(|w| w.pct as f32);
+                let usage = a.usage.as_ref();
+                let five_hour = usage.and_then(|u| used(&u.five_hour));
+                let week = usage.and_then(|u| used(&u.seven_day));
+                let mut spec = IconSpec::resting(u as f32, theme);
+                if five_hour.or(week).is_some() {
+                    spec.rings = [five_hour.or(week), five_hour.and(week)];
+                }
+                spec
+            }
+            None => IconSpec::blank(TrayState::Stale, theme),
         },
     }
 }
@@ -1602,8 +1602,11 @@ fn tray_tooltip(spec: IconSpec) -> String {
     match (spec.state, spec.utilisation) {
         (TrayState::Unconfigured, _) => "No accounts yet, click to add one".into(),
         (TrayState::Switching, _) => "Switching account…".into(),
-        (TrayState::Stale, Some(p)) => format!("{p:.0}% used, not updated recently"),
-        (_, Some(p)) => format!("{p:.0}% used"),
+        (_, Some(p)) => format!(
+            "{:.0}% {}",
+            spec.shown(p),
+            if spec.left { "left" } else { "used" }
+        ),
         (_, None) => "CC Logins".into(),
     }
 }
@@ -2914,12 +2917,7 @@ mod tests {
             // utilisation happens to match the account being switched away
             // from.
             let resting = IconSpec::resting(50.0, AmbientTheme::Dark);
-            let switching = IconSpec {
-                utilisation: None,
-                state: TrayState::Switching,
-                spin: 0.0,
-                theme: AmbientTheme::Dark,
-            };
+            let switching = IconSpec::blank(TrayState::Switching, AmbientTheme::Dark);
             assert_ne!(resting.cache_key(), switching.cache_key());
             assert_eq!(
                 should_redraw(&switching, Some(resting.cache_key())),

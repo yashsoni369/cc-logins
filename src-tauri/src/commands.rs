@@ -1198,7 +1198,7 @@ pub fn update_settings(
     input: UpdateSettingsInput,
 ) -> IpcResult<crate::settings::SettingsSnapshot> {
     let skip_account_dialog_changed = input.patch.skip_account_dialog.is_some();
-    let count_fable_changed = input.patch.count_fable.is_some();
+    let icon_changed = input.patch.count_fable.is_some() || input.patch.display_mode.is_some();
     let updated = update_settings_at(&state, input, chrono::Utc::now(), |snapshot| {
         app.emit(SETTINGS_UPDATED_EVENT, snapshot)
     })?;
@@ -1217,8 +1217,8 @@ pub fn update_settings(
     // The tray menu's percentages follow the used/left display setting; the
     // last snapshot, of any age, is enough to relabel them.
     if let Some(snapshot) = state.cached_snapshot(std::time::Duration::MAX) {
-        if count_fable_changed {
-            // Same readings, but which of them is the limit has changed.
+        if icon_changed {
+            // Same readings, but which is the limit, or how it is shown, has changed.
             crate::poller::publish_snapshot(&app, &snapshot);
         } else {
             crate::tray_menu::schedule_update(&app, &snapshot);

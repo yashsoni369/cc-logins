@@ -5,6 +5,7 @@ import { planLimits, type PlanLimit } from "@/lib/limits";
 import { slotsFromSamples, type Slot } from "@/lib/usageView";
 import { displayName, type Account, type Sample } from "@/types";
 import { colourClass } from "../Avatar";
+import Icon from "../Icon";
 import AreaLine from "./AreaLine";
 
 const reading = (limit: PlanLimit) => (s: Sample) =>
@@ -69,14 +70,17 @@ export default function Detail({
         {others.length > 0 && (
           <label className="s">
             Compare with{" "}
-            <select value={against} onChange={(e) => setAgainst(e.target.value)}>
-              <option value="">nobody</option>
-              {others.map((o) => (
-                <option key={o.account.number} value={o.account.number}>
-                  {displayName(o.account)}
-                </option>
-              ))}
-            </select>
+            <span className="pick">
+              <select value={against} onChange={(e) => setAgainst(e.target.value)}>
+                <option value="">nobody</option>
+                {others.map((o) => (
+                  <option key={o.account.number} value={o.account.number}>
+                    {displayName(o.account)}
+                  </option>
+                ))}
+              </select>
+              <Icon name="down" />
+            </span>
           </label>
         )}
         <button type="button" className="btn q s" onClick={onOpen}>

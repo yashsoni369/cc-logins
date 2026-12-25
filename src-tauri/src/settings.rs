@@ -448,6 +448,7 @@ impl SettingsStore {
     pub fn new(data_dir: PathBuf, now: DateTime<Utc>) -> Self {
         let settings = load(&data_dir);
         crate::model::set_count_fable(settings.count_fable);
+        crate::tray::set_show_left(settings.display_mode == DisplayMode::Left);
         let revision = 0;
         let (policy_tx, _) = watch::channel(RuntimePolicy::from_settings(revision, &settings, now));
         Self {
@@ -573,6 +574,7 @@ impl SettingsStore {
         state.revision = revision;
         state.settings = settings.clone();
         crate::model::set_count_fable(settings.count_fable);
+        crate::tray::set_show_left(settings.display_mode == DisplayMode::Left);
         // A notch-only change is saved and revisioned but never reaches the
         // daemon: a published policy cancels an armed auto-switch.
         if !notch_only {

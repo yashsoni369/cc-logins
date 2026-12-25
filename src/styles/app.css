@@ -212,7 +212,11 @@ th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--lin
 th { color: var(--mute); font-weight: 560; }
 td.r, th.r { text-align: right; }
 
-select { background: var(--panel); border: 1.5px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+select {
+  appearance: none; background: var(--soft); border: 0; border-radius: 9px; padding: 6px 28px 6px 11px; font-weight: 620; cursor: pointer;
+}
+.pick { position: relative; display: inline-flex; align-items: center; margin-left: 4px; }
+.pick svg { position: absolute; right: 9px; pointer-events: none; }
 .detail { margin: 10px 0 18px; padding: 16px 18px 6px; border-radius: 16px; background: var(--panel); }
 .detail .ur .hit { border-color: var(--panel); }
 
@@ -320,13 +324,6 @@ dialog.cmd { width: min(560px, 94%); margin: 70px auto auto; border-radius: 16px
 .toast .btn:hover { background: #ffffff3d; }
 .tip { position: fixed; inset: auto; margin: 0; border: 0; z-index: 20; background: #0e1015; color: #fff; border-radius: 9px; padding: 7px 11px; font-size: 13px; pointer-events: none; max-width: 260px; line-height: 1.4; }
 .tip b { font-weight: 680; }
-
-.menubtn { position: relative; }
-.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; min-width: 220px; background: var(--panel); border-radius: 12px; padding: 6px; box-shadow: var(--shadow); display: grid; }
-.menu-start { right: auto; left: 0; }
-.menu-item { padding: 9px 12px; border-radius: 8px; }
-.menu-item:hover:not(:disabled) { background: var(--soft); }
-.menu-item.danger { color: var(--bad); }
 
 /* ── first run ─────────────────────────────────────────────────────────── */
 .welcome { display: grid; gap: 22px; width: min(800px, 100%); margin: 18px auto 0; }
