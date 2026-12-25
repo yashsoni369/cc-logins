@@ -1,168 +1,130 @@
-import { useState } from "react";
+import { useClockFormat } from "@/lib/clockFormat";
+import { useNow } from "@/lib/time";
+import type { Outlook } from "@/lib/useForecast";
+import { aboutClock, clockAt } from "@/lib/words";
+import type { Account } from "@/types";
+import Icon, { type IconName } from "./Icon";
+import Relay, { EmptyRelay } from "./home/Relay";
 
-export type FirstRunAction = "signIn" | "addCurrent";
+export type FirstRunAction = "signIn" | "addCurrent" | "autoOn";
 
 interface FirstRunScreenProps {
-  /** Runs an action. Both are user-initiated, never automatic. */
+  accounts: Account[];
+  outlook: Outlook;
+  auto: boolean;
+  /** All user-initiated, never automatic. */
   onAction: (action: FirstRunAction) => void;
-  /** The action currently in flight, if any. */
+  onUseKey: () => void;
+  /** Leaves the steps for Home, done or not. */
+  onDone: () => void;
   pending: FirstRunAction | null;
-  /** Message from the most recent failed action. */
   error: string | null;
-  /**
-   * Whether Claude Code appears to hold a login on this machine.
-   * `undefined` means it could not be determined without a read that might
-   * prompt — treat that as "possibly", never as "no".
-   */
+  /** `undefined` means nobody could tell, which reads as "maybe", never as "no". */
   loginPresent?: boolean;
 }
 
-/**
- * Zero accounts, and a user who just downloaded a binary that wants to read
- * their authentication tokens. This screen's job is not onboarding — it is
- * earning trust, which is why what the app does and does not do sits right
- * next to the button that hands it a credential.
- *
- * Deliberately shows no example account. An earlier version displayed a
- * hardcoded address as though it had detected one, which is exactly the kind
- * of confident fiction this product is supposed to refuse.
- */
-export default function FirstRunScreen({
-  onAction,
-  pending,
-  error,
-  loginPresent,
-}: FirstRunScreenProps) {
-  const [explaining, setExplaining] = useState(false);
-  const busy = pending !== null;
-  // Only `false` is a confident "there is no login here"; undefined is the
-  // undetermined case and gets the same encouraging path as a found one.
-  const maybeSignedIn = loginPresent !== false;
+/** From no account to switching by itself, in three steps. The strip fills up along the way. */
+export default function FirstRunScreen(props: FirstRunScreenProps) {
+  const { accounts, outlook, auto, onAction, pending, error, loginPresent } = props;
+  const now = useNow();
+  const clock = useClockFormat();
+  const step = accounts.length === 0 ? 1 : accounts.length === 1 ? 2 : auto ? 4 : 3;
+  const shown = step >= 3 ? outlook.forecastWith({ autoSwitchEnabled: true }) : outlook.forecast;
+
+  const gap = shown.segments.find((s) => s.account === null);
+  const [title, text] = [
+    [
+      "Never get stopped halfway",
+      "Claude gives each account a 5-hour and a weekly allowance. CC Logins shows what is left and moves you to another account before one runs out.",
+    ],
+    [
+      gap ? `One account lasts until about ${aboutClock(gap.from, clock)}` : "Your first account is in",
+      gap && gap.to < now + 12 * 3_600_000 - 1000
+        ? `Then you would wait for the refill at ${clockAt(gap.to, clock)}. A second account fills that gap.`
+        : "When it runs out, you wait for its refill. A second account fills that gap.",
+    ],
+    ["Two accounts carry you further", "Let CC Logins make the move for you, with a warning first."],
+    ["You're set", "It keeps watch from the edge of your screen. You can close this window."],
+  ][step - 1] as [string, string];
+
+  const card = (n: number, icon: IconName, name: string, detail: string, button: string, action: FirstRunAction) => (
+    <div className={`stp${step === n ? " next" : step < n ? " wait" : ""}`} key={n}>
+      <Icon name={step > n ? "check" : icon} />
+      <div>
+        <b>
+          {name}
+          {step > n && <span className="sr">, done</span>}
+        </b>
+        <span className="s">{detail}</span>
+      </div>
+      {step === n && (
+        <button type="button" className="btn p" disabled={pending !== null} onClick={() => onAction(action)}>
+          {pending === action ? (action === "signIn" ? "Waiting…" : "Adding…") : button}
+        </button>
+      )}
+    </div>
+  );
 
   return (
-    <div className="pane" style={{ justifyContent: "center" }}>
-      <div className="empty">
-        <h3>{loginPresent === true ? "Found your Claude Code login" : "Not tracking any accounts yet"}</h3>
-        <p>
-          {loginPresent === true
-            ? "Add it below to start tracking its quota, or sign in to a different account. Everything stays on this machine."
-            : "Add a Claude account to start tracking its quota. Everything stays on this machine."}
+    <div className="welcome">
+      <div>
+        <h1>{title}</h1>
+        <p className="m" style={{ marginTop: 6, maxWidth: "60ch" }}>
+          {text}
         </p>
-
-        {error && (
-          <div className="banner" role="alert">
-            {error}
-          </div>
-        )}
-
-        {/*
-          Ordered by what the machine can see. Someone already signed into
-          Claude Code wants the one-click path, and leading with "sign in"
-          reads as though the app had not noticed — which is the complaint
-          this screen earned: it told a subscriber they had no account.
-        */}
-        <div className="steps">
-          {maybeSignedIn && (
-            <div className="step">
-              <span className="i">→</span>
-              <span className="t">
-                {loginPresent === true
-                  ? "Add the account you are signed into"
-                  : "Add the account you are already signed into"}
-                <i>
-                  Registers whichever login Claude Code is currently using. It does not open a new
-                  sign-in.
-                </i>
-                <button
-                  className="btn primary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onAction("addCurrent")}
-                  style={{ marginTop: 8 }}
-                >
-                  {pending === "addCurrent" ? "Adding…" : "Add my current login"}
-                </button>
-              </span>
-            </div>
-          )}
-
-          <div className="step">
-            <span className="i">→</span>
-            <span className="t">
-              {maybeSignedIn ? "Or sign in to another account" : "Sign in to an account"}
-              <i>
-                Opens a terminal running the official Claude Code sign-in, and your browser prompts
-                you there. This app never asks for a password, and whichever account you are
-                currently signed into is left untouched.
-              </i>
-              <button
-                className={maybeSignedIn ? "btn" : "btn primary"}
-                type="button"
-                disabled={busy}
-                onClick={() => onAction("signIn")}
-                style={{ marginTop: 8 }}
-              >
-                {pending === "signIn" ? "Waiting for sign-in…" : "Sign in to an account"}
-              </button>
-            </span>
-          </div>
-
-          {!maybeSignedIn && (
-          <div className="step">
-            <span className="i">→</span>
-            <span className="t">
-              Or add the account you are already signed into
-              <i>
-                Registers whichever login Claude Code is currently using. It does not open a new
-                sign-in.
-              </i>
-              <button
-                className="btn"
-                type="button"
-                disabled={busy}
-                onClick={() => onAction("addCurrent")}
-                style={{ marginTop: 8 }}
-              >
-                {pending === "addCurrent" ? "Adding…" : "Add my current login"}
-              </button>
-            </span>
-          </div>
-          )}
-        </div>
-
-        <button
-          className="btn ghost"
-          type="button"
-          aria-expanded={explaining}
-          onClick={() => setExplaining((v) => !v)}
-          style={{ marginTop: 4 }}
-        >
-          {explaining ? "Hide details" : "What does this do?"}
-        </button>
-
-        {explaining && (
-          <div style={{ fontSize: 12.5, color: "var(--muted)", textAlign: "left" }}>
-            <p>
-              This app keeps a copy of each account&apos;s saved login in its own folder. Switching
-              installs the one you pick into Claude Code&apos;s normal location, which is the only
-              file it shares with anything else.
-            </p>
-            <p>
-              It reads your quota from Anthropic&apos;s usage endpoint and refreshes tokens so those
-              numbers stay current. It never sends a prompt or any model traffic, and there is no
-              server — nothing leaves this machine except those usage checks.
-            </p>
-            <p>
-              Automatic switching is off until you turn it on, and when it is on it warns you before
-              it moves anything.
-            </p>
-          </div>
-        )}
-
-        <p style={{ fontSize: "11.5px", color: "var(--faint)", marginTop: 6 }}>
-          Reads usage and hands credentials to the official Claude Code binary. Never routes model
-          traffic. No server.
+      </div>
+      {accounts.some((a) => a.active) ? <Relay accounts={accounts} forecast={shown} now={now} /> : <EmptyRelay now={now} />}
+      {error && (
+        <p className="note" role="alert">
+          {error}
         </p>
+      )}
+      <div className="steps">
+        {loginPresent === false && step === 1
+          ? card(1, "signin", "Sign in with Claude", "Opens a Claude window. CC Logins never asks for your password.", "Sign in", "signIn")
+          : card(
+              1,
+              "pc",
+              "Use the Claude sign-in on this computer",
+              loginPresent === true ? "Found in Claude Code. No new sign-in needed." : "Adds the account Claude Code uses now.",
+              "Use this one",
+              "addCurrent",
+            )}
+        {card(2, "plus", "Add another account", "Opens a Claude window to sign in", "Sign in", "signIn")}
+        {card(3, "refresh", "Switch for me when one runs low", "You get a warning each time", "Turn it on", "autoOn")}
+      </div>
+      {step === 1 && (
+        <details className="why">
+          <summary style={{ fontSize: 15 }}>What does CC Logins do with my sign-in?</summary>
+          <p>
+            It keeps a copy of each sign-in in its own folder on this computer. Switching puts the one you pick where Claude Code looks for it. That is the only
+            file it shares with anything else.
+          </p>
+          <p>It asks Claude how much is left, and keeps each sign-in fresh so those numbers stay right. It never sees or sends your chats.</p>
+          <p>It only switches by itself after you turn that on.</p>
+        </details>
+      )}
+      <div className="row wrap">
+        <span className="s m">Everything stays on this computer. No server.</span>
+        <span className="sp" />
+        {step === 1 && loginPresent !== false && (
+          <button type="button" className="btn q" disabled={pending !== null} onClick={() => onAction("signIn")}>
+            Sign in to another account
+          </button>
+        )}
+        {step === 1 ? (
+          <button type="button" className="btn q" disabled={pending !== null} onClick={props.onUseKey}>
+            Use a key instead
+          </button>
+        ) : step === 4 ? (
+          <button type="button" className="btn p" onClick={props.onDone}>
+            Go to Home
+          </button>
+        ) : (
+          <button type="button" className="btn q" onClick={props.onDone}>
+            Skip for now
+          </button>
+        )}
       </div>
     </div>
   );

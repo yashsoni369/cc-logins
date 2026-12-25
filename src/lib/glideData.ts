@@ -1,0 +1,158 @@
+/** Turns readings into the chart in the big panel. Only measured points are drawn as fact. Pure. */
+
+import type { GlideData, GlidePoint } from "@/components/home/Glide";
+import type { DisplayMode } from "@/lib/displayMode";
+import { runsOutAt } from "@/lib/forecast";
+import { leftPct, type Money, type PlanLimit, type Reading } from "@/lib/limits";
+import type { ClockFormat } from "@/lib/time";
+import { aboutClock, clockAt, dayOrTime, dollars, monthDay, shownPct } from "@/lib/words";
+import type { Account, DayStat, Sample } from "@/types";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+function split(points: GlidePoint[], maxGap: number): GlidePoint[][] {
+  const runs: GlidePoint[][] = [];
+  for (const p of points) {
+    const run = runs[runs.length - 1];
+    const last = run?.[run.length - 1];
+    if (run && last && p.t - last.t <= maxGap) run.push(p);
+    else runs.push([p]);
+  }
+  return runs;
+}
+
+interface Input {
+  accounts: Account[];
+  account: Account;
+  reading: Reading;
+  samples: Sample[];
+  /** Daily summaries for this month, for a company plan's dollars. */
+  daily: DayStat[];
+  samplesOf: (account: Account) => Sample[];
+  now: number;
+  mode: DisplayMode;
+  clock: ClockFormat;
+}
+
+export function glideData(input: Input): GlideData | null {
+  const { reading } = input;
+  if (reading.kind === "none") return null;
+  return reading.kind === "money" ? moneyGlide(input, reading.money) : planGlide(input, reading.limit);
+}
+
+function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, limit: PlanLimit & { used: number }): GlideData {
+  const five = limit.kind === "fiveHour";
+  const span = five ? 5 * HOUR : 7 * DAY;
+  const reset = limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN;
+  const known = Number.isFinite(reset) && reset > now;
+  const to = known ? reset : now + span;
+  const from = to - span;
+  const height = (used: number) => (mode === "left" ? 100 - used : used);
+  const pick = (s: Sample) => (five ? s.fiveHourPct : limit.kind === "week" ? s.sevenDayPct : s.scoped.find((m) => m.name === limit.name)?.pct);
+
+  const points = samples
+    .map((s) => ({ t: Date.parse(s.timestamp), used: pick(s) }))
+    .filter((p): p is { t: number; used: number } => p.used != null && p.t >= from && p.t <= now)
+    .sort((a, b) => a.t - b.t)
+    .map((p) => ({ t: p.t, h: height(p.used) }));
+  // It was full at the last refill, by definition; and this is where it stands now.
+  const runs = split(
+    [...(known ? [{ t: from, h: height(0) }] : []), ...points, { t: now, h: height(limit.used) }],
+    five ? 45 * 60_000 : 8 * HOUR,
+  ).filter((run) => run.length > 1);
+
+  const left = 100 - limit.used;
+  const out = left > 0 ? runsOutAt(accounts, limit, samplesOf, now) : now;
+  let ahead: GlidePoint | null = null;
+  let outcome: string | null = null;
+  if (left <= 0) outcome = "Empty now";
+  else if (out !== null && out < to) {
+    ahead = { t: out, h: height(100) };
+    const when = five ? aboutClock(out, clock) : dayOrTime(new Date(out).toISOString(), clock, now);
+    outcome = out - now < 5 * 60_000 ? "Empty any minute" : `${mode === "left" ? "Empty" : "At the limit"} ${five ? "about " : ""}${when}`;
+  } else if (out !== null) {
+    ahead = { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };
+    outcome = "Lasts until the refill";
+  }
+  return {
+    from,
+    to,
+    now,
+    runs,
+    current: height(limit.used),
+    ahead,
+    outcome,
+    refill: known ? `Refills ${dayOrTime(limit.resetsAt, clock, now)}` : null,
+    tip: (p) => {
+      const used = mode === "left" ? 100 - p.h : p.h;
+      return `${shownPct(used, mode)}% ${mode}\n${five ? clockAt(p.t, clock) : `${new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(p.t)} ${clockAt(p.t, clock)}`}`;
+    },
+  };
+}
+
+function moneyGlide({ account, daily, now }: Input, money: Money): GlideData {
+  const at = new Date(now);
+  const from = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1);
+  const reset = money.resetsAt ? Date.parse(money.resetsAt) : Number.NaN;
+  const to = Number.isFinite(reset) && reset > now ? reset : Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
+  const elapsed = (now - from) / DAY;
+  const perDay = account.billing ? account.billing.last7dUsd / 7 : elapsed >= 3 ? money.spent / elapsed : null;
+  const byEnd = perDay === null ? null : money.spent + perDay * ((to - now) / DAY);
+  const pctLeft = leftPct({ kind: "money", money });
+  const open = pctLeft === null;
+  // With no limit there is nothing to be a share of, so the month's likely total sets the scale.
+  const scale = Math.max(byEnd ?? 0, money.spent, 1) * 1.15;
+  const height = (spent: number) => (open ? (spent / scale) * 100 : money.of ? Math.max(0, 100 - (spent / money.of) * 100) : 0);
+  const current = open ? height(money.spent) : pctLeft;
+
+  let points: GlidePoint[] = [];
+  if (account.billing && !money.prepaid) {
+    let sum = 0;
+    points = account.billing.daily
+      .map((d) => ({ t: Date.parse(`${d.day}T00:00:00Z`) + DAY, usd: d.usd }))
+      .filter((d) => d.t > from)
+      .map((d) => {
+        sum += d.usd;
+        return { t: Math.min(d.t, now), h: height(sum) };
+      });
+  } else if (!account.billing && !open) {
+    points = daily
+      .map((d) => ({ t: Date.parse(`${d.day}T00:00:00Z`) + DAY, h: 100 - d.maxPct }))
+      .filter((p) => p.t > from && p.t < now);
+  }
+  const start = points.length > 0 ? [{ t: from, h: height(0) }] : [];
+  const runs = split([...start, ...points.filter((p) => p.t < now), { t: now, h: current }], 3 * DAY).filter((r) => r.length > 1);
+
+  let ahead: GlidePoint | null = null;
+  let outcome: string | null = null;
+  if (open) {
+    if (byEnd !== null) {
+      ahead = { t: to, h: height(byEnd) };
+      outcome = `About ${dollars(Math.round(byEnd), money.currency)} by month end`;
+    }
+  } else if (pctLeft <= 0) outcome = "Nothing left";
+  else if (perDay !== null && perDay > 0 && money.left !== null) {
+    const out = now + (money.left / perDay) * DAY;
+    if (out < to) {
+      ahead = { t: out, h: 0 };
+      outcome = `Runs out about ${monthDay(new Date(out).toISOString())}`;
+    } else {
+      ahead = { t: to, h: pctLeft * (1 - (to - now) / (out - now)) };
+      outcome = "Lasts the month at this pace";
+    }
+  }
+  const day = monthDay(new Date(to).toISOString());
+  return {
+    from,
+    to,
+    now,
+    runs,
+    current,
+    ahead,
+    outcome,
+    refill: money.prepaid ? null : open ? `Starts again ${day}` : `Limit resets ${day}`,
+    tip: (p) =>
+      `${open ? `${dollars((p.h / 100) * scale, money.currency)} spent` : `${dollars((p.h / 100) * (money.of ?? 0), money.currency)} left`}\n${monthDay(new Date(p.t - 1).toISOString())}`,
+  };
+}

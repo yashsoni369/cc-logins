@@ -13,7 +13,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hasBackend } from "@/lib/api";
+import { isPaused, signInOf } from "@/lib/limits";
 import { formatClock, type ClockFormat } from "@/lib/time";
+import { endsIn } from "@/lib/words";
 import { displayName, type Account, type DaemonPhase, type Settings, type Snapshot } from "@/types";
 
 export interface Notice {
@@ -69,8 +71,8 @@ export function quotaNotices(
     (prev.phaseKind === "warning" || prev.phaseKind === "switching")
   ) {
     out.push({
-      title: `Switched to ${nameOf(next.activeNumber)}`,
-      body: `${nameOf(prev.activeNumber)} was near its limit. Claude Code uses the new account on its next request.`,
+      title: `You're on ${nameOf(next.activeNumber)} now`,
+      body: `${nameOf(prev.activeNumber)} was almost empty. Open chats follow on the next message.`,
     });
   }
 
@@ -78,8 +80,8 @@ export function quotaNotices(
     const reset =
       phase?.kind === "exhausted" && phase.earliestReset ? formatClock(phase.earliestReset, clockFormat) : null;
     out.push({
-      title: "All accounts are at their limit",
-      body: reset ? `The earliest reset is ${reset}.` : "Nothing can be switched to until a limit resets.",
+      title: "Everything is empty",
+      body: reset ? `The first one refills at ${reset}.` : "There is nothing to switch to until one refills.",
     });
   }
 
@@ -87,13 +89,34 @@ export function quotaNotices(
     for (const number of next.relogin) {
       if (prev.relogin.has(number)) continue;
       out.push({
-        title: `${nameOf(number)} needs a fresh sign-in`,
-        body: "Its saved login was rejected. Open CC Logins and choose Re-sign in.",
+        title: `${nameOf(number)} is signed out`,
+        body: "Nothing is lost. Open CC Logins and sign in again. It takes a minute.",
       });
     }
   }
 
   return out;
+}
+
+/** Which reminders have gone out, by account and end date, so a restart does not repeat them. */
+export type SignInReminders = Record<string, "week" | "day">;
+
+/** Reminds a week before a sign-in ends and again on the last day. Unknown end dates say nothing. */
+export function signInNotices(accounts: Account[], sent: SignInReminders, now: number): { notices: Notice[]; sent: SignInReminders } {
+  const notices: Notice[] = [];
+  const next: SignInReminders = {};
+  for (const account of accounts) {
+    const key = `${account.number}:${account.loginExpiresAt}`;
+    const before = sent[key];
+    if (before) next[key] = before;
+    const signIn = signInOf(account, now);
+    if (signIn.kind !== "ending" || isPaused(account)) continue;
+    const stage = signIn.days <= 1 ? "day" : "week";
+    if (before === stage || before === "day") continue;
+    next[key] = stage;
+    notices.push({ title: `${displayName(account)}'s sign-in ${endsIn(signIn.days)}`, body: "Open CC Logins and renew it. It takes a minute." });
+  }
+  return { notices, sent: next };
 }
 
 async function notificationPlugin() {
@@ -150,6 +173,29 @@ export function useQuotaNotifications(
   }, [snapshot, phase, settings, clockFormat]);
 }
 
+const REMINDERS_KEY = "cc-logins:sign-in-reminders";
+
+/** Sends the sign-in reminders, under the same setting as "signed out". */
+export function useSignInNotices(accounts: Account[], settings: Settings | null, now: number): void {
+  useEffect(() => {
+    if (!hasBackend() || !settings?.notifyOnExpiry || accounts.length === 0) return;
+    let before: SignInReminders = {};
+    try {
+      before = JSON.parse(localStorage.getItem(REMINDERS_KEY) ?? "{}") as SignInReminders;
+    } catch {
+      // An unreadable note only means one repeated reminder.
+    }
+    const { notices, sent } = signInNotices(accounts, before, now);
+    if (JSON.stringify(sent) === JSON.stringify(before)) return;
+    try {
+      localStorage.setItem(REMINDERS_KEY, JSON.stringify(sent));
+    } catch {
+      return;
+    }
+    for (const notice of notices) void sendOsNotification(notice);
+  }, [accounts, settings, now]);
+}
+
 export interface AutostartControl {
   /** What the OS reports; `null` while unknown or unavailable. */
   enabled: boolean | null;
@@ -197,7 +243,7 @@ export function useAutostart(persist: (enabled: boolean) => Promise<unknown>): A
         setEnabled(actual);
         await persist(actual);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Couldn't change the login item.");
+        setError(e instanceof Error ? e.message : "Couldn't change that. Try again.");
       } finally {
         setPending(false);
       }

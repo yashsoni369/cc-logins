@@ -1,12 +1,15 @@
 import { Command } from "cmdk";
+import { useEffect, useRef } from "react";
 
+import Icon, { type IconName } from "./Icon";
 import Dialog from "./ui/Dialog";
 
 export interface PaletteCommand {
   id: string;
   group: "Switch to" | "Go to" | "Actions";
+  icon: IconName;
   label: string;
-  /** Right-aligned detail, e.g. "23% · resets 3d 21h". */
+  /** Right-aligned detail, e.g. "23% left". */
   meta?: string;
   /** Extra words that should match, e.g. the masked email of an aliased account. */
   keywords?: string[];
@@ -28,19 +31,18 @@ const GROUPS: PaletteCommand["group"][] = ["Switch to", "Go to", "Actions"];
  * palette opens rather than with the app.
  */
 export default function CommandPalette({ open, commands, onClose }: { open: boolean; commands: PaletteCommand[]; onClose: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  // Opening the dialog focuses its first focusable part, which is not the box you type in.
+  useEffect(() => {
+    if (open) input.current?.focus();
+  }, [open]);
+
   return (
-    <Dialog open={open} onClose={onClose} label="Command palette" className="cmdk-dialog">
-      <Command label="Command palette" loop>
-        <div className="cmdk-q">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.6" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <Command.Input autoFocus placeholder="Switch account, go to a screen, run an action…" />
-          <span className="kbd">esc</span>
-        </div>
-        <Command.List className="cmdk-list">
-          <Command.Empty className="cmdk-empty">No matching command.</Command.Empty>
+    <Dialog open={open} onClose={onClose} label="Search" className="cmd">
+      <Command label="Search or do something" loop>
+        <Command.Input ref={input} placeholder="Search or do something" />
+        <Command.List>
+          <Command.Empty>Nothing matches. Try an account name.</Command.Empty>
           {GROUPS.map((group) => {
             const items = commands.filter((c) => c.group === group);
             if (items.length === 0) return null;
@@ -56,8 +58,9 @@ export default function CommandPalette({ open, commands, onClose }: { open: bool
                       command.run();
                     }}
                   >
+                    <Icon name={command.icon} />
                     <span>{command.label}</span>
-                    {command.meta ? <span className="cmdk-meta num">{command.meta}</span> : null}
+                    {command.meta ? <span className="meta">{command.meta}</span> : null}
                   </Command.Item>
                 ))}
               </Command.Group>
