@@ -3,19 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark light" />
-    <title>CC Logins — Popover</title>
-    <script>
-      // Keep in sync with index.html's copy of this script — see the
-      // comment there and src/lib/useTheme.ts for why this exists.
-      (function () {
-        try {
-          var cached = localStorage.getItem("cc-logins:resolved-theme");
-          if (cached === "day") document.documentElement.setAttribute("data-theme", "light");
-          else if (cached === "night") document.documentElement.setAttribute("data-theme", "dark");
-        } catch (e) {}
-      })();
-    </script>
+    <meta name="color-scheme" content="dark" />
+    <title>CC Logins</title>
+    <!-- Always dark, from the very first frame. -->
+    <style>
+      html,
+      body {
+        background: #0e1015;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

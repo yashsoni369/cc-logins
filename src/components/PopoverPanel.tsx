@@ -1,16 +1,17 @@
 /**
- * Tray popover. The quota content is `QuotaDetails`, shared with the expanded
- * notch; this file owns what is specific to the popover window: dismissing on
- * blur or Escape, and sizing the window to its content.
+ * The tray panel. Its content is `QuotaDetails`, shared with the open notch;
+ * this file owns what is specific to the tray's window: closing on blur or
+ * Escape, and sizing the window to its content.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 
 import QuotaDetails from "@/components/QuotaDetails";
 import { hasBackend } from "@/lib/api";
+import { NOTCH_WIDTH, useNotchMaxHeight } from "@/lib/notchLayout";
+import { applyScenarioData, scenarioFromSearch } from "@/lib/notchScenarios";
 import { useSettings } from "@/lib/useSettings";
 import { useSizeToContent } from "@/lib/useSizeToContent";
-import { useTheme } from "@/lib/useTheme";
 
 async function currentPopoverWindow() {
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -31,7 +32,7 @@ function useDismissOnBlurOrEscape() {
       else unlisten = off;
     })();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void currentPopoverWindow().then((win) => win.hide());
+      if (event.key === "Escape" && !event.defaultPrevented) void currentPopoverWindow().then((win) => win.hide());
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -42,12 +43,20 @@ function useDismissOnBlurOrEscape() {
   }, []);
 }
 
-const POPOVER_WIDTH = 364;
+function hidePopover() {
+  if (hasBackend()) void currentPopoverWindow().then((win) => win.hide());
+}
 
 export default function PopoverPanel() {
   const settings = useSettings();
   const rootRef = useRef<HTMLDivElement>(null);
-  useTheme(settings);
+  const sample = useMemo(() => {
+    const found = scenarioFromSearch(window.location.search);
+    if (found) applyScenarioData(found);
+    return found;
+  }, []);
+  const maxHeight = useNotchMaxHeight();
+  const style = maxHeight === null ? undefined : ({ "--notch-max-h": `${maxHeight}px` } as CSSProperties);
   useDismissOnBlurOrEscape();
 
   const resizeWindow = useCallback(({ width, height }: { width: number; height: number }) => {
@@ -61,7 +70,11 @@ export default function PopoverPanel() {
   }, []);
   // `QuotaDetails` owns the content and its own state: it calls `measure` after
   // each of its commits, which this component's own layout effect cannot see.
-  const { measure } = useSizeToContent(rootRef, { width: POPOVER_WIDTH, onSize: resizeWindow });
+  const { measure } = useSizeToContent(rootRef, { width: NOTCH_WIDTH.expanded, onSize: resizeWindow });
 
-  return <QuotaDetails settings={settings} rootRef={rootRef} onCommit={measure} />;
+  return (
+    <div className="ntray" ref={rootRef} style={style}>
+      <QuotaDetails settings={settings} sample={sample} onCommit={measure} onClose={hidePopover} />
+    </div>
+  );
 }

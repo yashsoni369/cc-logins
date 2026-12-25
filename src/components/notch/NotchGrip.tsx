@@ -1,7 +1,6 @@
 /**
- * The notch's drag grip: a 14 px row at the bottom of every size, with the
- * handle in the right-hand 44 px column so it stays on the same screen spot
- * when the notch grows to the left.
+ * The notch's drag grip: an 18 px row at the bottom of every size, with the
+ * handle in the middle.
  *
  * The window is moved by the backend, not by this component: pointer events only
  * say "start", "follow the cursor" and "stop" (`notchDragStart` / `Move` / `End`),
@@ -37,8 +36,8 @@ const LIMIT_EPSILON = 0.002;
 type GripGlyph = "idle" | "drag" | "top" | "bottom";
 
 const GLYPHS: Readonly<Record<GripGlyph, string>> = {
-  // Two short bars: grab here.
-  idle: "M2 4h12M2 8h12",
+  // One short bar: grab here.
+  idle: "M2 6h12",
   // Up and down chevrons: both ways are free.
   drag: "M4.5 4.5 8 1.8l3.5 2.7M4.5 7.5 8 10.2l3.5-2.7",
   // A flat bar on top, a chevron below: it can only go down.
@@ -210,7 +209,7 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, on
     >
       <span className="ngrip-h">
         <svg viewBox="0 0 16 12" fill="none" aria-hidden="true" focusable="false">
-          <path d={GLYPHS[glyph]} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={GLYPHS[glyph]} stroke="currentColor" strokeWidth={glyph === "idle" ? 3 : 1.5} strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </span>
     </div>

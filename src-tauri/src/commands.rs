@@ -1311,7 +1311,7 @@ fn announce_after<T>(
 }
 
 /// Open the notch's native menu: at a point in the notch window, or at the
-/// cursor. The menu is a separate OS window, so it may extend past the 44 px
+/// cursor. The menu is a separate OS window, so it may extend past the 58 px
 /// notch; the notch itself keeps its size while it is open.
 ///
 /// When the popup returns (macOS and Windows block until the menu is gone) the

@@ -519,11 +519,17 @@ pub fn notch_menu_action(id: &str) -> Option<NotchMenuAction> {
 
 const NO_ACCEL: Option<&str> = None;
 
-/// Open CC Logins · Settings │ Hide notch │ Quit.
+/// Open CC Logins · Settings │ Use the tray icon instead │ Quit.
 pub fn build_notch_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let open = MenuItem::with_id(app, menu_ids::OPEN, "Open CC Logins", true, NO_ACCEL)?;
     let settings = MenuItem::with_id(app, menu_ids::SETTINGS, "Settings", true, NO_ACCEL)?;
-    let hide = MenuItem::with_id(app, menu_ids::HIDE, "Hide notch", true, NO_ACCEL)?;
+    let hide = MenuItem::with_id(
+        app,
+        menu_ids::HIDE,
+        "Use the tray icon instead",
+        true,
+        NO_ACCEL,
+    )?;
     let quit = MenuItem::with_id(app, menu_ids::QUIT, "Quit", true, NO_ACCEL)?;
     let first_separator = PredefinedMenuItem::separator(app)?;
     let second_separator = PredefinedMenuItem::separator(app)?;
@@ -553,7 +559,7 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
-/// "Hide notch": turn the setting off through the notch-only path (an armed
+/// "Use the tray icon instead": turn the setting off through the notch-only path (an armed
 /// auto-switch is not disturbed), tell every window, and let [`apply`] bring
 /// the tray back. The notch comes back from Settings only (D3c).
 fn hide_notch(app: &AppHandle) {

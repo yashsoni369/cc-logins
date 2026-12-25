@@ -1,9 +1,9 @@
 import { accountUtilisation, quotaState, type Account } from "@/types";
 
 export interface NotchSlots {
-  /** The accounts that get a ring, in account-number order. */
+  /** The accounts that get a meter, in account-number order. */
   visible: Account[];
-  /** How many accounts did not fit: the "+N" ring. */
+  /** How many accounts did not fit: the "+N". */
   overflow: number;
 }
 
@@ -22,31 +22,11 @@ function rank(account: Account, activeNumber: number | null): number {
   return 3;
 }
 
-/**
- * Rows the collapsed notch has room for. (`DEFAULT_CONTENT_HEIGHT` in notch.rs,
- * 14 px grip + 5 x 38 px = 204 px, is only the height the window starts with,
- * before the page has measured itself; five rows render about 246 px tall.)
- */
-export const NOTCH_ROWS = 5;
+/** Small meters the 58 px tab has room for beside each other, "+N" included. */
+export const METER_ROOM = 6;
 
 /**
- * Which accounts get a ring when the notch has `rows` rows to give, the "+N"
- * row and the recovery alert included. All of them when they fit; when they
- * do not, one row less for rings so the last row can be "+N", and the notch
- * never grows past `rows`. Up to five accounts are five rings with no "+N".
- * Which accounts are kept is [`slotAccounts`]'s rule.
- */
-export function ringSlots(
-  accounts: readonly Account[],
-  activeNumber: number | null,
-  rows: number = NOTCH_ROWS,
-): NotchSlots {
-  const room = Math.max(0, Math.floor(rows));
-  return slotAccounts(accounts, activeNumber, accounts.length <= room ? room : Math.max(0, room - 1));
-}
-
-/**
- * Choose which accounts get a ring in the collapsed notch.
+ * Choose which accounts get a small meter in the tab.
  *
  * With more accounts than `slots`, the active, red (>= 90 %) and amber
  * (75-89 %) accounts are kept first, then the others by account number, and

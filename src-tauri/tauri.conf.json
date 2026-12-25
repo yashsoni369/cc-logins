@@ -43,8 +43,8 @@
       {
         "label": "notch",
         "url": "notch.html",
-        "width": 44,
-        "height": 204,
+        "width": 58,
+        "height": 181,
         "resizable": false,
         "decorations": false,
         "transparent": true,

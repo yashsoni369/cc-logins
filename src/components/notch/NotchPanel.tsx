@@ -1,23 +1,24 @@
 /**
  * The notch window: a small dock on the screen edge in three sizes.
  *
- * - collapsed (44 px): a column of usage rings, nothing else.
- * - peek (248 px): what a hover shows, a read-only glance with names and reset
- *   times. Its rows are not buttons, so a stray mouse pass can never switch
- *   accounts.
- * - expanded (364 px): the popover's content (`QuotaView`, fed with this
- *   panel's own snapshot) under a head with the way out to the main window and
- *   the menu.
+ * - collapsed (58 px, `Tab`): the account in use as rings, the others as meters.
+ * - peek (248 px, `QuickLook`): what a hover shows, read-only. Only a planned
+ *   switch puts buttons on it that change anything.
+ * - expanded (364 px, `QuotaView`): the full panel, shared with the tray.
  *
  * Which size the window has is decided here and reported to the backend with
  * the measured content height (`useSizeToContent` -> `notchSetMode`); the
- * backend only places the window. The notch never hides itself: Esc, the
- * collapse button or losing focus fold it back to collapsed.
+ * backend only places the window. The notch never hides itself: Esc, the close
+ * button or losing focus fold it back to collapsed.
+ *
+ * Growing is done in two steps so no frame is blank or cut off. The new size is
+ * laid out unseen and measured while the old one stays on screen; once the
+ * window has its new size the content is swapped and opens from where the old
+ * one was. The window itself never animates.
  *
  * What it deliberately does not do: poll (the backend's poller pushes
  * snapshots), check for updates or send notifications (the main window owns
- * those), or refresh usage except from the Refresh button in the expanded view.
- * Opening and closing it asks for no snapshot: the one it holds is passed down.
+ * those), or read usage again except when asked to in the full panel.
  */
 
 import {
@@ -31,16 +32,17 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
-import { QuotaView, SampleDataBanner } from "@/components/QuotaDetails";
-import UsageRing from "@/components/UsageRing";
-import PlanBadge from "@/components/PlanBadge";
+import { QuotaView, SampleDataBanner, useSecondsLeft } from "@/components/QuotaDetails";
 import NotchGrip from "@/components/notch/NotchGrip";
-import NotchHead from "@/components/notch/NotchHead";
+import QuickLook from "@/components/notch/QuickLook";
+import Tab from "@/components/notch/Tab";
+import { useNotchActions } from "@/components/notch/useNotchActions";
+import { useNotchData } from "@/components/notch/useNotchData";
 import {
   getNotchStatus,
   hasBackend,
-  IpcError,
   notchReady,
   notchSetMode,
   notchShowMenu,
@@ -48,46 +50,20 @@ import {
   onNotchPointer,
   onNotchStatus,
   openMain,
-  switchAccount,
 } from "@/lib/api";
-import { DisplayModeProvider } from "@/lib/displayMode";
-import { useNotchMaxHeight } from "@/lib/notchLayout";
+import { NOTCH_WIDTH, useNotchMaxHeight } from "@/lib/notchLayout";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
-import { NOTCH_ROWS, ringSlots } from "@/lib/notchSlots";
-import { formatCountdown } from "@/lib/time";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
-import { useSettings, type UseSettingsResult } from "@/lib/useSettings";
+import { useSettings } from "@/lib/useSettings";
 import { useSnapshot } from "@/lib/useSnapshot";
 import { useSizeToContent } from "@/lib/useSizeToContent";
-import { useTheme } from "@/lib/useTheme";
-import {
-  accountUtilisation,
-  ageLabel,
-  apiSpendLine,
-  apiSpendShort,
-  bindingWindow,
-  bindingWindows,
-  displayName,
-  isApiAccount,
-  ringUsd,
-  type Account,
-  type DaemonPhase,
-  type NotchMode,
-  type NotchShape,
-  type NotchStatus,
-  type UsageWindow,
-} from "@/types";
+import type { NotchMode, NotchShape, NotchStatus } from "@/types";
 
-/** Window width per size, in logical px. Mirrors `WIDTH_*` in src-tauri/src/notch.rs. */
-const WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 44, peek: 248, expanded: 364 };
-
-/**
- * The shortest window the notch reports, in logical px: the grip and one row
- * is 52. The popover's 120 would make a one-ring notch's window taller than
- * its shell, and the macOS grip zone, which goes by the shell, would be found
- * away from where the grip is drawn (R4).
- */
+/** The shortest window the notch reports, in logical px. Lower than the tray's 120. */
 export const NOTCH_MIN_HEIGHT = 40;
+
+/** If the window has not said it grew by now, show the new size anyway. */
+const GROW_TIMEOUT_MS = 250;
 
 /** Pointer on the rings this long opens the peek (O3). */
 export const PEEK_DELAY_MS = 120;
@@ -103,84 +79,19 @@ type Timer = ReturnType<typeof setTimeout>;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-const WINDOW_WORD: Readonly<Record<string, string>> = {
-  "5h": "5-hour",
-  "7d": "7-day",
-  spend: "monthly spend",
-};
-
-/** The window that gates the account, with its short label. Null when unknown. */
-function binding(account: Account): { label: string; pct: number; window: UsageWindow } | null {
-  const window = bindingWindow(account.usage);
-  if (!window) return null;
-  const label = bindingWindows(account.usage).find(([, pct]) => pct === window.pct)?.[0] ?? "5h";
-  return { label, pct: window.pct, window };
-}
-
-function needsRelogin(account: Account): boolean {
-  return (
-    account.usageStatus === "reloginrequired" ||
-    account.usageStatus === "expired" ||
-    account.usageStatus === "foreigncredential"
-  );
-}
-
-function isHeldOut(account: Account): boolean {
-  return account.usageStatus === "disabled";
-}
-
-/** "14m" for a reading that old, or "" when the age is unknown. Shown after "stale". */
-function staleAge(account: Account): string {
-  return ageLabel(account.usageAgeSeconds)?.replace(/ old$/, "") ?? "";
-}
-
-function isStale(account: Account): boolean {
-  return account.usageStatus === "stale";
-}
-
-/** One spoken name per ring: "naim, active, 61 % of the 5-hour window used, near limit". */
-function describeAccount(account: Account, active: boolean): string {
-  const name = displayName(account);
-  let text = active ? `${name}, active` : name;
-  if (needsRelogin(account)) return `${text}, needs a fresh sign-in`;
-  if (isHeldOut(account)) text += ", held out of rotation";
-  if (isApiAccount(account)) return `${text}, API key, ${apiSpendLine(account.billing)}`;
-  const gate = binding(account);
-  if (!gate) return `${text}, usage could not be read`;
-  text += `, ${Math.round(gate.pct)}% of the ${WINDOW_WORD[gate.label] ?? gate.label} window used`;
-  if (gate.pct >= 90) text += ", at limit";
-  else if (gate.pct >= 75) text += ", near limit";
-  if (isStale(account)) text += `, reading ${staleAge(account) || "old"} old`;
-  return text;
-}
-
-/** The binding window's reset, recomputed locally; backend strings are the fallback. */
-function resetText(window: UsageWindow, now: number): string | null {
-  return formatCountdown(window.resetsAt, now) ?? window.countdown ?? window.clock ?? null;
-}
-
 function pointerOnGrip(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".ngrip") !== null;
 }
 
-/**
- * The clock the countdowns read.
- *
- * Every second while a warning counts down. Otherwise only while the peek is
- * open, once a minute: the peek is the one view here that shows reset times
- * from it, and those have minute resolution. It is read fresh, before paint,
- * the moment either starts, so a peek opened long after launch never counts
- * from the app's start. At rest nothing ticks (P-1).
- */
-function useNotchClock(everySecond: boolean, peekOpen: boolean): number {
+/** The quick look's clock: read fresh when it opens, then once a minute. At rest nothing ticks. */
+function useLookClock(open: boolean): number {
   const [now, setNow] = useState(Date.now);
-  const running = everySecond || peekOpen;
   useLayoutEffect(() => {
-    if (!running) return;
+    if (!open) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), everySecond ? 1000 : 60_000);
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
-  }, [running, everySecond]);
+  }, [open]);
   return now;
 }
 
@@ -219,311 +130,6 @@ function useWindowFocus(onBlur: () => void, onFocus: () => void) {
   }, []);
 }
 
-// ── rings ────────────────────────────────────────────────────────────────────
-
-function AccountRing({ account, active, size }: { account: Account; active: boolean; size: number }) {
-  const label = describeAccount(account, active);
-  if (needsRelogin(account)) {
-    return (
-      <span className="nring-relogin" role="img" aria-label={label} style={{ width: size, height: size }}>
-        !
-      </span>
-    );
-  }
-  return (
-    <UsageRing
-      pct={accountUtilisation(account)}
-      text={isApiAccount(account) ? (account.billing ? ringUsd(account.billing.monthToDateUsd) : "API") : undefined}
-      stale={isStale(account)}
-      size={size}
-      label={label}
-    />
-  );
-}
-
-// ── the three sizes ──────────────────────────────────────────────────────────
-
-interface CollapsedProps {
-  accounts: Account[];
-  activeNumber: number | null;
-  phase: DaemonPhase | undefined;
-  secondsLeft: number | null;
-  loading: boolean;
-  empty: boolean;
-  failed: boolean;
-  onExpand: () => void;
-  onOpenAdd: () => void;
-}
-
-function CollapsedView({
-  accounts,
-  activeNumber,
-  phase,
-  secondsLeft,
-  loading,
-  empty,
-  failed,
-  onExpand,
-  onOpenAdd,
-}: CollapsedProps) {
-  if (empty) {
-    return (
-      <button
-        type="button"
-        className="notch-hit"
-        aria-label="CC Logins: no accounts yet. Open the app to add one."
-        title="No accounts yet — open the app to add one."
-        onClick={onOpenAdd}
-      >
-        <span className="nrow">
-          <span className="mark" />
-          <span className="nring-add" aria-hidden="true">+</span>
-        </span>
-      </button>
-    );
-  }
-  if (loading) {
-    return (
-      <button type="button" className="notch-hit" aria-label="CC Logins: loading usage." onClick={onExpand}>
-        <span role="status" className="sr-only">Loading</span>
-        {[0, 1, 2].map((slot) => (
-          <span className="nrow" key={slot}>
-            <span className="mark" />
-            <UsageRing pct={null} loading size={28} label="Loading usage" />
-          </span>
-        ))}
-      </button>
-    );
-  }
-  if (failed) {
-    return (
-      <button type="button" className="notch-hit" aria-label="CC Logins: can't load accounts." onClick={onExpand}>
-        <span className="nrow">
-          <span className="mark" />
-          <UsageRing pct={null} stale size={28} label="Accounts could not be loaded" />
-        </span>
-      </button>
-    );
-  }
-
-  const recovery = phase?.kind === "recoveryRequired";
-  // At most five rows: the recovery alert is one of them, and so is "+N".
-  const { visible, overflow } = ringSlots(accounts, activeNumber, recovery ? NOTCH_ROWS - 1 : NOTCH_ROWS);
-  const hot = accounts.filter((account) => account.number !== activeNumber && (accountUtilisation(account) ?? 0) >= 75);
-  const active = accounts.find((account) => account.number === activeNumber);
-  const label =
-    `CC Logins: ${accounts.length} account${accounts.length === 1 ? "" : "s"}.` +
-    (recovery ? " Recovery required." : "") +
-    (active ? ` ${describeAccount(active, true)}.` : "") +
-    (hot.length ? ` Near or at limit: ${hot.map(displayName).join(", ")}.` : "") +
-    (secondsLeft !== null ? ` Switching in ${secondsLeft} seconds.` : "") +
-    " Press Enter for details.";
-
-  return (
-    <button type="button" className="notch-hit" aria-label={label} onClick={onExpand}>
-      {recovery && (
-        <span className="nrow" title="Recovery required">
-          <span className="mark" />
-          <span className="nring-alert" aria-hidden="true">!</span>
-        </span>
-      )}
-      {visible.map((account) => {
-        const isActive = account.number === activeNumber;
-        return (
-          <span
-            className={`nrow${isActive ? " is-active" : ""}${isHeldOut(account) ? " is-off" : ""}`}
-            key={account.number}
-            title={describeAccount(account, isActive)}
-          >
-            <span className={`mark${isActive ? " on" : ""}`} />
-            <span className="ringwrap">
-              <AccountRing account={account} active={isActive} size={28} />
-              {isActive && secondsLeft !== null && <span className="nsecs">{secondsLeft}s</span>}
-            </span>
-          </span>
-        );
-      })}
-      {overflow > 0 && (
-        <span className="nrow nrow-more" title={`${overflow} more account${overflow === 1 ? "" : "s"}`}>
-          <span className="mark" />
-          <span className="nmore">+{overflow}</span>
-        </span>
-      )}
-    </button>
-  );
-}
-
-interface PeekProps {
-  accounts: Account[];
-  activeNumber: number | null;
-  phase: DaemonPhase | undefined;
-  secondsLeft: number | null;
-  now: number;
-  loading: boolean;
-  empty: boolean;
-  failedMessage: string | null;
-  switchError: string | null;
-  switchPending: boolean;
-  onExpand: () => void;
-  onOpenAdd: () => void;
-  onRetry: () => void;
-  onSwitchNow: () => void;
-  onHold: () => void;
-}
-
-function PeekBanner({ phase, secondsLeft, target }: { phase: DaemonPhase; secondsLeft: number | null; target: string }) {
-  switch (phase.kind) {
-    case "warning":
-      return (
-        <div className="banner caution" role="status">
-          <span title={target}>Switch planned to {target}</span>
-          <span className="sp" />
-          <span className="num">{secondsLeft === 0 ? "switching now" : `switching in ${secondsLeft ?? 0}s`}</span>
-        </div>
-      );
-    case "switching":
-      return <div className="banner caution">Switching accounts now…</div>;
-    case "exhausted":
-      return <div className="banner danger">All accounts at their limit</div>;
-    case "degraded":
-      return (
-        <div className="banner caution">
-          {phase.reason === "usageUnknown" ? "Usage is currently unknown" : "The latest usage fetch failed"}
-        </div>
-      );
-    case "recoveryRequired":
-      return (
-        <div className="banner danger" style={{ display: "block" }}>
-          <b>Recovery required</b>
-          <div style={{ marginTop: 4 }}>{phase.detail}</div>
-        </div>
-      );
-    default:
-      return null;
-  }
-}
-
-function footLabel(phase: DaemonPhase | undefined): string {
-  if (phase?.kind === "disabled") return "Auto-switch off";
-  if (phase?.kind === "paused") return "Auto-switch held";
-  return "Auto-switch on";
-}
-
-function PeekView({
-  accounts,
-  activeNumber,
-  phase,
-  secondsLeft,
-  now,
-  loading,
-  empty,
-  failedMessage,
-  switchError,
-  switchPending,
-  onExpand,
-  onOpenAdd,
-  onRetry,
-  onSwitchNow,
-  onHold,
-}: PeekProps) {
-  if (empty) {
-    return (
-      <div className="notch-empty">
-        <div>No accounts yet — open the app to add one.</div>
-        <button type="button" className="btn" onClick={onOpenAdd}>
-          Open app
-        </button>
-      </div>
-    );
-  }
-  if (loading) {
-    return (
-      <div className="notch-empty" onClick={onExpand}>
-        <span className="loading" role="status">Loading</span>
-        <span className="notch-muted">Reading usage…</span>
-      </div>
-    );
-  }
-  if (failedMessage !== null) {
-    return (
-      <div className="notch-empty">
-        <div>{failedMessage}</div>
-        <button type="button" className="btn" onClick={onRetry}>
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  const warningTarget = phase?.kind === "warning" ? accounts.find((account) => account.number === phase.to) : undefined;
-  const targetName = warningTarget ? displayName(warningTarget) : phase?.kind === "warning" ? `account ${phase.to}` : "";
-
-  return (
-    <div className="notch-peek" onClick={onExpand}>
-      {phase && <PeekBanner phase={phase} secondsLeft={secondsLeft} target={targetName} />}
-      {phase?.kind === "warning" && warningTarget && (
-        <div className="notch-actions" onClick={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            className="btn"
-            disabled={switchPending || needsRelogin(warningTarget)}
-            onClick={onSwitchNow}
-          >
-            Switch now
-          </button>
-          <button type="button" className="btn ghost" onClick={onHold}>
-            Hold 1h
-          </button>
-        </div>
-      )}
-      {switchError && <div className="notch-error" role="alert">{switchError}</div>}
-      <div className="notch-plist" role="list">
-        {accounts.map((account) => {
-          const isActive = account.number === activeNumber;
-          const dim = isHeldOut(account) || needsRelogin(account);
-          const api = isApiAccount(account);
-          const gate = api ? null : binding(account);
-          const reset = !dim && gate ? resetText(gate.window, now) : null;
-          const isNext = phase?.kind === "warning" && phase.to === account.number;
-          return (
-            <div
-              className={`nprow${isActive ? " is-active" : ""}${dim ? " dim" : ""}`}
-              role="listitem"
-              aria-label={describeAccount(account, isActive)}
-              key={account.number}
-            >
-              <span className={`mark${isActive ? " on" : ""}`} />
-              <AccountRing account={account} active={isActive} size={26} />
-              <span className="alias" title={displayName(account)}>{displayName(account)}</span>
-              <PlanBadge usage={account.usage} apiKey={api} />
-              {isHeldOut(account) && <span className="pill">held out</span>}
-              {needsRelogin(account) && <span className="pill danger" title="Re-login required">Re-login</span>}
-              {isStale(account) && (
-                <span className="pill caution" title={`Last reading ${staleAge(account) || "a while"} ago`}>
-                  stale{staleAge(account) ? ` ${staleAge(account)}` : ""}
-                </span>
-              )}
-              {isNext && <span className="pill">next</span>}
-              <span className="rst">
-                {!dim && api && apiSpendShort(account.billing)}
-                {!dim && !api && !gate && <span className="w">no reading</span>}
-                {reset && (
-                  <>
-                    <span className="w">{gate?.label}</span> {reset}
-                  </>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      <div className="notch-pfoot">
-        <span>{footLabel(phase)}</span>
-      </div>
-    </div>
-  );
-}
-
 // ── the panel ────────────────────────────────────────────────────────────────
 
 export default function NotchPanel() {
@@ -534,27 +140,18 @@ export default function NotchPanel() {
     return { scenario: found, sampleShape: sampleShapeFromSearch(window.location.search) };
   }, []);
 
-  // Scenario 10 shows the light theme without touching the real setting.
-  const themed = useMemo<UseSettingsResult>(
-    () =>
-      scenario?.theme && settings.settings
-        ? { ...settings, settings: { ...settings.settings, theme: scenario.theme } }
-        : settings,
-    [scenario, settings],
-  );
-  useTheme(themed);
-
   const snap = useSnapshot();
   const daemon = useDaemonStatus();
 
   const [mode, setModeState] = useState<NotchMode>(scenario?.mode ?? "collapsed");
   const [status, setStatus] = useState<NotchStatus | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [offset, setOffset] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [switchError, setSwitchError] = useState<string | null>(null);
-  const [switchPending, setSwitchPending] = useState(false);
 
+  // What is on screen. It lags behind `mode` while the window grows.
+  const [shown, setShown] = useState(mode);
   const rootRef = useRef<HTMLDivElement>(null);
+  const shownRef = useRef<HTMLDivElement>(null);
   const expandedRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef(mode);
   const insideRef = useRef(false);
@@ -626,34 +223,19 @@ export default function NotchPanel() {
 
   // ── data ──
 
-  const phase: DaemonPhase | undefined = scenario?.phase ?? daemon.status?.phase;
-  const accounts = useMemo(
-    () => snap.snapshot?.environments.flatMap((environment) => environment.accounts) ?? [],
-    [snap.snapshot],
-  );
-  const activeNumber =
-    accounts.find((account) => account.active)?.number ?? snap.snapshot?.activeAccountNumber ?? null;
-  const notConfigured = snap.error instanceof IpcError && snap.error.isNotConfigured;
-  const loading = (scenario?.loading ?? false) || (snap.loading && !snap.snapshot);
-  const empty = !loading && (notConfigured || (snap.snapshot !== null && accounts.length === 0));
-  const failed = !loading && !empty && snap.snapshot === null;
-  const failedMessage = failed ? (snap.error?.message ?? "Can't load accounts.") : null;
-  const warning = phase?.kind === "warning" ? phase : null;
-  const now = useNotchClock(warning !== null, mode === "peek");
-  const secondsLeft = warning ? Math.max(0, Math.ceil((Date.parse(warning.deadline) - now) / 1000)) : null;
+  const data = useNotchData(snap, settings, scenario?.phase ?? daemon.status?.phase, scenario?.loading);
+  const actions = useNotchActions(settings, snap);
+  const { phase } = data;
+  const secondsLeft = useSecondsLeft(phase);
+  const now = useLookClock(mode === "peek");
   const shape: NotchShape = sampleShape ?? status?.shape ?? "curved";
   const maxHeight = useNotchMaxHeight();
-  const rootStyle = useMemo<CSSProperties | undefined>(
-    () => (maxHeight === null ? undefined : ({ "--notch-max-h": `${maxHeight}px` } as CSSProperties)),
-    [maxHeight],
-  );
 
   // ── mode changes ──
 
   const releaseMenuHold = useCallback(() => {
     if (!menuHoldRef.current) return;
     menuHoldRef.current = false;
-    setMenuOpen(false);
     flushLayout();
   }, [flushLayout]);
 
@@ -761,7 +343,6 @@ export default function NotchPanel() {
     blurredInMenuRef.current = false;
     // A hover that was about to open the peek must not do it behind the menu.
     clearPeekTimer();
-    setMenuOpen(true);
     notchShowMenu(x, y).catch(() => {
       // No menu came up, so nothing will end the hold but this: settle it the
       // way the end of a menu does, since the pointer or focus may have moved
@@ -834,6 +415,7 @@ export default function NotchPanel() {
       .then(({ data, live }) => {
         if (!active) return;
         setStatus(data);
+        setOffset(data.offset);
         if (live && !scenario && sizeCalls.current === 0) setMode(data.mode);
       })
       .catch(() => undefined);
@@ -849,6 +431,7 @@ export default function NotchPanel() {
       onNotchStatus((next) => {
         if (!active) return;
         setStatus(next);
+        setOffset(next.offset);
         // A reply to our own resize is not news; anything else is.
         if (sizeCalls.current === 0 && next.mode !== modeRef.current) setMode(next.mode);
       }),
@@ -914,10 +497,55 @@ export default function NotchPanel() {
     [mode, sendSize],
   );
   const { measure } = useSizeToContent(rootRef, {
-    width: WIDTH[mode],
+    width: NOTCH_WIDTH[mode],
     onSize: reportSize,
     minHeight: NOTCH_MIN_HEIGHT,
   });
+
+  // Shrinking shows the small size at once and lets the window follow. Growing waits for the window.
+  const growing = NOTCH_WIDTH[mode] > NOTCH_WIDTH[shown];
+  const visible = growing ? shown : mode;
+  const place = offset ?? 0.5;
+
+  useLayoutEffect(() => {
+    if (!growing) {
+      if (shown !== mode) setShown(mode);
+      return;
+    }
+    const swap = () => {
+      const before = shownRef.current?.getBoundingClientRect();
+      const node = rootRef.current;
+      const height = node?.offsetHeight ?? 0;
+      if (node && before) {
+        // The new size opens from exactly where the old one stood.
+        const extra = Math.max(0, height - before.height);
+        node.style.setProperty("--from-top", `${extra * place}px`);
+        node.style.setProperty("--from-bottom", `${extra * (1 - place)}px`);
+        node.style.setProperty("--from-left", `${Math.max(0, NOTCH_WIDTH[mode] - before.width)}px`);
+      }
+      setShown(mode);
+    };
+    if (!hasBackend()) {
+      swap();
+      return;
+    }
+    const grown = () => {
+      const wanted = Math.min(rootRef.current?.offsetHeight ?? 0, window.screen?.availHeight ?? Infinity);
+      // Half a logical pixel is lost to rounding on scaled displays.
+      return window.innerWidth >= NOTCH_WIDTH[mode] - 2 && window.innerHeight >= wanted - 2;
+    };
+    const onResize = () => {
+      // Before this frame paints: the first frame at the new size has the new content.
+      if (grown()) flushSync(swap);
+    };
+    window.addEventListener("resize", onResize);
+    const late = setTimeout(swap, GROW_TIMEOUT_MS);
+    if (grown()) swap();
+    return () => {
+      window.removeEventListener("resize", onResize);
+      clearTimeout(late);
+    };
+  }, [growing, mode, shown, place]);
 
   /** The backend has ended the drag and saved the position: let the held layout through. */
   const settleLayout = useCallback(() => {
@@ -925,49 +553,24 @@ export default function NotchPanel() {
     flushLayout();
   }, [flushLayout]);
 
-  // A keyboard opens the expanded view: put focus inside it, so Tab starts at the head.
+  // A keyboard opens the full panel: put focus inside it, so Tab starts at its top.
   useEffect(() => {
-    if (mode === "expanded") expandedRef.current?.focus({ preventScroll: true });
-  }, [mode]);
+    if (visible === "expanded") expandedRef.current?.focus({ preventScroll: true });
+  }, [visible]);
 
   // ── actions ──
 
-  const onSwitchNow = useCallback(() => {
-    if (!warning) return;
-    setSwitchError(null);
-    setSwitchPending(true);
-    switchAccount(warning.to)
-      .then(() => snap.refresh())
-      .catch((reason: unknown) => {
-        setSwitchError(reason instanceof Error ? reason.message : "Couldn't switch accounts.");
-      })
-      .finally(() => setSwitchPending(false));
-  }, [warning, snap]);
-
-  const onHold = useCallback(() => {
-    setSwitchError(null);
-    settings.snooze(3600).catch((reason: unknown) => {
-      setSwitchError(reason instanceof Error ? reason.message : "Couldn't pause auto-switch.");
-    });
-  }, [settings]);
-
-  const openMainWindow = useCallback(() => void openMain().catch(() => undefined), []);
   const openAddAccount = useCallback(() => void openMain("home").catch(() => undefined), []);
 
   const onExpandedKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const container = expandedRef.current;
     const target = event.target as HTMLElement;
-    if (!container || (target !== container && !target.closest(".pop-item"))) return;
-    const rows = Array.from(container.querySelectorAll<HTMLElement>(".pop-item:not(:disabled)"));
-    if (rows.length === 0) return;
+    if (!container || target !== container) return;
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".ngo"));
     event.preventDefault();
-    const index = rows.indexOf(target);
-    const next =
-      event.key === "ArrowDown"
-        ? rows[index < 0 ? 0 : Math.min(rows.length - 1, index + 1)]
-        : rows[index < 0 ? rows.length - 1 : Math.max(0, index - 1)];
-    next?.focus();
+    // From here on the list moves the focus itself.
+    rows[event.key === "ArrowDown" ? 0 : rows.length - 1]?.focus();
   };
 
   const grabbed = (isDragging: boolean) => {
@@ -984,86 +587,124 @@ export default function NotchPanel() {
 
   const hover = (event: { target: EventTarget | null }) => pointerEnter(pointerOnGrip(event.target));
 
-  const headProps = {
-    menuOpen,
-    onOpenMain: openMainWindow,
-    onMenu: (anchor?: { x: number; y: number }) => showMenu(anchor?.x, anchor?.y),
-    onCollapse: collapse,
+  const makeRoom = useCallback(
+    (extra: number, then: () => void) => {
+      const node = rootRef.current;
+      const room = Math.min(extra, (maxHeight ?? Infinity) - (node?.offsetHeight ?? 0));
+      if (!node || !hasBackend() || room <= 0) {
+        then();
+        return;
+      }
+      const wanted = node.offsetHeight + room;
+      const finish = () => {
+        window.removeEventListener("resize", onResize);
+        clearTimeout(late);
+        flushSync(then);
+      };
+      const onResize = () => {
+        if (window.innerHeight >= wanted - 2) finish();
+      };
+      const late = setTimeout(finish, GROW_TIMEOUT_MS);
+      window.addEventListener("resize", onResize);
+      // The dock's spacers take up the new room, so the notch itself stays where it is.
+      reportSize({ width: NOTCH_WIDTH.expanded, height: Math.ceil(wanted) });
+    },
+    [maxHeight, reportSize],
+  );
+
+  const view = (size: NotchMode) => {
+    if (size === "collapsed") {
+      return (
+        <Tab
+          accounts={data.accounts}
+          active={data.active}
+          mode={data.mode}
+          countFable={data.countFable}
+          secondsLeft={secondsLeft}
+          needsRepair={phase?.kind === "recoveryRequired"}
+          state={data.state}
+          onExpand={expand}
+          onOpenAdd={openAddAccount}
+        />
+      );
+    }
+    if (size === "peek") {
+      return (
+        <QuickLook
+          data={data}
+          actions={actions}
+          secondsLeft={secondsLeft}
+          now={now}
+          onExpand={expand}
+          onOpenAdd={openAddAccount}
+          onRetry={() => void snap.refresh()}
+          onSignIn={openAddAccount}
+        />
+      );
+    }
+    return (
+      <div className="nfull" ref={expandedRef} tabIndex={-1} onKeyDown={onExpandedKeyDown}>
+        <QuotaView
+          surface="notch"
+          data={data}
+          actions={actions}
+          secondsLeft={secondsLeft}
+          settingsReady={settings.settings !== null}
+          onCommit={measure}
+          onClose={collapse}
+          makeRoom={makeRoom}
+          onRetry={() => void snap.refresh()}
+        />
+      </div>
+    );
   };
+
+  const maxStyle = maxHeight === null ? undefined : ({ "--notch-max-h": `${maxHeight}px` } as CSSProperties);
 
   return (
     <>
-      {!hasBackend() && mode !== "expanded" && (
+      {!hasBackend() && (
         <div className="notch-sample">
           <SampleDataBanner />
         </div>
       )}
-      <div
-        className={`notch${dragging ? " is-dragging" : ""}`}
-        ref={rootRef}
-        data-mode={mode}
-        data-shape={shape}
-        style={rootStyle}
-        onPointerEnter={hover}
-        onPointerOver={hover}
-        onPointerMove={hover}
-        onPointerLeave={pointerLeave}
-        onContextMenu={onContextMenu}
-      >
-        <span className="notch-shoulder is-top" aria-hidden="true" />
-        <div className="notch-shell">
-          {mode === "collapsed" && (
-            <CollapsedView
-              accounts={accounts}
-              activeNumber={activeNumber}
-              phase={phase}
-              secondsLeft={secondsLeft}
-              loading={loading}
-              empty={empty}
-              failed={failed}
-              onExpand={expand}
-              onOpenAdd={openAddAccount}
-            />
-          )}
-          {mode === "peek" && (
-            <PeekView
-              accounts={accounts}
-              activeNumber={activeNumber}
-              phase={phase}
-              secondsLeft={secondsLeft}
-              now={now}
-              loading={loading}
-              empty={empty}
-              failedMessage={failedMessage}
-              switchError={switchError}
-              switchPending={switchPending}
-              onExpand={expand}
-              onOpenAdd={openAddAccount}
-              onRetry={() => void snap.refresh()}
-              onSwitchNow={onSwitchNow}
-              onHold={onHold}
-            />
-          )}
-          {mode === "expanded" && (
-            <div className="notch-exp" ref={expandedRef} tabIndex={-1} onKeyDown={onExpandedKeyDown}>
-              <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
-                <QuotaView
-                  settings={settings}
-                  snap={snap}
-                  daemon={daemon}
-                  onCommit={measure}
-                  header={<NotchHead variant="bar" {...headProps} />}
-                  headActions={<NotchHead variant="inline" {...headProps} />}
-                  renderRing={(account, active, size) => (
-                    <AccountRing account={account} active={active} size={size} />
-                  )}
+      {/* The spacers keep the notch at its own height on screen while the window is still the other size. */}
+      <div className="ndock" style={maxStyle}>
+        <span style={{ flexGrow: place }} />
+        {(growing ? [shown, mode] : [mode]).map((size) => (
+          <div
+            key={size}
+            className={`notch${dragging ? " is-dragging" : ""}${size !== visible ? " is-waiting" : ""}`}
+            ref={(node) => {
+              if (size === mode) rootRef.current = node ?? rootRef.current;
+              if (size === visible) shownRef.current = node ?? shownRef.current;
+            }}
+            data-mode={size}
+            data-shape={shape}
+            aria-hidden={size !== visible || undefined}
+            onPointerEnter={hover}
+            onPointerOver={hover}
+            onPointerMove={hover}
+            onPointerLeave={pointerLeave}
+            onContextMenu={onContextMenu}
+          >
+            <span className="notch-shoulder is-top" aria-hidden="true" />
+            <div className="notch-shell">
+              {view(size)}
+              {size === visible && (
+                <NotchGrip
+                  offset={offset}
+                  onDraggingChange={grabbed}
+                  onOffsetChange={setOffset}
+                  onDragSettled={settleLayout}
                 />
-              </DisplayModeProvider>
+              )}
+              {size !== visible && <div className="ngrip" />}
             </div>
-          )}
-          <NotchGrip offset={status?.offset ?? null} onDraggingChange={grabbed} onDragSettled={settleLayout} />
-        </div>
-        <span className="notch-shoulder is-bottom" aria-hidden="true" />
+            <span className="notch-shoulder is-bottom" aria-hidden="true" />
+          </div>
+        ))}
+        <span style={{ flexGrow: 1 - place }} />
       </div>
     </>
   );

@@ -92,7 +92,13 @@ pub fn account_label(account: &Account, mode: DisplayMode) -> String {
                 DisplayMode::Left => format!("{name} — {:.0}% left", 100.0 - used),
             }
         }
-        None => format!("{name} — no reading yet"),
+        None => match account.usage.as_ref().and_then(|u| u.open_spend.as_ref()) {
+            Some(open) if open.currency == "USD" => {
+                format!("{name} — ${:.2} this month", open.used)
+            }
+            Some(open) => format!("{name} — {:.2} {} this month", open.used, open.currency),
+            None => format!("{name} — no reading yet"),
+        },
     }
 }
 
@@ -211,7 +217,7 @@ pub fn build_menu(
         accounts.push(item);
     }
 
-    let quota = MenuItem::with_id(app, ids::QUOTA, "Show quota panel", true, NO_ACCEL)?;
+    let quota = MenuItem::with_id(app, ids::QUOTA, "Show what's left", true, NO_ACCEL)?;
     let open = MenuItem::with_id(app, ids::OPEN, "Open CC Logins", true, NO_ACCEL)?;
     let quit = MenuItem::with_id(app, ids::QUIT, "Quit", true, NO_ACCEL)?;
     let accounts_end = PredefinedMenuItem::separator(app)?;

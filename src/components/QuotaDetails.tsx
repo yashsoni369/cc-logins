@@ -1,496 +1,305 @@
 /**
- * The quota content shared by the tray popover and the expanded notch: banners
- * for the daemon's phase, the active account with its windows, the other
- * accounts as switch buttons, and the auto-switch footer.
+ * The full panel, shared by the open notch and the tray: what to know now, the
+ * account in use, the others with their switch buttons, and "Switch for me".
  *
- * Usage data is display-only; every automatic-switch label and action comes
- * from the backend's revisioned `DaemonStatus` contract.
- *
- * Two entry points, one view:
- *
- * - `QuotaDetails` (the tray popover) reads the usage snapshot and the daemon
- *   status itself, once. Mounting it is a snapshot request.
- * - `QuotaView` (the expanded notch) is the same markup fed by its caller. The
- *   notch already holds both, and every expansion mounts the content anew, so
- *   reading them again here would be a second subscription and, past the
- *   backend's 20 s cache, a usage request nobody asked for.
- *
- * Either way `settings` comes from the caller: both windows already call
- * `useSettings` for the theme, and a second call would be a second
- * subscription and a second fetch.
+ * - `QuotaDetails` (the tray) reads the snapshot and the switching status itself.
+ * - `QuotaView` (the notch) is the same panel fed by its caller, which already
+ *   holds both. Opening it must not ask for the numbers again.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { Loading } from "@/components/Loading";
-import { RefreshButton } from "@/components/RefreshButton";
-import UsageMeter from "@/components/UsageMeter";
-import PlanBadge from "@/components/PlanBadge";
-import AutoSwitchControl from "@/components/popover/AutoSwitchControl";
-import { predictTarget, projectLimit, weeklyPaceMark } from "@/lib/coverage";
-import { DisplayModeProvider } from "@/lib/displayMode";
-import { useBurnSamples } from "@/lib/useBurnSamples";
-import { IpcError, switchAccount } from "@/lib/api";
-import { formatClock, formatCountdown, useNow } from "@/lib/time";
-import { useDaemonStatus, type UseDaemonStatusResult } from "@/lib/useDaemonStatus";
+import AccountRow from "@/components/notch/AccountRow";
+import Hero from "@/components/notch/Hero";
+import Icon from "@/components/notch/Icon";
+import { noticeFor } from "@/components/notch/notice";
+import PanelMenu, { type MenuItem } from "@/components/notch/PanelMenu";
+import { Drain } from "@/components/notch/QuickLook";
+import { useNotchActions, type NotchActions } from "@/components/notch/useNotchActions";
+import { secondsUntil, useNotchData, type NotchData } from "@/components/notch/useNotchData";
+import WeekPace from "@/components/notch/WeekPace";
+import { openMain, quitApp } from "@/lib/api";
+import { isMismatched, isSignedOut } from "@/lib/notchFace";
+import { useNow } from "@/lib/time";
+import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import type { UseSettingsResult } from "@/lib/useSettings";
-import { useSnapshot, type UseSnapshotResult } from "@/lib/useSnapshot";
-import {
-  accountUtilisation,
-  apiSpendLine,
-  apiSpendShort,
-  bindingWindow,
-  bindingWindows,
-  creditUtilisation,
-  displayName,
-  isApiAccount,
-  isEnterprise,
-  type Account,
-  type Usage,
-  type UsageWindow,
-} from "@/types";
+import { useSnapshot } from "@/lib/useSnapshot";
+import { displayName, type DaemonPhase, type MainView } from "@/types";
 
 export function SampleDataBanner() {
   return (
-    <div className="sample-banner" role="status">
-      Sample data — these are not your real accounts or usage.
+    <div className="nsample" role="status">
+      Sample data. These are not your real accounts.
     </div>
   );
 }
 
-/**
- * "in 4h 21m" for a window's reset, recomputed locally so it stays honest
- * between the backend's ~5-minute polls. Falls back to the backend's own
- * strings when `resetsAt` is missing or unparseable — stale beats blank, the
- * same order `fresh_reset_strings` uses in src-tauri/src/oauth.rs.
- */
-function resetLabel(usage: UsageWindow | undefined, now: number): string {
-  return formatCountdown(usage?.resetsAt, now) ?? usage?.countdown ?? usage?.clock ?? "—";
+/** Ticks each second while a switch counts down. */
+export function useSecondsLeft(phase: DaemonPhase | undefined): number | null {
+  const [now, setNow] = useState(Date.now);
+  const counting = phase?.kind === "warning";
+  useLayoutEffect(() => {
+    if (!counting) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [counting, phase]);
+  return secondsUntil(phase, now);
 }
 
-/**
- * When the window gating a *switch target* frees up, e.g. "3h 38m".
- *
- * A meter alone says an account is at 88% but not whether that clears in twenty
- * minutes or six days, which is exactly the thing you need before choosing to
- * switch. Read from `bindingWindow` so the time describes the same window the
- * meter beside it measures.
- *
- * Null, not a dash, when nothing is known: these rows are switch buttons, and a
- * column of em dashes reads as a broken readout rather than an absent one.
- */
-function bindingReset(usage: Usage | undefined, now: number): string | null {
-  const binding = bindingWindow(usage);
-  if (!binding) return null;
-  return formatCountdown(binding.resetsAt, now) ?? binding.countdown ?? binding.clock ?? null;
-}
-
-/** "5h", "7d" or "spend": the window `bindingReset` describes. */
-function bindingLabel(usage: Usage | undefined): string {
-  const binding = bindingWindow(usage);
-  return bindingWindows(usage).find(([, pct]) => pct === binding?.pct)?.[0] ?? "5h";
-}
-
-interface SwitchErrorState {
-  accountNumber: number;
-  message: string;
-}
+/** Room for one open row, in px. */
+const ROW_OPEN_HEIGHT = 218;
 
 export interface QuotaDetailsProps {
   /** The result of the caller's `useSettings()`. */
   settings: UseSettingsResult;
-  /** Attached to the root element, so the caller can measure it to size its window. */
-  rootRef?: Ref<HTMLDivElement>;
-  /**
-   * Rendered first inside the root: the notch's head. Shown in every state
-   * except the one that has an active account, when `headActions` is given.
-   */
-  header?: ReactNode;
-  /**
-   * The notch's head buttons. When given, an active account's name row carries
-   * them (name, active marker, buttons in one row) and `header` is not shown
-   * above it. The popover passes neither and keeps its own header.
-   */
-  headActions?: ReactNode;
-  /**
-   * Called after every commit of this component. The owner of the window passes
-   * its `useSizeToContent` measure, so a change that only this component's own
-   * state makes still resizes the window at once.
-   */
+  /** Called after every commit, so the window follows the content at once. */
   onCommit?: () => void;
+  onClose: () => void;
+  /** Grow the window by `extra` px first, then run `then`, so nothing is cut off meanwhile. */
+  makeRoom?: (extra: number, then: () => void) => void;
+  /** Browser only: a sample moment's phase and loading state. */
+  sample?: { phase: DaemonPhase; loading: boolean } | null;
 }
 
-export interface QuotaViewProps extends QuotaDetailsProps {
-  snap: UseSnapshotResult;
-  daemon: UseDaemonStatusResult;
-  /**
-   * The notch's rings (v3.1 scenario 03): a 44 px ring beside the active
-   * account's windows, and a 26 px ring in place of every other row's meter and
-   * percentage. The caller draws them, so it owns their accessible label. The
-   * popover gives none and keeps its meters.
-   */
-  renderRing?: (account: Account, active: boolean, size: number) => ReactNode;
-}
-
-/** The tray popover's content: reads the snapshot and the daemon status itself. */
-export default function QuotaDetails(props: QuotaDetailsProps) {
+/** The tray panel: reads the snapshot and the switching status itself. */
+export default function QuotaDetails({ settings, sample, ...rest }: QuotaDetailsProps) {
   const daemon = useDaemonStatus();
   const snap = useSnapshot();
-  return <QuotaView {...props} snap={snap} daemon={daemon} />;
+  const data = useNotchData(snap, settings, sample?.phase ?? daemon.status?.phase, sample?.loading);
+  const actions = useNotchActions(settings, snap);
+  const secondsLeft = useSecondsLeft(data.phase);
+  return (
+    <QuotaView
+      {...rest}
+      surface="tray"
+      data={data}
+      actions={actions}
+      secondsLeft={secondsLeft}
+      settingsReady={settings.settings !== null}
+      onRetry={() => void snap.refresh()}
+    />
+  );
+}
+
+export interface QuotaViewProps extends Omit<QuotaDetailsProps, "settings" | "sample"> {
+  surface: "notch" | "tray";
+  data: NotchData;
+  actions: NotchActions;
+  secondsLeft: number | null;
+  settingsReady: boolean;
+  onRetry: () => void;
 }
 
 export function QuotaView({
-  settings,
-  rootRef,
-  header,
-  headActions,
+  surface,
+  data,
+  actions,
+  secondsLeft,
+  settingsReady,
   onCommit,
-  snap,
-  daemon,
-  renderRing,
+  onClose,
+  onRetry,
+  makeRoom = (_extra, then) => then(),
 }: QuotaViewProps) {
-  const { snapshot, live, loading, error, refresh } = snap;
-
-  const [pendingAccount, setPendingAccount] = useState<number | null>(null);
-  const [switchError, setSwitchError] = useState<SwitchErrorState | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now);
-  // Minute-resolution ticker for the reset countdowns, which must keep running
-  // in every phase — distinct from the 1s `now` below, armed only while warning.
-  const minuteNow = useNow();
-  // This window mounts PopoverPanel alone (src/popover.tsx) with no clock-format
-  // provider, so take the setting from the settings feed rather than context.
-  const clockFormat = settings.settings?.clockFormat ?? "system";
-
-  const phase = daemon.status?.phase;
-  const recoveryBlocked = phase?.kind === "recoveryRequired";
-  useEffect(() => {
-    if (phase?.kind !== "warning") return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [phase]);
-
-  const accounts = useMemo(
-    () => snapshot?.environments.flatMap((environment) => environment.accounts) ?? [],
-    [snapshot],
-  );
-  const activeAccount = accounts.find((account) => account.active) ?? null;
-  // Local history only — for the "runs out at" line. Never a request to Anthropic.
-  const { activeSamples } = useBurnSamples(accounts, snapshot);
-  const warningTarget =
-    phase?.kind === "warning" ? accounts.find((account) => account.number === phase.to) ?? null : null;
+  const now = useNow();
+  const [openRow, setOpenRow] = useState<number | null>(null);
+  const [listHeight, setListHeight] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const { active, face, phase, accounts, next } = data;
 
   // Every commit, before paint and while hidden: the window follows the content.
   useLayoutEffect(() => {
     onCommit?.();
   });
+  useLayoutEffect(() => {
+    if (openRow !== null) document.getElementById(`nrow-${openRow}`)?.parentElement?.scrollIntoView({ block: "nearest" });
+  }, [openRow]);
 
-  const handleSwitch = useCallback(
-    (accountNumber: number) => {
-      setPendingAccount(accountNumber);
-      setSwitchError(null);
-      switchAccount(accountNumber)
-        .then(() => refresh())
-        .catch((reason: unknown) => {
-          const message =
-            reason instanceof IpcError && reason.isBusy
-              ? "Another process is using your accounts right now. Try again in a moment."
-              : reason instanceof IpcError && reason.isReloginRequired
-                ? "This account needs a fresh sign-in before it can be activated."
-              : reason instanceof Error
-                ? reason.message
-                : "Couldn't switch accounts.";
-          setSwitchError({ accountNumber, message });
-        })
-        .finally(() => setPendingAccount(null));
-    },
-    [refresh],
-  );
-
-  const snooze = useCallback(() => {
-    setActionError(null);
-    void settings.snooze(3600).catch((reason: unknown) => {
-      setActionError(reason instanceof Error ? reason.message : "Couldn't pause auto-switch.");
+  const show = (view?: MainView) => {
+    void openMain(view).catch(() => undefined);
+    onClose();
+  };
+  const toggleRow = (number: number) => {
+    if (openRow !== null) {
+      setOpenRow(openRow === number ? null : number);
+      if (openRow === number) setListHeight(null);
+      return;
+    }
+    // Past this height the list scrolls instead of growing, so the window mostly keeps its size.
+    const now = listRef.current?.offsetHeight ?? 0;
+    const height = Math.max(ROW_OPEN_HEIGHT, now);
+    makeRoom(height - now, () => {
+      setListHeight(height);
+      setOpenRow(number);
     });
-  }, [settings.snooze]);
+  };
+  const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>(".ngo") ?? []);
+    const at = rows.findIndex((row) => row.closest(".nacc")?.contains(event.target as Node));
+    if (at < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    rows[Math.max(0, Math.min(rows.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+  };
 
-  const setAutoSwitch = useCallback(
-    (enabled: boolean) => {
-      setActionError(null);
-      void settings.update({ autoSwitchEnabled: enabled }).catch((reason: unknown) => {
-        setActionError(reason instanceof Error ? reason.message : "Couldn't change auto-switch.");
-      });
-    },
-    [settings.update],
-  );
+  const ready = data.state === "ready";
+  const blocked = phase?.kind === "recoveryRequired";
+  const notice = ready ? noticeFor(data, now) : null;
+  const target = ready && phase?.kind === "warning" ? phase.to : null;
+  const others = accounts.filter((account) => account.number !== active?.number);
 
-  const resume = useCallback(() => {
-    setActionError(null);
-    void settings.resume().catch((reason: unknown) => {
-      setActionError(reason instanceof Error ? reason.message : "Couldn't resume auto-switch.");
-    });
-  }, [settings.resume]);
+  const plain = {
+    loading: { title: "Reading your accounts", text: "This takes a few seconds.", label: null, act: onRetry },
+    empty: { title: "No accounts yet", text: "Add your first account in the app.", label: "Add an account", act: () => show("home") },
+    failed: { title: "Can't load your accounts", text: "They are safe. Try again in a moment.", label: "Try again", act: onRetry },
+  };
+  const title = !ready
+    ? plain[data.state as keyof typeof plain].title
+    : target !== null
+      ? `Moving to ${next ? displayName(next) : `account ${target}`} ${secondsLeft ? `in ${secondsLeft}s` : "now"}`
+      : (actions.note ?? notice?.title ?? (active ? (data.mode === "left" ? "What's left" : "What's used") : "No account is in use"));
 
-  if (loading && !snapshot) {
-    return (
-      <div className="pop" ref={rootRef}>
-        {header}
-        <div style={{ padding: "22px 14px" }}><Loading /></div>
-      </div>
+  const items: MenuItem[] = [{ label: "Settings", act: () => show("settings") }];
+  if (ready && data.auto && !blocked) {
+    items.push(
+      phase?.kind === "paused"
+        ? { label: "Start switching again", act: actions.resume }
+        : { label: "Stay here for 1 hour", act: actions.stay },
     );
   }
+  if (surface === "notch") items.push({ label: "Use the tray icon instead", act: actions.hideNotch });
+  items.push({ label: "Quit CC Logins", act: () => void quitApp().catch(() => undefined) });
 
-  const notConfigured = error instanceof IpcError && error.isNotConfigured;
-  if (notConfigured || !snapshot) {
-    return (
-      <div className="pop" ref={rootRef}>
-        {header}
-        <div style={{ padding: "18px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontSize: 13 }}>
-            {notConfigured ? "No accounts yet — open the app to add one." : (error?.message ?? "Can't load accounts.")}
+  const checkLabel = actions.checking ? "Checking" : actions.wait > 0 ? `Check again in ${actions.wait}s` : "Check the numbers now";
+  const runNotice = (does: "open" | "check" | "resume") =>
+    does === "check" ? actions.check() : does === "resume" ? actions.resume() : show("home");
+
+  return (
+    <div className="npanel">
+      <div className="nrow nbar">
+        <b className="cut grow" title={title}>{title}</b>
+        <button
+          type="button"
+          className="nib"
+          aria-label={actions.checking ? "Checking" : "Check the numbers now"}
+          title={checkLabel}
+          disabled={!ready || actions.checking || actions.wait > 0}
+          onClick={actions.check}
+        >
+          <Icon name="refresh" spin={actions.checking} />
+        </button>
+        <button type="button" className="nib" aria-label="Open CC Logins" title="Open CC Logins" onClick={() => show()}>
+          <Icon name="open" />
+        </button>
+        <button type="button" className="nib" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+
+      {surface === "tray" && ready && !data.live && <SampleDataBanner />}
+
+      {target !== null && secondsLeft !== null && (
+        <>
+          <Drain secondsLeft={secondsLeft} total={data.graceSeconds} />
+          <div className="nrow">
+            <button
+              type="button"
+              className="nbtn p"
+              disabled={actions.pending !== null}
+              onClick={() => actions.switchTo(target)}
+            >
+              {actions.pending !== null ? "Switching" : "Switch now"}
+            </button>
+            <button type="button" className="nbtn" onClick={actions.stay}>
+              Stay for 1 hour
+            </button>
           </div>
-          {!notConfigured && (
-            <button type="button" className="btn" onClick={() => void refresh()}>
-              Retry
+        </>
+      )}
+
+      {target === null && notice?.text && (
+        <div className={`nnote${notice.tone ? ` ${notice.tone}` : ""}`}>
+          <div className="grow">
+            <p>{notice.text}</p>
+            {notice.detail && <p className="sub ndetail">{notice.detail}</p>}
+          </div>
+          {notice.action && (
+            <button
+              type="button"
+              className="nbtn"
+              disabled={notice.action.does === "check" && (actions.checking || actions.wait > 0)}
+              onClick={() => notice.action && runNotice(notice.action.does)}
+            >
+              {notice.action.label}
             </button>
           )}
         </div>
-      </div>
-    );
-  }
+      )}
+      {actions.error && <p className="nerr" role="alert">{actions.error}</p>}
+      <span className="sr-only" role="status">{actions.note}</span>
 
-  if (!activeAccount) {
-    return (
-      <div className="pop" ref={rootRef}>
-        {header}
-        <div style={{ padding: "18px 14px", fontSize: 13, color: "var(--muted)" }}>No active account.</div>
-      </div>
-    );
-  }
-
-  const activeUtil = accountUtilisation(activeAccount);
-  const others = accounts.filter((account) => account.number !== activeAccount.number);
-  const fiveHour = activeAccount.usage?.fiveHour;
-  const activeSpend = isEnterprise(activeAccount.usage) ? activeAccount.usage?.spend : undefined;
-  const sevenDay = activeAccount.usage?.sevenDay;
-  const activeApi = isApiAccount(activeAccount);
-  const dimStyle: CSSProperties | undefined = error ? { opacity: 0.55 } : undefined;
-  const urgent = phase?.kind === "warning" || phase?.kind === "switching" || phase?.kind === "exhausted";
-  const secondsLeft =
-    phase?.kind === "warning"
-      ? Math.max(0, Math.ceil((Date.parse(phase.deadline) - now) / 1000))
-      : null;
-
-  const windowRows = (
-    <div className="pop-win">
-      {/* No rate-limit windows exist on an enterprise plan, so the cap it is
-          actually limited by takes their place rather than leaving the
-          block empty. */}
-      {activeApi && (
-        <div className="row" title={apiSpendLine(activeAccount.billing)}>
-          <span className="lab">spend</span>
-          <div style={dimStyle}><UsageMeter pct={creditUtilisation(activeAccount)} /></div>
-          <span className="rst">{apiSpendShort(activeAccount.billing)}</span>
-        </div>
-      )}
-      {activeSpend && (
-        <div className="row">
-          <span className="lab">spend</span>
-          <div style={dimStyle}><UsageMeter pct={activeSpend.pct} /></div>
-          <span className="rst">{resetLabel(activeSpend, minuteNow)}</span>
-        </div>
-      )}
-      {fiveHour && (
-        <div className="row">
-          <span className="lab">5h</span>
-          <div style={dimStyle}><UsageMeter pct={fiveHour.pct} /></div>
-          <span className="rst">{resetLabel(fiveHour, minuteNow)}</span>
-        </div>
-      )}
-      {sevenDay && (
-        <div className="row">
-          <span className="lab">7d</span>
-          <div style={dimStyle}><UsageMeter pct={sevenDay.pct} pace={weeklyPaceMark(activeAccount.usage, minuteNow)} /></div>
-          <span className="rst">{resetLabel(sevenDay, minuteNow)}</span>
-        </div>
-      )}
-    </div>
-  );
-
-  const projection = projectLimit(activeAccount, activeSamples, minuteNow);
-  const bestNext = phase?.kind === "warning" ? null : predictTarget(accounts, settings.settings?.strategy ?? "most-headroom", minuteNow);
-
-  return (
-    <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
-    <div className="pop" ref={rootRef}>
-      {headActions ? null : header}
-      {!live && <SampleDataBanner />}
-
-      {phase?.kind === "warning" && (
-        <div className="banner caution" role="status">
-          <span title={warningTarget ? displayName(warningTarget) : undefined}>
-            Switch planned to {warningTarget ? displayName(warningTarget) : `account ${phase.to}`}
-          </span>
-          <span className="sp" />
-          <span className="num">{secondsLeft === 0 ? "switching now" : `switching in ${secondsLeft}s`}</span>
-        </div>
-      )}
-      {phase?.kind === "switching" && <div className="banner caution">Switching accounts now…</div>}
-      {phase?.kind === "exhausted" && <div className="banner danger">All accounts at their limit</div>}
-      {phase?.kind === "paused" && (
-        <div className="banner caution">
-          Paused until {formatClock(phase.until, clockFormat) ?? "an unknown time"}
-        </div>
-      )}
-      {phase?.kind === "cooldown" && (
-        <div className="banner caution">
-          Cooldown until {formatClock(phase.until, clockFormat) ?? "an unknown time"}
-        </div>
-      )}
-      {phase?.kind === "degraded" && (
-        <div className="banner caution">
-          {phase.reason === "usageUnknown" ? "Usage is currently unknown" : "The latest usage fetch failed"}
-        </div>
-      )}
-      {phase?.kind === "recoveryRequired" && (
-        <div className="banner danger" style={{ display: "block" }}>
-          <b>Recovery required</b>
-          <div style={{ marginTop: 4 }}>{phase.detail}</div>
-        </div>
-      )}
-
-      <div className="pop-head">
-        <div className="who">
-          <span className="mark on" />
-          <span className="alias" title={displayName(activeAccount)}>
-            {displayName(activeAccount)}
-          </span>
-          <PlanBadge usage={activeAccount.usage} apiKey={activeApi} />
-          <span className={`pill ${urgent ? "danger" : "on"}`}>
-            {urgent && activeUtil != null ? `${Math.round(activeUtil)}%` : "active"}
-          </span>
-          {headActions}
-        </div>
-        {renderRing ? (
-          <div className="notch-hgrid">
-            {renderRing(activeAccount, true, 44)}
-            {windowRows}
-          </div>
-        ) : (
-          windowRows
-        )}
-        {projection.at !== null && projection.beforeReset && phase?.kind !== "exhausted" && (
-          <p className="pop-proj num" style={dimStyle}>
-            {projection.at <= minuteNow
-              ? "At its limit now."
-              : `At this pace it hits the limit ~${formatClock(new Date(projection.at).toISOString(), clockFormat, minuteNow) ?? "soon"}`}
-            {projection.resetsAt !== null && projection.at > minuteNow
-              ? `, before it resets ${formatClock(new Date(projection.resetsAt).toISOString(), clockFormat, minuteNow) ?? ""}.`
-              : ""}
-          </p>
-        )}
-        {phase?.kind === "exhausted" && (
-          <p style={{ margin: "12px 0 0", fontSize: 12, color: "var(--muted)" }}>
-            {phase.earliestReset
-              ? `The earliest known reset is ${formatClock(phase.earliestReset, clockFormat) ?? "an unknown time"}.`
-              : "Nothing can be selected automatically until a quota resets."}
-          </p>
-        )}
-      </div>
-
-      <div className="pop-list">
-        {others.map((account) => {
-          const disabled = account.usageStatus === "disabled";
-          const needsRelogin = account.usageStatus === "reloginrequired";
-          const hasForeignCredential = account.usageStatus === "foreigncredential";
-          const unavailable = disabled || needsRelogin || recoveryBlocked;
-          const isNext = phase?.kind === "warning" && phase.to === account.number;
-          const isPending = pendingAccount === account.number;
-          // Suppressed while unavailable: when an account cannot be switched to,
-          // when its quota frees up is not the thing standing in the way.
-          const api = isApiAccount(account);
-          const reset = unavailable ? null : api ? apiSpendShort(account.billing) : bindingReset(account.usage, minuteNow);
-          return (
-            <button
-              key={account.number}
-              type="button"
-              className={`pop-item${unavailable ? " dim" : ""}${isNext ? " next" : ""}`}
-              disabled={unavailable || pendingAccount !== null}
-              onClick={() => handleSwitch(account.number)}
+      {ready ? (
+        <>
+          {active && face && <Hero account={active} face={face} data={data} now={now} />}
+          {active && face && !isSignedOut(active) && !isMismatched(active) && (
+            <WeekPace account={active} face={face} mode={data.mode} now={now} />
+          )}
+          {others.length > 0 && (
+            <div
+              className="nlist"
+              role="list"
+              aria-label="Your other accounts"
+              ref={listRef}
+              style={listHeight === null ? undefined : { height: listHeight, maxHeight: listHeight }}
+              onKeyDown={onListKey}
             >
-              <span className="mark" />
-              {renderRing?.(account, false, 26)}
-              <span className="alias" title={displayName(account)}>{displayName(account)}</span>
-              <PlanBadge usage={account.usage} apiKey={api} />
-              {disabled && <span className="pill">held out</span>}
-              {needsRelogin && <span className="pill danger" title="Re-login required">Re-login</span>}
-              {hasForeignCredential && (
-                <span className="pill danger" title="Credential mismatch">mismatch</span>
-              )}
-              {isNext && <span className="pill">next</span>}
-              {!isNext && bestNext?.number === account.number && !unavailable && <span className="pill best" title="Auto-switch would pick this account next">best</span>}
-              {isPending && <span className="pill">switching…</span>}
-              {!renderRing && (
-                <div className="pop-meter" style={dimStyle}>
-                  <UsageMeter pct={accountUtilisation(account)} />
-                </div>
-              )}
-              <span className="rst">
-                {renderRing && reset && !api ? <span className="w">{bindingLabel(account.usage)} </span> : null}
-                {reset}
-              </span>
-              {!unavailable && <span className="pop-go" aria-hidden="true">Switch</span>}
+              {others.map((account) => (
+                <AccountRow
+                  key={account.number}
+                  account={account}
+                  data={data}
+                  actions={actions}
+                  now={now}
+                  open={openRow === account.number}
+                  blocked={blocked}
+                  onToggle={() => toggleRow(account.number)}
+                  onOpenMain={() => show("home")}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="nplain" role={data.state === "loading" ? "status" : undefined}>
+          <p className="sub">{plain[data.state as keyof typeof plain].text}</p>
+          {plain[data.state as keyof typeof plain].label && (
+            <button type="button" className="nbtn p" onClick={plain[data.state as keyof typeof plain].act}>
+              {plain[data.state as keyof typeof plain].label}
             </button>
-          );
-        })}
-      </div>
-
-      {(switchError || actionError) && (
-        <div style={{ padding: "0 14px 10px", fontSize: 11, color: "var(--danger)" }}>
-          {switchError?.message ?? actionError}
+          )}
         </div>
       )}
 
-      <div className="pop-foot">
-        {phase?.kind === "warning" && warningTarget ? (
+      <div className="nrow nfoot">
+        {ready && (
           <>
+            <b aria-hidden="true">Switch for me</b>
             <button
               type="button"
-              className="btn"
-              disabled={recoveryBlocked || pendingAccount !== null || warningTarget.usageStatus === "reloginrequired"}
-              onClick={() => handleSwitch(warningTarget.number)}
-            >
-              Switch now
-            </button>
-            <button type="button" className="btn ghost" onClick={snooze}>Hold 1h</button>
-          </>
-        ) : phase?.kind === "paused" ? (
-          <button type="button" className="btn" onClick={resume}>Resume</button>
-        ) : (
-          <>
-            <span>{phase?.kind === "disabled" ? "Auto-switch off" : "Auto-switch"}</span>
-            <AutoSwitchControl
-              phase={phase}
-              disabled={recoveryBlocked || settings.settings === null}
-              onEnable={() => setAutoSwitch(true)}
-              onDisable={() => setAutoSwitch(false)}
-              onHold={snooze}
+              className="nsw"
+              role="switch"
+              aria-checked={data.auto}
+              aria-label="Switch for me"
+              disabled={blocked || !settingsReady}
+              onClick={() => actions.setAuto(!data.auto)}
             />
-            <span className="sp" />
-            <RefreshButton compact />
           </>
         )}
+        <span className="grow" />
+        <PanelMenu items={items} />
       </div>
     </div>
-    </DisplayModeProvider>
   );
 }
