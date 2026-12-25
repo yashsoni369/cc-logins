@@ -143,7 +143,7 @@ fn collect_missing(path: &str, original: &Value, actual: &Value, out: &mut Vec<S
 /// The tray renders one number: the worst window. If our idea of "worst"
 /// diverges from the CLI's data, the tray lies.
 #[test]
-fn binding_utilisation_is_the_max_of_every_reported_window() {
+fn binding_utilisation_is_the_max_of_every_window_that_counts() {
     let live = live_or_skip();
     let v = live.unwrap_or_else(fixture);
 
@@ -161,6 +161,11 @@ fn binding_utilisation_is_the_max_of_every_reported_window() {
         }
         if let Some(scoped) = u["scoped"].as_array() {
             for s in scoped {
+                // Fable counts only with "I mostly use Fable", which is off here.
+                let name = s["name"].as_str().unwrap_or_default();
+                if name.to_lowercase().contains("fable") {
+                    continue;
+                }
                 if let Some(p) = s["pct"].as_f64() {
                     expected = Some(expected.map_or(p, |e: f64| e.max(p)));
                 }
