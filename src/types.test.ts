@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  apiSpendLine,
   creditUtilisation,
-  formatUsd,
   type Billing,
   bindingUtilisation,
   bindingWindow,
-  bindingWindows,
   displayName,
-  formatSpend,
   headroom,
   isEnterprise,
   maskEmail,
@@ -142,7 +138,6 @@ describe("enterprise spend cap", () => {
     // Without it the account has no binding utilisation: never switched away
     // from however much of the cap is gone, and no headroom to contribute.
     expect(bindingUtilisation({ spend })).toBe(1.54);
-    expect(bindingWindows({ spend })).toEqual([["spend", 1.54]]);
   });
 
   it("pairs the cap's percentage with the cap's own reset, not another window's", () => {
@@ -171,10 +166,6 @@ describe("enterprise spend cap", () => {
     expect(isEnterprise({ spend, scoped: [{ name: "Opus", pct: 5 }] })).toBe(false);
     expect(isEnterprise({ fiveHour: { pct: 10 } })).toBe(false);
     expect(isEnterprise(undefined)).toBe(false);
-  });
-
-  it("states the cap the way the web UI does", () => {
-    expect(formatSpend(spend)).toBe("$3.08 of $200.00");
   });
 });
 
@@ -208,13 +199,5 @@ describe("API-key account money helpers", () => {
       ),
     ).toBe(75);
     expect(creditUtilisation(api(billing({ monthlyLimitUsd: 10, monthToDateUsd: 30 })))).toBe(100);
-  });
-
-  it("marks an estimate and adds the limit and balance when known", () => {
-    expect(apiSpendLine(undefined)).toBe("pay as you go");
-    expect(apiSpendLine(billing())).toBe(`${formatUsd(14.41)} this month`);
-    expect(apiSpendLine(billing({ source: "estimate", monthlyLimitUsd: 50, balanceLeftUsd: 185.59 }))).toBe(
-      `≈ ${formatUsd(14.41)} of ${formatUsd(50)} this month · ${formatUsd(185.59)} left`,
-    );
   });
 });

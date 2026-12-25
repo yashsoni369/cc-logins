@@ -19,14 +19,11 @@
  */
 
 import type {
-  Account,
   AccountDialogStatus,
   ClaudeBinaryStatus,
   DaemonStatus,
   DataLocations,
   DayStat,
-  Environment,
-  HistorySummary,
   MainView,
   NotchMode,
   NotchStatus,
@@ -192,14 +189,6 @@ export interface Sourced<T> {
 // ─── readers ─────────────────────────────────────────────────────────────────
 // Safe to call on a timer. These never mutate credential state.
 
-/** Accounts without usage. Fast and offline — paints the first frame. */
-export async function getAccounts(): Promise<Sourced<Account[]>> {
-  if (!hasBackend()) {
-    return { data: mockSnapshot.environments.flatMap((e) => e.accounts), live: false };
-  }
-  return { data: await call<Account[]>("accounts"), live: true };
-}
-
 /**
  * Accounts plus freshly-fetched usage and detected environments.
  *
@@ -245,19 +234,6 @@ export interface RefreshResult {
  */
 export async function refreshSnapshot(): Promise<RefreshResult> {
   return call<RefreshResult>("refresh_snapshot");
-}
-
-/**
- * Detected credential realms.
- *
- * Never starts a stopped WSL distro — a stopped one comes back `asleep` with
- * no filesystem access performed, because touching a `\\wsl$` path boots the VM.
- */
-export async function getEnvironments(): Promise<Sourced<Environment[]>> {
-  if (!hasBackend()) {
-    return { data: mockSnapshot.environments, live: false };
-  }
-  return { data: await call<Environment[]>("environments"), live: true };
 }
 
 // ─── events ──────────────────────────────────────────────────────────────
@@ -646,22 +622,6 @@ function mockSamples(accountKey: string, hours: number): Sample[] {
   });
 }
 
-/** Headline figures backing the History screen's stat row. `null` when there is no history yet. */
-export async function historySummary(days?: number): Promise<Sourced<HistorySummary | null>> {
-  if (!hasBackend()) {
-    const range = mockHistoryRanges.find((r) => r.id === rangeIdForDays(days ?? 30));
-    const data = range
-      ? {
-          weeklyAveragePct: range.stats.weeklyAveragePct,
-          timesAt100Pct: range.stats.limitsHit,
-          busiestWeekday: range.stats.busiestDay,
-        }
-      : null;
-    return { data, live: false };
-  }
-  return { data: await call<HistorySummary | null>("history_summary", { days }), live: true };
-}
-
 /**
  * Per-day min/max/avg for one account, keyed by `stableKey(account)`. Empty
  * when that account has no recorded history yet — a normal state for a
@@ -693,18 +653,6 @@ export async function historySamples(accountKey: string, hours?: number): Promis
     return { data: index === -1 ? [] : mockSamples(accountKey, hours ?? 24), live: false };
   }
   return { data: await call<Sample[]>("history_samples", { accountKey, hours }), live: true };
-}
-
-/**
- * Whether the history subsystem is actually up this session. The backend
- * still runs without it (a corrupt or unwritable database must not stop the
- * app from starting), so this can be `false` even with a real backend
- * present — the History screen must be able to say "no history yet" plainly
- * rather than render an empty chart that reads as zero usage.
- */
-export async function historyAvailable(): Promise<Sourced<boolean>> {
-  if (!hasBackend()) return { data: false, live: false };
-  return { data: await call<boolean>("history_available"), live: true };
 }
 
 // ─── settings ────────────────────────────────────────────────────────────

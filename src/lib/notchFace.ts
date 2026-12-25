@@ -5,7 +5,7 @@
  * Unknown is `null` all the way through and is drawn as a dash, never as 0.
  */
 
-import { formatClock, formatDayClock, type ClockFormat } from "@/lib/time";
+import { formatClock, type ClockFormat } from "@/lib/time";
 import { isStale } from "@/lib/limits";
 import { refillTime } from "@/lib/words";
 import { displayName, isApiAccount, type Account, type UsageWindow } from "@/types";
@@ -203,15 +203,6 @@ export function refillText(window: UsageWindow | null, clock: ClockFormat, now: 
   if (window.clock) return window.clock;
   if (window.countdown) return `in ${window.countdown}`;
   return window.pct === 0 ? "Starts when you use it" : null;
-}
-
-/** A coming instant the way people plan by it: a time today, else a day. Null when past or unknown. */
-export function instantText(iso: string | undefined, clock: ClockFormat, now: number): string | null {
-  const at = iso ? Date.parse(iso) : Number.NaN;
-  if (!Number.isFinite(at) || at <= now) return null;
-  if (at - now < 20 * 3_600_000) return formatDayClock(iso, clock, now);
-  const options: Intl.DateTimeFormatOptions = at - now < 6.5 * DAY_MS ? { weekday: "long" } : { month: "short", day: "numeric" };
-  return new Intl.DateTimeFormat(undefined, options).format(new Date(at));
 }
 
 /** A day, never a time: when a month's dollars start again. */

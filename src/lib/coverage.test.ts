@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { coveragePlan, moveInOrder, predictTarget, projectLimit, weeklyPaceMark } from "@/lib/coverage";
+import { coveragePlan, moveInOrder, predictTarget, weeklyPaceMark } from "@/lib/coverage";
 import type { Account, Sample } from "@/types";
 
 const NOW = Date.parse("2026-07-20T12:00:00Z");
@@ -75,26 +75,6 @@ describe("moveInOrder", () => {
   it("leaves the order alone at either end", () => {
     expect(moveInOrder(list, 1, -1)).toEqual([1, 2, 3]);
     expect(moveInOrder(list, 3, 1)).toEqual([1, 2, 3]);
-  });
-});
-
-describe("projectLimit", () => {
-  const active = account(1, { active: true, usage: { fiveHour: { pct: 60, resetsAt: new Date(NOW + 3 * H).toISOString() } } });
-
-  it("projects when the limit lands at the recent burn rate", () => {
-    // 40% -> 60% over two hours = 10%/h, so 100% is four hours away.
-    const p = projectLimit(active, samples([[2, 40], [0, 60]]), NOW);
-    expect(p.at).toBe(NOW + 4 * H);
-    expect(p.beforeReset).toBe(false); // the window resets after 3h
-  });
-
-  it("says unknown, never 'forever', when usage is flat", () => {
-    expect(projectLimit(active, samples([[2, 60], [0, 60]]), NOW).at).toBeNull();
-  });
-
-  it("does not project an enterprise spend cap", () => {
-    const ent = account(1, { active: true, usage: { spend: { pct: 50, used: 100, limit: 200, currency: "USD" } } });
-    expect(projectLimit(ent, samples([[2, 40], [0, 50]]), NOW).at).toBeNull();
   });
 });
 

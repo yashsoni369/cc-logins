@@ -1,25 +1,13 @@
 /**
  * Forward-looking readouts for Home, Settings and the popover: which account
- * auto-switch would pick next, when the account in use is projected to hit a
- * limit, and where the week should be by now.
+ * auto-switch would pick next, and where the week should be by now.
  *
  * Everything here is a *prediction* and every caller labels it as one. The
  * backend's daemon phase stays the authority on what auto-switch is actually
  * doing; nothing in this module triggers or schedules anything.
  */
 
-import { accountBurn } from "@/lib/runway";
-import {
-  bindingUtilisation,
-  bindingWindow,
-  headroom,
-  isApiAccount,
-  isEnterprise,
-  isOutOfCredit,
-  type Account,
-  type Sample,
-  type Settings,
-} from "@/types";
+import { headroom, isApiAccount, isOutOfCredit, type Account, type Settings } from "@/types";
 
 export type Strategy = Settings["strategy"];
 
@@ -100,38 +88,6 @@ export function moveInOrder(accounts: Account[], number: number, direction: -1 |
   ids[j] = number;
   ids[i] = swapped;
   return ids;
-}
-
-export interface Projection {
-  /** Epoch ms the limiting window is projected to reach the target %, or null when unknowable. */
-  at: number | null;
-  /** Epoch ms that window resets, when known. */
-  resetsAt: number | null;
-  /** True when the projection lands before the reset — it will actually cut you off. */
-  beforeReset: boolean;
-}
-
-/**
- * When the account's limiting window reaches `atPct` at its recent burn rate.
- *
- * Reuses `accountBurn` so this and the pooled runway can never disagree on
- * the rate. Flat, falling or unmeasured usage is unknown — never "lasts
- * forever" — and a monthly spend cap is out of scope for an hourly
- * projection, exactly as in `pooledRunway`.
- */
-export function projectLimit(account: Account, samples: Sample[], now: number, atPct = 100): Projection {
-  const binding = bindingWindow(account.usage);
-  const resetMs = binding?.resetsAt ? Date.parse(binding.resetsAt) : Number.NaN;
-  const resetsAt = Number.isFinite(resetMs) ? resetMs : null;
-  const unknown: Projection = { at: null, resetsAt, beforeReset: false };
-  if (isEnterprise(account.usage)) return unknown;
-  const util = bindingUtilisation(account.usage);
-  if (util === null) return unknown;
-  if (util >= atPct) return { at: now, resetsAt, beforeReset: resetsAt === null || now < resetsAt };
-  const { pctPerHour } = accountBurn(samples, now);
-  if (pctPerHour === null || !(pctPerHour > 0)) return unknown;
-  const at = now + ((atPct - util) / pctPerHour) * 3_600_000;
-  return { at, resetsAt, beforeReset: resetsAt === null || at < resetsAt };
 }
 
 /**

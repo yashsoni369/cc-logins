@@ -235,21 +235,6 @@ function limitingSpend(u: Usage): SpendWindow | undefined {
   return u.fiveHour || u.sevenDay || u.unread?.length ? undefined : u.spend;
 }
 
-/** Every window that gates this account, as `[label, pct]`. */
-export function bindingWindows(u: Usage | undefined): Array<[string, number]> {
-  if (!u) return [];
-  const out: Array<[string, number]> = [];
-  if (u.fiveHour) out.push(["5h", u.fiveHour.pct]);
-  if (u.sevenDay) out.push(["7d", u.sevenDay.pct]);
-  for (const s of limitingScoped(u)) out.push([s.name, s.pct]);
-  // Mirrors Account::binding_windows in src-tauri/src/model.rs. An enterprise
-  // account has nothing else, so omitting it made the account unmeasurable
-  // rather than simply limited by something different.
-  const spend = limitingSpend(u);
-  if (spend) out.push(["spend", spend.pct]);
-  return out;
-}
-
 /**
  * The window that gates this account — the highest-utilised of them.
  *
@@ -320,34 +305,6 @@ export function isOutOfCredit(account: Account): boolean {
   return overLimit || noBalance;
 }
 
-/** "≈ $14.41 of $50.00 this month · $185.59 left", the one-line money summary. */
-export function apiSpendLine(billing: Billing | undefined): string {
-  if (!billing) return "pay as you go";
-  const approx = billing.source === "estimate" ? "≈ " : "";
-  const spent = formatUsd(billing.monthToDateUsd);
-  const month =
-    billing.monthlyLimitUsd != null
-      ? `${approx}${spent} of ${formatUsd(billing.monthlyLimitUsd)} this month`
-      : `${approx}${spent} this month`;
-  return billing.balanceLeftUsd != null ? `${month} · ${formatUsd(billing.balanceLeftUsd)} left` : month;
-}
-
-/** "$14.41/mo", for narrow cells. */
-export function apiSpendShort(billing: Billing | undefined): string {
-  return billing ? `${formatUsd(billing.monthToDateUsd)}/mo` : "API";
-}
-
-/** "$14" or "$1K", for a ring that has no percentage to show. */
-export function ringUsd(value: number, currency = "USD"): string {
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency,
-    currencyDisplay: "narrowSymbol",
-    notation: "compact",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
 /** Remaining percentage before the account hits a limit. */
 export function headroom(u: Usage | undefined): number | null {
   const b = bindingUtilisation(u);
@@ -387,13 +344,6 @@ export function isEnterprise(usage: Usage | undefined): boolean {
   return !usage.fiveHour && !usage.sevenDay && !usage.unread?.length && (usage.scoped?.length ?? 0) === 0;
 }
 
-/** "$3.08 of $200.00" — the cap in the words the web UI uses. */
-export function formatSpend(spend: SpendWindow): string {
-  const money = (v: number) =>
-    new Intl.NumberFormat(undefined, { style: "currency", currency: spend.currency || "USD" }).format(v);
-  return `${money(spend.used)} of ${money(spend.limit)}`;
-}
-
 export type QuotaState = "ok" | "caution" | "danger";
 
 /** Thresholds match the auto-switch defaults and the tray rasteriser. */
@@ -402,48 +352,6 @@ export function quotaState(pct: number | null | undefined): QuotaState {
   if (pct >= 90) return "danger";
   if (pct >= 75) return "caution";
   return "ok";
-}
-
-export type PaceState = "ok" | "caution" | "danger";
-
-/**
- * Ratio of actual to expected 7-day utilisation ("1.1×"), or null when the
- * window is missing an expectation to compare against.
- */
-export function paceRatio(sevenDay: SevenDayWindow | undefined): number | null {
-  if (!sevenDay || sevenDay.expectedPct == null || sevenDay.expectedPct === 0) return null;
-  return sevenDay.pct / sevenDay.expectedPct;
-}
-
-/**
- * Colour state for the pace column. The usage API's `aheadOfPace` and
- * `willLastToReset` are authoritative — they come from the server, not our
- * arithmetic — so they drive the colour whenever present. The derived ratio
- * is only used to grade severity when no flag is available at all; a
- * disagreement between our ratio and the server's flag must never win.
- */
-export function paceState(sevenDay: SevenDayWindow | undefined, ratio: number | null): PaceState {
-  const ahead = sevenDay?.aheadOfPace;
-  if (ahead === false) return "ok";
-  if (ahead === true) {
-    return sevenDay?.willLastToReset === false ? "danger" : "caution";
-  }
-  // No authoritative flag on this window — fall back to the ratio, and only
-  // colour when it is genuinely off-pace.
-  if (ratio == null) return "ok";
-  if (ratio >= 2.0) return "danger";
-  if (ratio >= 1.5) return "caution";
-  return "ok";
-}
-
-/** Format a measurement age the way the staleness badge reads it. */
-export function ageLabel(seconds: number | undefined): string | null {
-  if (seconds == null) return null;
-  if (seconds < 30) return null; // current enough to say nothing
-  if (seconds < 90) return "1m old";
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m old`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h old`;
-  return `${Math.round(seconds / 86400)}d old`;
 }
 
 /** Mask an email for display. People screenshot this app. */
