@@ -213,8 +213,10 @@ th { color: var(--mute); font-weight: 560; }
 td.r, th.r { text-align: right; }
 
 select {
-  appearance: none; background: var(--soft); border: 0; border-radius: 9px; padding: 6px 28px 6px 11px; font-weight: 620; cursor: pointer;
+  appearance: none; background: var(--soft); border: 0; border-radius: 9px; padding: 6px 28px 6px 11px; max-width: 170px; text-overflow: ellipsis; font-weight: 620; cursor: pointer;
 }
+select:hover { background: var(--line); }
+option { background: var(--panel); color: var(--ink); }
 .pick { position: relative; display: inline-flex; align-items: center; margin-left: 4px; }
 .pick svg { position: absolute; right: 9px; pointer-events: none; }
 .detail { margin: 10px 0 18px; padding: 16px 18px 6px; border-radius: 16px; background: var(--panel); }
