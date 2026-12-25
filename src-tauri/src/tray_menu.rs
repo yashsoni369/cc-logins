@@ -76,17 +76,29 @@ pub fn account_label(account: &Account, mode: DisplayMode) -> String {
     // `&` marks a mnemonic in native menu text; `&&` is a literal ampersand.
     let name = account.display_name().replace('&', "&&");
     if account.usage_status == UsageStatus::ReloginRequired {
-        return format!("{name} — sign in again");
+        return format!("{name}, sign in again");
+    }
+    if account.is_pay_as_you_go() {
+        return match &account.billing {
+            Some(billing) => format!("{name}, ${:.2} this month", billing.month_to_date_usd),
+            None => format!("{name}, paid per use"),
+        };
     }
     match account.binding_utilisation() {
         Some(used) => {
             let used = used.clamp(0.0, 100.0);
             match mode {
-                DisplayMode::Used => format!("{name} — {used:.0}%"),
-                DisplayMode::Left => format!("{name} — {:.0}% left", 100.0 - used),
+                DisplayMode::Used => format!("{name}, {used:.0}% used"),
+                DisplayMode::Left => format!("{name}, {:.0}% left", 100.0 - used),
             }
         }
-        None => format!("{name} — no reading yet"),
+        None => match account.usage.as_ref().and_then(|u| u.open_spend.as_ref()) {
+            Some(open) if open.currency == "USD" => {
+                format!("{name}, ${:.2} this month", open.used)
+            }
+            Some(open) => format!("{name}, {:.2} {} this month", open.used, open.currency),
+            None => format!("{name}, no usage data yet"),
+        },
     }
 }
 
@@ -205,7 +217,7 @@ pub fn build_menu(
         accounts.push(item);
     }
 
-    let quota = MenuItem::with_id(app, ids::QUOTA, "Show quota panel", true, NO_ACCEL)?;
+    let quota = MenuItem::with_id(app, ids::QUOTA, "Show what's left", true, NO_ACCEL)?;
     let open = MenuItem::with_id(app, ids::OPEN, "Open CC Logins", true, NO_ACCEL)?;
     let quit = MenuItem::with_id(app, ids::QUIT, "Quit", true, NO_ACCEL)?;
     let accounts_end = PredefinedMenuItem::separator(app)?;
@@ -395,8 +407,8 @@ mod tests {
         let mut work = account(1, Some(72.0));
         work.alias = Some("Work".to_string());
 
-        assert_eq!(account_label(&work, DisplayMode::Used), "Work — 72%");
-        assert_eq!(account_label(&work, DisplayMode::Left), "Work — 28% left");
+        assert_eq!(account_label(&work, DisplayMode::Used), "Work, 72% used");
+        assert_eq!(account_label(&work, DisplayMode::Left), "Work, 28% left");
     }
 
     #[test]
@@ -404,7 +416,7 @@ mod tests {
         let unread = account(2, None);
         assert_eq!(
             account_label(&unread, DisplayMode::Used),
-            "u•••@example.com — no reading yet"
+            "u•••@example.com, no usage data yet"
         );
 
         let mut expired = account(3, Some(10.0));
@@ -417,8 +429,8 @@ mod tests {
         let mut team = account(4, Some(130.0));
         team.alias = Some("R&D".to_string());
 
-        assert_eq!(account_label(&team, DisplayMode::Used), "R&&D — 100%");
-        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D — 0% left");
+        assert_eq!(account_label(&team, DisplayMode::Used), "R&&D, 100% used");
+        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D, 0% left");
     }
 
     #[test]
@@ -445,7 +457,7 @@ mod tests {
             structure(&rows),
             vec![(2, true, false), (1, false, false), (3, false, true)]
         );
-        assert_eq!(rows[0].label, "u•••@example.com — 50%");
+        assert_eq!(rows[0].label, "u•••@example.com, 50% used");
     }
 
     #[test]

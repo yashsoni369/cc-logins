@@ -40,6 +40,8 @@ function snapshot(revision: number, threshold = 90): SettingsSnapshot {
       theme: "system",
       clockFormat: "system",
       claudeBinaryPath: null,
+      notchEnabled: true,
+      notchOffset: null,
     },
   };
 }

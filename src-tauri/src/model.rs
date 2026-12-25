@@ -12,7 +12,17 @@
 //! Forward-compatibility rule inherited from that contract: unknown fields are
 //! ignored, never rejected, so a newer producer cannot break an older consumer.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
+
+/// The "I mostly use Fable" setting, kept in step by `SettingsStore`. Here
+/// because every limit decision starts from [`Account::binding_windows`].
+static COUNT_FABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_count_fable(on: bool) {
+    COUNT_FABLE.store(on, Ordering::Relaxed);
+}
 
 /// One rate-limit window.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -72,6 +82,17 @@ pub struct SpendWindow {
     pub clock: Option<String>,
 }
 
+/// Dollars spent on an account with no limit. Never a percentage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenSpend {
+    /// Major currency units spent this month, e.g. 3.08.
+    pub used: f64,
+    pub currency: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub resets_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -85,6 +106,34 @@ pub struct Usage {
     /// Present on enterprise accounts, which have no rate-limit windows at all.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub spend: Option<SpendWindow>,
+    /// Spend with no limit set. Sent instead of `spend`, never beside it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub open_spend: Option<OpenSpend>,
+    /// `"fiveHour"` / `"sevenDay"` when the server sent that window without a
+    /// number. Unknown, never zero.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub unread: Option<Vec<String>>,
+}
+
+impl Usage {
+    /// Per-model windows that count as a limit. Fable's counts only with the
+    /// "I mostly use Fable" setting; it is still sent and shown either way.
+    pub fn limiting_scoped(&self) -> impl Iterator<Item = &UsageWindow> {
+        let count_fable = COUNT_FABLE.load(Ordering::Relaxed);
+        self.scoped.iter().flatten().filter(move |window| {
+            let name = window.name.as_deref().unwrap_or_default();
+            count_fable || !name.to_lowercase().contains("fable")
+        })
+    }
+
+    /// The money cap, when it is what limits the account: only without plan
+    /// limits. Used-up credits on a plan leave the plan's own room untouched.
+    pub fn limiting_spend(&self) -> Option<&SpendWindow> {
+        let has_plan = self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.unread.as_ref().is_some_and(|names| !names.is_empty());
+        self.spend.as_ref().filter(|_| !has_plan)
+    }
 }
 
 /// Why an account cannot currently be used or measured.
@@ -114,6 +163,9 @@ pub enum UsageStatus {
     Unavailable,
     /// The CLI reported an error state for this account.
     Error,
+    /// A Console API key: billed per request, so there is no quota to measure.
+    #[serde(rename = "payAsYouGo")]
+    PayAsYouGo,
     /// Never successfully measured, or a status this build does not know.
     #[default]
     Unknown,
@@ -130,11 +182,98 @@ impl<'de> Deserialize<'de> for UsageStatus {
             "disabled" => Self::Disabled,
             "unavailable" => Self::Unavailable,
             "error" => Self::Error,
+            "payasyougo" => Self::PayAsYouGo,
             // Forward-compatible: a status added upstream must never cost us
             // the whole account.
             _ => Self::Unknown,
         })
     }
+}
+
+/// What an account bills against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountKind {
+    /// A Claude subscription: 5-hour and weekly quota windows.
+    #[default]
+    Subscription,
+    /// A Console API key: pay as you go from API credits.
+    ApiKey,
+}
+
+/// Where an API account's dollar figures came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BillingSource {
+    /// The organisation's cost report, read with an Admin key. Matches the
+    /// Console's own spend figure.
+    AdminApi,
+    /// Claude Code's local transcripts priced per model, counting only the
+    /// time this account was in use here.
+    Estimate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailySpend {
+    /// UTC calendar day, `YYYY-MM-DD`.
+    pub day: String,
+    pub usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSpend {
+    pub model: String,
+    pub usd: f64,
+}
+
+/// What an API-key account has spent, and against what.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Billing {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub source: Option<BillingSource>,
+    /// Spend since 00:00 UTC on the first of this month.
+    pub month_to_date_usd: f64,
+    pub today_usd: f64,
+    pub last7d_usd: f64,
+    /// Up to the last 31 UTC days, oldest first.
+    pub daily: Vec<DailySpend>,
+    /// This month, largest first.
+    pub by_model: Vec<ModelSpend>,
+    /// When the monthly figure starts over: 00:00 UTC on the first.
+    pub resets_at: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error: Option<String>,
+    pub has_admin_key: bool,
+    /// Last four characters of the Admin key, for recognising it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub admin_key_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub monthly_limit_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub prepaid_balance_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub balance_set_at: Option<String>,
+    /// The prepaid balance less everything spent since it was entered.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub balance_left_usd: Option<f64>,
+    /// For an estimate: when this account was first seen in use here. Spend
+    /// before that is not in the figures.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub estimated_since: Option<String>,
+}
+
+/// The money limits a user entered for an API account, kept in its registry
+/// record next to its alias.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BillingLimits {
+    pub monthly_limit_usd: Option<f64>,
+    pub prepaid_balance_usd: Option<f64>,
+    pub balance_set_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -164,6 +303,24 @@ pub struct Account {
     /// integer type. Caught by the fixture test against a live capture.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub usage_age_seconds: Option<f64>,
+    /// Claude refused the last usage check (HTTP 429); the login is fine.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub checks_refused: bool,
+    #[serde(default)]
+    pub kind: AccountKind,
+    /// Present on API-key accounts only.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub billing: Option<Billing>,
+    /// Backend-only: read from the registry, surfaced through `billing`.
+    #[serde(skip)]
+    pub billing_limits: BillingLimits,
+    /// When the sign-in itself ends, ISO time. Absent means unknown, never
+    /// expired.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub login_expires_at: Option<String>,
+    /// The colour the user picked, 1..=5.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub colour: Option<u8>,
 }
 
 impl Account {
@@ -194,6 +351,12 @@ impl Account {
         }
     }
 
+    /// Key for this account's refresh lock, dead-login record and cached usage.
+    /// Unlike [`Self::stable_key`], two people in one organisation differ.
+    pub fn refresh_key(&self) -> String {
+        crate::oauth_refresh::refresh_key(&self.email, &self.stable_key())
+    }
+
     /// Preferred display name. People screenshot this app, so an alias always
     /// wins over an email.
     pub fn display_name(&self) -> String {
@@ -215,14 +378,14 @@ impl Account {
         if let Some(w) = &u.seven_day {
             out.push(("7d".to_string(), w.pct));
         }
-        for s in u.scoped.iter().flatten() {
+        for s in u.limiting_scoped() {
             out.push((s.name.clone().unwrap_or_else(|| "model".into()), s.pct));
         }
         // An enterprise account has no rate-limit windows, so without this it
         // has no binding utilisation at all: unmeasurable, never switched away
         // from however much of the cap is gone, and contributing nothing to
         // pooled capacity. The cap is the limit on those accounts.
-        if let Some(s) = &u.spend {
+        if let Some(s) = u.limiting_spend() {
             out.push(("spend".to_string(), s.pct));
         }
         out
@@ -255,6 +418,63 @@ impl Account {
                 self.usage_status,
                 UsageStatus::Disabled | UsageStatus::ReloginRequired
             )
+    }
+
+    /// Billed in dollars with no limit set: nothing to run out of, which is not
+    /// the same as an unknown reading.
+    pub fn has_no_limit(&self) -> bool {
+        self.headroom().is_none()
+            && self.usage.as_ref().is_some_and(|usage| {
+                usage.open_spend.is_some() && usage.unread.as_ref().is_none_or(Vec::is_empty)
+            })
+    }
+
+    /// A Console API key, billed per request rather than against quota.
+    pub fn is_pay_as_you_go(&self) -> bool {
+        self.kind == AccountKind::ApiKey
+    }
+
+    /// Whether a known money limit is already used up: the monthly limit, or
+    /// the prepaid balance. Unknown limits never count as used up.
+    pub fn is_out_of_credit(&self) -> bool {
+        let Some(billing) = &self.billing else {
+            return false;
+        };
+        let over_limit = billing
+            .monthly_limit_usd
+            .is_some_and(|limit| billing.month_to_date_usd >= limit);
+        let no_balance = billing.balance_left_usd.is_some_and(|left| left <= 0.0);
+        over_limit || no_balance
+    }
+
+    /// How much of a known money limit is used, 0..=100: the monthly limit,
+    /// or else the prepaid balance. `None` when neither is set.
+    pub fn credit_utilisation(&self) -> Option<f64> {
+        let billing = self.billing.as_ref()?;
+        let monthly = billing
+            .monthly_limit_usd
+            .filter(|limit| *limit > 0.0)
+            .map(|limit| billing.month_to_date_usd / limit * 100.0);
+        let balance = billing
+            .prepaid_balance_usd
+            .zip(billing.balance_left_usd)
+            .filter(|(balance, _)| *balance > 0.0)
+            .map(|(balance, left)| (balance - left) / balance * 100.0);
+        monthly
+            .into_iter()
+            .chain(balance)
+            .reduce(f64::max)
+            .map(|pct| pct.clamp(0.0, 100.0))
+    }
+
+    /// Eligible as the last-resort automatic target: an API account that is
+    /// not held out of rotation and still has credit. See
+    /// [`crate::switcher::pick_target`] for when it is used.
+    pub fn is_fallback_target(&self) -> bool {
+        !self.active
+            && self.is_pay_as_you_go()
+            && self.usage_status == UsageStatus::PayAsYouGo
+            && !self.is_out_of_credit()
     }
 
     /// Eligible for unattended activation. Automatic selection is
@@ -370,6 +590,8 @@ mod tests {
             email: "alpha@example.com".into(),
             usage: Some(Usage {
                 spend: None,
+                open_spend: None,
+                unread: None,
                 five_hour: Some(win(pcts.0)),
                 seven_day: Some(win(pcts.1)),
                 scoped: Some(
@@ -397,8 +619,17 @@ mod tests {
 
     #[test]
     fn a_maxed_model_binds_even_with_general_headroom() {
-        let a = acct((10.0, 20.0), &[100.0]);
+        let mut a = acct((10.0, 20.0), &[100.0]);
+        let scoped = a.usage.as_mut().unwrap().scoped.as_mut().unwrap();
+        scoped[0].name = Some("Opus".into());
         assert_eq!(a.binding_utilisation(), Some(100.0));
+    }
+
+    #[test]
+    fn a_maxed_fable_does_not_bind_unless_the_setting_counts_it() {
+        // Off is the default; the setting itself is process-wide, so not toggled here.
+        let a = acct((10.0, 20.0), &[100.0]);
+        assert_eq!(a.binding_utilisation(), Some(20.0));
     }
 
     #[test]

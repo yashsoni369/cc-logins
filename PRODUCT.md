@@ -21,7 +21,8 @@ separate logins.
 
 ## Product Purpose
 
-An always-present tray application that shows which Claude account is active, how much 5-hour and
+An always-present application, whose primary surface is a notch on the screen edge (the tray icon is the
+fallback), that shows which Claude account is active, how much 5-hour and
 7-day quota each account has left, and switches between them — manually in one click, or
 automatically before a limit lands. It also keeps a local history of usage so burn rate is visible
 over days and weeks, which no existing tool offers.
@@ -60,7 +61,9 @@ of data — stale numbers are labelled stale.
 near-black instrument face. Color appears only as an account approaches a limit. A screen with no
 color on it means nothing needs the user; any color at all means look.
 
-**Glanceable before readable.** The primary surface is a tray icon a few pixels wide. Every design
+**Glanceable before readable.** The primary surface is the notch: a narrow column of rings on the
+screen edge, collapsed at rest. The tray icon, a few pixels wide, is the fallback when the notch is
+off, unsupported (Linux on Wayland) or not visible. Every design
 decision is tested against "can this be understood in under a second, from the corner of the eye."
 Detail is available on demand, never required.
 

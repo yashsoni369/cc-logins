@@ -4,7 +4,7 @@
 
 # CC Logins
 
-**Quota visibility and account switching for Claude Code**
+**See what's left on every Claude account, and switch in time**
 
 by [Yash Soni](https://github.com/yashsoni369), founder of
 [Apex36 Technologies](https://apex36tech.com/?utm_source=cc-logins)
@@ -17,14 +17,13 @@ by [Yash Soni](https://github.com/yashsoni369), founder of
 
 </div>
 
-![The Dashboard: pooled runway across every account, a utilisation line per account over the last
-seven days, and a timeline of when each account's 5-hour window
-resets.](docs/screenshots/dashboard.png)
+![Home: how long you are covered, the account in use with 39% of its 5-hour limit left, and every
+other account with what is left and when it resets.](docs/screenshots/home.png)
 
-A tray application for developers who hold more than one Claude subscription and run Claude Code
-all day. It shows which account is active and how much 5-hour and 7-day quota each account has
-left, and switches between them — one click, or automatically before a limit lands. Windows,
-macOS, and Linux.
+A small app for people who have more than one Claude account and use Claude Code all day. It shows
+which account is in use, how much of each limit is left and exactly when it resets. Switch with one
+click, or let it switch for you before a limit is reached. It lives in a small widget on the right
+edge of the screen, or as an icon near the clock. Windows, macOS and Linux.
 
 This project is young; expect rough edges, and see
 [Before you install this](#before-you-install-this-what-it-does-with-your-tokens) for what it does
@@ -32,24 +31,38 @@ with your credentials.
 
 ## Before you install this: what it does with your tokens
 
-This app reads `~/.claude/.credentials.json` — the same file Claude Code itself uses — refreshes
-OAuth tokens when they're near expiry, polls Anthropic's usage endpoint to compute quota, and
-writes that same credentials file when you switch accounts, so the *official* Claude Code binary
+This app reads `~/.claude/.credentials.json` — the same file Claude Code itself uses — renews
+sign-ins before they run out, asks Anthropic how much of each limit is used, and writes that same credentials file when you switch accounts, so the *official* Claude Code binary
 picks up the new identity on its next request.
 
 What it does **not** do:
 
-- It does not proxy, relay, or intercept model traffic. There is no server. Every inference
-  request still goes straight from Claude Code to Anthropic, unmodified.
+- It does not proxy, relay, or intercept model traffic. There is no server. Every request Claude
+  Code makes still goes straight from Claude Code to Anthropic, unmodified.
 - It does not export tokens to a UI, a file you can copy elsewhere, or anywhere off your machine.
   There is no cloud sync.
-- It never shows or sends token material anywhere other than the Anthropic OAuth endpoints and
+- It never shows or sends token material anywhere other than Anthropic's own API endpoints and
   your own disk.
 - It sends no telemetry and reports no usage. The only other host it can contact is GitHub, to
   ask whether a newer release exists. That request carries nothing but the current version.
-  It runs once about half a minute after launch and then daily, and **Settings → Check for
-  updates automatically** turns it off — the manual check in About keeps working either way.
+  It runs once about half a minute after launch and then daily, and **Settings → This computer → Look
+  for updates** turns it off — the manual check in About keeps working either way.
   Nothing installs without you asking.
+
+**One setting it adds to Claude Code.** With **Settings → This computer → Keep open chats going
+after a switch** on (the default), the app adds one entry,
+`env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"`, to Claude Code's own `settings.json`
+(`~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names). Since Claude Code 2.1.333 a running
+session stops with that prompt when a switch changes the login; Claude Code 2.1.337 and later read the
+entry and carry on instead, and it takes effect for sessions started after it is applied. The file is
+edited in place, never written over: every other byte survives (key order, line endings, indent,
+numbers, even repeated entries), a value you set yourself is never changed, and a file that isn't valid
+JSON, or has a shape the app doesn't edit, is left alone and reported in Settings. Turning the setting off
+removes only what the app added, which it records in its own data folder, and says so if it couldn't
+finish. Claude Code takes no lock on its settings file, so a save of its own in the few milliseconds
+between the app's last check and its replacement of the file could be overwritten; the app checks again
+right before, and keeps the change you made if the file moved. **Continuing a session under another
+account shares its conversation history with that account.**
 
 This distinction matters because Anthropic's terms treat it as the line between what's allowed and
 what isn't. They accept per-profile switching between real, individually-authenticated accounts
@@ -59,27 +72,48 @@ once. Running several accounts you legitimately hold is not itself a violation; 
 limits through token sharing or relaying is. This app only ever does the former: it moves
 credentials on your own machine, into the same binary you'd otherwise run by hand.
 
-### The one request it makes with your token
+### What it asks Anthropic with your sign-in
 
 Read the paragraph above alongside this one. In **February 2026** Anthropic updated its
 documentation to say that OAuth tokens from Free, Pro and Max plans are for use with Claude Code
 and claude.ai only, and deployed server-side blocking against third-party clients that route model
-requests through them. That enforcement targets tools which *spend your subscription* — external
+requests through them. That enforcement targets tools which *spend your subscription*: external
 harnesses that send prompts using your login.
 
-This app sends no prompts. It does make one API call with your token: a read of Anthropic's usage
-endpoint, to know how much quota each account has left. That is the entire network surface, and
-it is the reason the app can tell you anything at all.
+This app never sends your work anywhere. These are all the calls it makes to Anthropic:
+
+- **How much is used**, from the usage endpoint, for every account you signed in to normally.
+- **Renewing a sign-in**, and reading which account a sign-in belongs to.
+- **A one-word test message, for token accounts only.** The usage endpoint refuses accounts added
+  with a token from `claude setup-token`. For those, each check sends the word "hi" to the
+  smallest Claude model, asks for a single token back, and reads the limits from the reply's
+  headers. It uses a tiny part of that account's allowance, and it **is** a model request made
+  with your token, written the way Claude Code writes one. If you don't want that, sign in to the
+  account normally instead of adding a token.
 
 Two things follow, and both are deliberate:
 
-- It identifies itself honestly. The `User-Agent` is `cc-logins/<version>` — never Claude Code's.
-  The usage endpoint is more generous to the first-party client, and presenting as one would be
-  circumventing the blocking above, with the consequences landing on your account rather than on
-  this project. The app lives inside the limit it is given instead.
+- The `User-Agent` on every call is `cc-logins/<version>`, never Claude Code's. The usage endpoint
+  is more generous to the first-party client; the app lives inside the limit it is given instead.
 - It stays well under that limit. Requests are paced to roughly twenty an hour against a measured
   cap of about thirty, the budget is remembered across restarts so relaunching cannot spend it
   twice, and a rate-limit response backs the app off rather than retrying into it.
+
+**API-key accounts** (a Console key, billed from API credits) have no plan limits, so the app never
+polls the usage endpoint with their key. It shows their spend in dollars instead, from one of two
+places:
+
+- By default, an estimate from Claude Code's own logs on your machine (model and token counts
+  per reply, priced per model), counted only for the time that account was in use. Nothing is
+  sent anywhere.
+- If you choose to add an **Admin key** to that account, the app reads your organisation's
+  `cost_report` with it every 30 minutes — the same daily figures the Console's billing page
+  shows. That key is stored encrypted like your logins and used for nothing else. Anthropic has
+  no public endpoint for the remaining credit balance, so you enter that yourself.
+
+When every subscription is at its limit, auto-switch can fall back to an API-key account, and it
+moves back as soon as a subscription resets. Pause the account if you'd rather it never spends
+credits on its own.
 
 That's a description of what the app does, not a legal opinion — read Anthropic's terms yourself
 if you're deciding whether multi-account use fits your situation. This project takes no position
@@ -98,7 +132,7 @@ links always point at the newest build:
 | Debian / Ubuntu | [`CC-Logins-linux-amd64.deb`](https://github.com/yashsoni369/cc-logins/releases/latest/download/CC-Logins-linux-amd64.deb) |
 
 Windows installs per-user, so it never asks for administrator rights. On Linux the `.deb` pulls in
-`libayatana-appindicator3-1` for the tray; the `.AppImage` needs `chmod +x` and nothing else.
+`libayatana-appindicator3-1` for the icon near the clock; the `.AppImage` needs `chmod +x` and nothing else.
 
 Prefer to build it yourself? See [Building from source](#building-from-source).
 
@@ -154,58 +188,98 @@ running before trusting it with your tokens.** Building from source remains the 
   database, so you can see how fast an account is climbing toward its limit over days and weeks,
   not just its current percentage. Nothing else in this space tracks history at all — it's the
   main reason to run this instead of a one-shot CLI command.
+- **Sign-ins that last.** A sign-in is renewed before it runs out, and the renewed one is saved
+  before anything else happens. The sign-in handling follows
+  [claude-swap](https://github.com/realiti4/claude-swap), rewritten in Rust.
 - **WSL-aware.** On Windows, Claude Code running natively and Claude Code running inside a WSL
-  distro keep completely separate logins. This app detects both and presents them as separate
-  environments to switch between, rather than silently only seeing one.
+  distro keep completely separate logins. This app finds both and lists them under
+  Settings → Advanced, rather than silently only seeing one.
 
-## Screenshots
+## The widget
 
-Account names and organisations are masked in these — the app itself masks addresses on screen for
-the same reason, since people screenshot it.
+![The widget in its three sizes: the small tab with rings, the quick look, and the full panel with a
+Switch button on every account.](docs/screenshots/widget.png)
 
-![The tray popover: the active account's 5-hour and 7-day bars, every other account with its
-utilisation and reset countdown, and a switch one click
-away.](docs/screenshots/tray.png)
+A small tab on the right edge of your main screen. It has three sizes:
 
-The popover is the surface most of the time — one glance from the corner of the eye, one click to
-move. The window is for when you want detail.
+- **The tab**: rings for the account in use, with the number that matters most under them. The
+  outer ring is the 5-hour limit, then the week, then Fable if your plan has it. The small bars
+  below are your other accounts.
+- **Quick look**: rest the pointer on the tab. It shows each limit with what is left and when it
+  resets. Resting on it never switches anything. When auto-switch is about to move, it opens by
+  itself with a countdown and a **Switch now** button.
+- **The full panel**: click it. Every account, with a **Switch** button, the auto-switch toggle and
+  a refresh button. **Esc**, the close button or clicking elsewhere folds it back.
 
-<details>
-<summary><b>More screenshots</b> — accounts, per-account history, settings</summary>
+Drag the short line at the bottom to move the widget up or down; with the keyboard, use the arrow
+keys, Page Up/Down, Home and End. On Linux it is a plain square panel rather than a curved one.
 
-### Accounts
+Right-click the widget for **Open CC Logins**, **Settings**, **Use the icon near the clock** and
+**Quit**. You can also quit from **Settings → About → Quit CC Logins** or from Search
+(Ctrl/Cmd+K). Closing the main window does not quit the app.
 
-Every login in one table: 5-hour and 7-day utilisation, when each window resets, and a switch
-button on the ones that are not current. The `E` badge marks an enterprise account, which is
-limited by a monthly spend cap instead of rate-limit windows.
+### The icon near the clock
 
-![The Accounts screen listing four logins with utilisation bars, reset countdowns and switch
-buttons.](docs/screenshots/accounts.png)
+![The panel behind the icon near the clock, with the same accounts and Switch
+buttons.](docs/screenshots/popover.png)
 
-Any row expands in place for the exact reset instants, the organisation it belongs to, and
-per-model weekly windows.
+Turn off **Settings → On your screen → Widget on the screen edge** and CC Logins becomes an icon near
+the clock (in the menu bar on macOS). The icon is a small version of the rings: the outer one is the
+5-hour limit, the inner one the week. It turns amber, then red, as a limit gets close, and a dot
+appears in the middle. Click it for the same panel.
 
-![An expanded account row showing organisation, 5-hour and 7-day reset times, when it was last
-measured, and per-model weekly windows.](docs/screenshots/accounts-expanded.png)
+While the widget is showing, the icon is hidden. It comes back by itself when the widget can't be
+shown:
 
-### Per-account history
+- **Linux on a Wayland session** has no widget, so the icon is used. (On X11 the widget is used.)
+- **The widget isn't visible**, for example after a monitor change. The app checks about every 30
+  seconds, and after two failed checks in a row it goes back to the icon.
+- **The widget's page stops answering** for 90 seconds, or takes more than about five seconds to
+  start.
 
-Opening an account on the Dashboard plots its 5-hour and 7-day windows apart, rather than
-collapsing both into one daily average — quota is spent in 5-hour windows, so an average hides
-every spike.
+On macOS, while the widget is showing, the Dock icon is shown only while the main window is open.
 
-![An account opened on the Dashboard, showing the 5-hour and 7-day windows charted separately and
-a daily min/max range.](docs/screenshots/account-detail.png)
+### If you can't find it
+
+- **Start CC Logins again.** The running copy opens its main window, where **Settings → On your
+  screen** turns the widget on or off.
+- **Last resort**, if the app won't show a window at all: quit it, open `settings.json` in the
+  settings folder (see [Where your data lives](#where-your-data-lives)), set `"notchEnabled": false`,
+  and start the app again. The icon near the clock is back.
+
+There is no global keyboard shortcut for the widget, so keyboard-only use goes through the main
+window.
+
+## Screens
+
+Every name and number in these pictures is made up.
+
+### Home
+
+The first picture on this page. The line at the top says how long you are covered. The strip below
+shows which account carries you when. The big card is the account in use; the others are next to it,
+each with what is left, the reset time and a **Switch** button.
+
+### Usage
+
+How much each account was used over 24 hours, 7 days, 30 days or everything recorded, and the
+times of day you use Claude most.
+
+![Usage: one line per account for the last 7 days, and a grid of the busiest times of
+day.](docs/screenshots/usage.png)
+
+Click an account to see each of its limits on its own line, or beside another account.
+
+![One account in detail, with its 5-hour, week and Fable lines, compared with a second
+account.](docs/screenshots/compare.png)
 
 ### Settings
 
-Everything auto-switch does, adjustable — threshold, strategy, and how long a warning runs before
-it fires. Auto-switch is off until you turn it on.
+Auto-switch is one sentence you can change: at what percent used to switch, which account to pick,
+and how long to warn you first.
 
-![The Settings screen with theme, time format, usage-check cadence, auto-switch threshold,
-strategy and grace period.](docs/screenshots/settings.png)
-
-</details>
+![Settings: "When Studio reaches 90%, switch to your least used account, with a 1-minute
+warning."](docs/screenshots/settings.png)
 
 ## Safe defaults
 
@@ -213,12 +287,11 @@ strategy and grace period.](docs/screenshots/settings.png)
   but it will not move your credentials until you turn auto-switch on yourself. Software that
   starts relocating auth tokens before being asked isn't trustworthy, so the default is to do
   nothing.
-- **A 60-second grace period before an armed automatic switch fires.** When auto-switch is on and
-  a threshold is crossed, the backend publishes the chosen target and exact deadline. The popover
-  renders that authoritative countdown rather than trying to recreate the decision from quota
-  percentages. **Hold 1h** is persisted, so it remains paused across popover closes and app
-  restarts. Silently swapping credentials out from under a task in progress is worse than the rate
-  limit it's trying to avoid.
+- **A one-minute warning before an automatic switch.** When the account in use passes the percent you
+  set, the widget, the panel and Home show a countdown with the account it will move to. **Stay for 1
+  hour** stops it, and that choice survives closing the app. You can change the warning to 5 minutes or
+  none. Swapping accounts in the middle of a task without asking is worse than the limit it's trying
+  to avoid.
 - **A stopped WSL distro is never woken by a background poll.** Touching a WSL distro's files over
   the `\\wsl$` path silently boots its VM, even for something as innocuous as checking whether a
   file exists. This app only ever calls `wsl.exe`'s list commands from its polling loop, which are
@@ -228,11 +301,10 @@ strategy and grace period.](docs/screenshots/settings.png)
 
 ## How often it checks usage
 
-Anthropic's usage endpoint allows only about 30 reads per hour per account, so the polling cadence
-is fixed rather than configurable: roughly every 5 minutes, tightening automatically as an account
-approaches its limit and backing off after a rate limit. A **Refresh** button on the Accounts
-screen and in the tray popover fetches on demand, itself rate-limited so it can't outpace the
-background poller.
+Anthropic's usage endpoint allows only about 30 reads per hour per account, so how often
+the app checks is fixed: about every 5 minutes, sooner when an account is nearly empty, and less often
+after Claude refuses a check. The refresh button on Home and in the panel checks at once, within the
+same limit. When a check is refused, the last numbers stay on screen with their age.
 
 ## Troubleshooting
 
@@ -247,8 +319,8 @@ The app now falls back to the documented install locations when `PATH` comes up 
 `~/.local/bin` (the native installer), `~/.claude/local` (the legacy local install), the common
 npm/pnpm/bun/volta global bins, and `/opt/homebrew/bin` or `/usr/local/bin` for a Homebrew cask.
 
-If your `claude` lives somewhere else entirely, set its full path under **Settings → Claude
-binary** — the field validates the path as soon as you commit it and shows which binary the app
+If your `claude` lives somewhere else entirely, set its full path under **Settings →
+Advanced → Where Claude Code is** — the field validates the path as soon as you commit it and shows which binary the app
 resolved. (`~` is expanded, so `~/.local/bin/claude` works as typed.)
 
 The **`CC_LOGINS_CLAUDE_BIN`** environment variable does the same thing per launch and takes
@@ -267,6 +339,7 @@ either; the fallback, the Settings field, and the environment variable work iden
 | Account vault | `%APPDATA%\cc-logins\accounts` (Windows) · `~/Library/Application Support/cc-logins/accounts` (macOS) · `~/.local/share/cc-logins/accounts` (Linux) |
 | Settings and usage history | the same `cc-logins` directory |
 | Log file | `%APPDATA%\cc-logins\app.log` · `~/Library/Application Support/cc-logins/app.log` · `~/.local/share/cc-logins/app.log` |
+| Record of what the app added to Claude Code's `settings.json` | `account-dialog.json` in the same `cc-logins` directory |
 
 Switches are journaled across the active credential, global config, and account sequence. If the
 process terminates between those writes, startup restores a noncommitted switch or verifies a

@@ -41,10 +41,45 @@ pub const OAUTH_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub const OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub const PROFILE_URL: &str = "https://api.anthropic.com/api/oauth/profile";
+const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+/// The cheapest current model, asked for one word; see [`fetch_usage_for`].
+const PROBE_MODEL: &str = "claude-haiku-5-5";
 
 /// Identifies this app to Anthropic on every OAuth, usage and profile call.
 /// Tracks the crate version so a request can be traced to the build that made it.
 const USER_AGENT: &str = concat!("cc-logins/", env!("CARGO_PKG_VERSION"));
+
+/// How long to wait for an idle account's new login. Generous: a reply that
+/// arrives after we gave up costs the account its login.
+pub const IDLE_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(debug_assertions)]
+static CHECK_SERVER_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+/// Send every login request to a fake server on this machine. Debug builds
+/// only, for throwaway check programs: it does not exist in a release build.
+#[cfg(debug_assertions)]
+pub fn use_local_server_for_checks(port: u16) {
+    let _ = CHECK_SERVER_PORT.set(port);
+}
+
+fn endpoint(url: &'static str) -> String {
+    #[cfg(debug_assertions)]
+    if let Some(port) = CHECK_SERVER_PORT.get() {
+        let path = url.splitn(4, '/').nth(3).unwrap_or_default();
+        return format!("http://127.0.0.1:{port}/{path}");
+    }
+    url.to_string()
+}
+
+/// The client for every request that carries a login. It never follows a
+/// redirect, so a login can only ever reach the address it was meant for.
+fn login_client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
 
 // ---------------------------------------------------------------------------
 // Credential parsing (pure)
@@ -95,6 +130,42 @@ pub fn credential_fingerprint(credentials: &str) -> Option<String> {
     Some(format!("sha256-full:{}", sha256_hex(credentials)))
 }
 
+/// First 12 characters of the fingerprint: enough to follow one login through
+/// the log, useless for anything else.
+pub fn short_fingerprint(credentials: &str) -> String {
+    let fingerprint = credential_fingerprint(credentials).unwrap_or_default();
+    let hash = fingerprint.rsplit(':').next().unwrap_or_default();
+    hash.chars().take(12).collect()
+}
+
+/// `(account, organisation)` ids Claude Code keeps inside the login itself.
+/// `None` for an id that is absent or empty.
+pub fn login_ids(credentials: &str) -> (Option<String>, Option<String>) {
+    let Some(oauth) = extract_oauth_data(credentials) else {
+        return (None, None);
+    };
+    let id = |key: &str| {
+        oauth
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    (id("accountUuid"), id("organizationUuid"))
+}
+
+/// When the login itself runs out (`refreshTokenExpiresAt`), as an ISO time.
+/// `None` means unknown, never expired.
+pub fn login_expires_at(credentials: &str) -> Option<String> {
+    let ms = extract_oauth_data(credentials)?
+        .get("refreshTokenExpiresAt")?
+        .as_f64()
+        .filter(|ms| ms.is_finite() && *ms > 0.0)?;
+    DateTime::<Utc>::from_timestamp_millis(ms as i64)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -104,7 +175,8 @@ fn sha256_hex(input: &str) -> String {
 /// Return whether an OAuth token is expired or about to expire (5-minute
 /// buffer, requirement 9). `None` (no `expiresAt`, or not numeric in the
 /// source JSON) is treated as "not expired" — matching Python's
-/// `isinstance(expires_at, (int, float))` guard.
+/// `isinstance(expires_at, (int, float))` guard. Zero or less is unknown too:
+/// it is written beside logins that still work.
 pub fn is_oauth_token_expired(expires_at: Option<f64>) -> bool {
     is_oauth_token_expired_at(expires_at, Utc::now().timestamp_millis() as f64)
 }
@@ -113,8 +185,8 @@ pub fn is_oauth_token_expired(expires_at: Option<f64>) -> bool {
 /// that already have an authoritative clock reading.
 pub fn is_oauth_token_expired_at(expires_at: Option<f64>, now_ms: f64) -> bool {
     let expires_at = match expires_at {
-        Some(v) => v,
-        None => return false,
+        Some(v) if v > 0.0 => v,
+        _ => return false,
     };
     now_ms + OAUTH_EXPIRY_BUFFER_MS as f64 >= expires_at
 }
@@ -132,8 +204,8 @@ pub fn build_token_status(credentials: &str) -> Option<String> {
     let refresh_str = if has_refresh_token { "yes" } else { "no" };
 
     let expires_at = match oauth.get("expiresAt").and_then(|v| v.as_f64()) {
-        Some(v) => v,
-        None => {
+        Some(v) if v > 0.0 => v,
+        _ => {
             return Some(format!(
                 "oauth: unknown expiry, refresh token {}",
                 refresh_str
@@ -279,6 +351,26 @@ pub struct SpendEntry {
     pub clock: Option<String>,
 }
 
+/// Spend on an account that has no limit set. Money only: there is no percent,
+/// so it never takes part in limit logic.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OpenSpend {
+    /// Major currency units spent, scaled from the API's minor units.
+    pub used: f64,
+    pub currency: String,
+    pub resets_at: Option<String>,
+}
+
+/// The API sends no percent while nothing is spent yet, so work it out from
+/// the money. `None` when the limit is zero.
+fn spend_percent(sent: Option<&Value>, used: f64, limit: f64) -> Option<f64> {
+    match sent.filter(|v| !v.is_null()) {
+        Some(pct) => as_finite_f64(pct),
+        None if limit > 0.0 => Some(used / limit * 100.0),
+        None => None,
+    }
+}
+
 /// Start of the next calendar month, UTC, as an RFC-3339 instant.
 ///
 /// The usage response carries no reset time for a spend cap — `daily` and
@@ -337,7 +429,7 @@ fn build_spend_from_spend_object(spend: &Value, now: DateTime<Utc>) -> Option<Sp
 
     let (used, used_currency) = money_amount(spend.get("used")?)?;
     let (limit, limit_currency) = money_amount(spend.get("limit")?)?;
-    let pct = as_finite_f64(spend.get("percent")?)?;
+    let pct = spend_percent(spend.get("percent"), used, limit)?;
 
     let resets_at = next_month_start_utc(now);
     let (countdown, clock) = match resets_at.as_deref() {
@@ -365,6 +457,37 @@ fn build_spend_from_spend_object(spend: &Value, now: DateTime<Utc>) -> Option<Sp
     })
 }
 
+/// Spend with no limit set, from the `spend` object or, failing that, from
+/// `extra_usage` (where a null `monthly_limit` means unlimited).
+fn build_open_spend(data: &Value, now: DateTime<Utc>) -> Option<OpenSpend> {
+    let is_on = |v: &Value, key: &str| v.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let no_limit = |v: &Value, key: &str| v.get(key).is_none_or(Value::is_null);
+
+    let from_spend = || {
+        let spend = data.get("spend")?;
+        if !is_on(spend, "enabled") || !no_limit(spend, "limit") {
+            return None;
+        }
+        money_amount(spend.get("used")?)
+    };
+    let from_extra_usage = || {
+        let extra = data.get("extra_usage")?;
+        if !is_on(extra, "is_enabled") || !no_limit(extra, "monthly_limit") {
+            return None;
+        }
+        let used = as_finite_f64(extra.get("used_credits")?)? / 100.0;
+        let currency = extra.get("currency").and_then(Value::as_str);
+        Some((used, currency.map(str::to_string)))
+    };
+
+    let (used, currency) = from_spend().or_else(from_extra_usage)?;
+    Some(OpenSpend {
+        used,
+        currency: currency.unwrap_or_else(|| "USD".into()),
+        resets_at: next_month_start_utc(now),
+    })
+}
+
 /// One per-model weekly window from the newer `limits[]` array (requirement 5).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ScopedWindow {
@@ -383,6 +506,10 @@ pub struct UsageResult {
     pub seven_day: Option<Window>,
     pub spend: Option<SpendEntry>,
     pub scoped: Vec<ScopedWindow>,
+    /// Spend with no limit. Never set together with `spend`.
+    pub open_spend: Option<OpenSpend>,
+    /// Windows the API sent without a number: `"fiveHour"` / `"sevenDay"`.
+    pub unread: Vec<String>,
 }
 
 /// Error normalising a raw usage-API response.
@@ -431,6 +558,11 @@ fn as_finite_f64(v: &Value) -> Option<f64> {
     }
 }
 
+/// The window is there but the API has no number for it.
+fn has_null_utilization(v: &Value) -> bool {
+    v.get("utilization").is_some_and(Value::is_null)
+}
+
 /// `five_hour` / `seven_day` → [`Window`]. A missing/non-numeric `utilization`
 /// fails the whole normalisation, matching the Python source's unguarded
 /// `h5["utilization"]` indexing (an uncaught `KeyError` there propagates all
@@ -467,8 +599,9 @@ fn parse_window(v: &Value) -> Result<Window, NormalizeError> {
 }
 
 /// `extra_usage` → [`SpendEntry`] (requirement 6). `used_credits`,
-/// `monthly_limit`, and `utilization` are all nullable: if any is null,
-/// missing, or non-numeric, the whole spend entry is skipped — silently,
+/// `monthly_limit`, and `utilization` are all nullable: a null `utilization`
+/// is worked out from the other two; if either of those is null, missing, or
+/// non-numeric, the whole spend entry is skipped — silently,
 /// same as the Python source's `except (TypeError, ValueError)` — while the
 /// caller keeps whatever `five_hour` / `seven_day` / `scoped` data it already
 /// built. A malformed `resets_at` on the spend entry *itself* is caught here
@@ -477,17 +610,10 @@ fn parse_window(v: &Value) -> Result<Window, NormalizeError> {
 fn build_spend_entry(eu: &Value) -> Option<SpendEntry> {
     let used_credits = eu.get("used_credits").filter(|v| !v.is_null());
     let monthly_limit = eu.get("monthly_limit").filter(|v| !v.is_null());
-    let utilization = eu.get("utilization").filter(|v| !v.is_null());
 
-    let (used_credits, monthly_limit, utilization) =
-        match (used_credits, monthly_limit, utilization) {
-            (Some(a), Some(b), Some(c)) => (a, b, c),
-            _ => return None,
-        };
-
-    let used_credits = as_finite_f64(used_credits)?;
-    let monthly_limit = as_finite_f64(monthly_limit)?;
-    let utilization = as_finite_f64(utilization)?;
+    let used_credits = as_finite_f64(used_credits?)?;
+    let monthly_limit = as_finite_f64(monthly_limit?)?;
+    let utilization = spend_percent(eu.get("utilization"), used_credits, monthly_limit)?;
 
     let currency = eu
         .get("currency")
@@ -545,15 +671,20 @@ pub fn normalize_usage_response(data: &Value) -> Result<Option<UsageResult>, Nor
     let mut seven_day = None;
     let mut spend = None;
     let mut scoped = Vec::new();
+    let mut unread = Vec::new();
 
     if let Some(h5) = data.get("five_hour") {
-        if truthy(h5) {
+        if has_null_utilization(h5) {
+            unread.push("fiveHour".to_string());
+        } else if truthy(h5) {
             five_hour = Some(parse_window(h5)?);
         }
     }
 
     if let Some(d7) = data.get("seven_day") {
-        if truthy(d7) {
+        if has_null_utilization(d7) {
+            unread.push("sevenDay".to_string());
+        } else if truthy(d7) {
             seven_day = Some(parse_window(d7)?);
         }
     }
@@ -579,6 +710,11 @@ pub fn normalize_usage_response(data: &Value) -> Result<Option<UsageResult>, Nor
             }
         }
     }
+
+    let open_spend = match spend {
+        Some(_) => None,
+        None => build_open_spend(data, Utc::now()),
+    };
 
     if let Some(Value::Array(limits)) = data.get("limits") {
         for lim in limits {
@@ -619,14 +755,20 @@ pub fn normalize_usage_response(data: &Value) -> Result<Option<UsageResult>, Nor
         }
     }
 
-    let has_any =
-        five_hour.is_some() || seven_day.is_some() || spend.is_some() || !scoped.is_empty();
+    let has_any = five_hour.is_some()
+        || seven_day.is_some()
+        || spend.is_some()
+        || open_spend.is_some()
+        || !scoped.is_empty()
+        || !unread.is_empty();
     if has_any {
         Ok(Some(UsageResult {
             five_hour,
             seven_day,
             spend,
             scoped,
+            open_spend,
+            unread,
         }))
     } else {
         Ok(None)
@@ -701,6 +843,37 @@ pub trait OAuthNetwork: Send + Sync {
         &'a self,
         access_token: &'a str,
     ) -> OAuthFuture<'a, Result<Value, UsageFetchError>>;
+
+    /// The same numbers for a setup token, which the usage endpoint refuses.
+    fn probe_usage<'a>(
+        &'a self,
+        _access_token: &'a str,
+    ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
+        Box::pin(async { Err(UsageFetchError::BadResponse) })
+    }
+}
+
+/// Whether this is a `claude setup-token` login. Console keys are stored the
+/// same way but are billed per request, so they never count as one.
+pub fn is_setup_token(credentials: &str) -> bool {
+    let Some(oauth) = extract_oauth_data(credentials) else {
+        return false;
+    };
+    let text = |field| oauth.get(field).and_then(Value::as_str).unwrap_or_default();
+    text("refreshToken").is_empty() && text("accessToken").starts_with("sk-ant-oat")
+}
+
+/// Ask for a login's usage the way that login allows.
+pub async fn fetch_usage_for(
+    network: &dyn OAuthNetwork,
+    credentials: &str,
+) -> Result<Value, UsageFetchError> {
+    let token = extract_access_token(credentials).ok_or(UsageFetchError::BadResponse)?;
+    if is_setup_token(credentials) {
+        network.probe_usage(&token).await
+    } else {
+        network.fetch_usage(&token).await
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -716,7 +889,7 @@ impl ReqwestOAuthNetwork {
 
 impl Default for ReqwestOAuthNetwork {
     fn default() -> Self {
-        Self::with_refresh_timeout(Duration::from_secs(10))
+        Self::with_refresh_timeout(IDLE_REFRESH_TIMEOUT)
     }
 }
 
@@ -733,6 +906,13 @@ impl OAuthNetwork for ReqwestOAuthNetwork {
         access_token: &'a str,
     ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
         Box::pin(request_usage_data_direct(access_token))
+    }
+
+    fn probe_usage<'a>(
+        &'a self,
+        access_token: &'a str,
+    ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
+        Box::pin(request_usage_via_probe(access_token))
     }
 }
 
@@ -771,13 +951,23 @@ pub enum RefreshError {
 
 /// Result of a refresh-token grant attempt. `credentials` is the full
 /// rotated credentials JSON on success, else `None`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RefreshOutcome {
     pub credentials: Option<String>,
     pub error: Option<RefreshError>,
     /// Opportunistic identity for the account the rotated token belongs to;
     /// `None` when the server omitted it or on failure.
     pub token_account: Option<TokenAccount>,
+}
+
+/// Never prints the login.
+impl fmt::Debug for RefreshOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RefreshOutcome")
+            .field("has_credentials", &self.credentials.is_some())
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Classify a non-2xx refresh-token response (requirement 1).
@@ -820,7 +1010,14 @@ fn parse_token_account(resp_data: &Value) -> Option<TokenAccount> {
     })
 }
 
-/// Refresh an OAuth access token via a direct token-endpoint POST. 10s timeout.
+/// The request may have used up the login while its replacement never reached
+/// us. Says so in the log, because the next refresh may then be refused.
+fn log_fate_unknown(login: &str, cause: &str) {
+    log::warn!("Refresh of login {login}: fate unknown ({cause}); it may have been used up");
+}
+
+/// Refresh an OAuth access token via a direct token-endpoint POST, waiting up
+/// to [`IDLE_REFRESH_TIMEOUT`].
 ///
 /// Never call this for the ACTIVE account's credentials (requirement 2) —
 /// that is a caller-side rule (Claude Code owns those bytes), not something
@@ -872,7 +1069,9 @@ async fn try_refresh_oauth_credentials_direct(
         "client_id": OAUTH_CLIENT_ID,
     });
 
-    let client = match reqwest::Client::builder().timeout(refresh_timeout).build() {
+    let login = short_fingerprint(credentials);
+
+    let client = match login_client(refresh_timeout) {
         Ok(c) => c,
         Err(_) => {
             return RefreshOutcome {
@@ -884,7 +1083,7 @@ async fn try_refresh_oauth_credentials_direct(
     };
 
     let send_result = client
-        .post(OAUTH_TOKEN_URL)
+        .post(endpoint(OAUTH_TOKEN_URL))
         .header("Content-Type", "application/json")
         .header("User-Agent", USER_AGENT)
         .json(&body)
@@ -894,7 +1093,13 @@ async fn try_refresh_oauth_credentials_direct(
     let resp = match send_result {
         Ok(r) => r,
         Err(e) => {
-            log::debug!("OAuth refresh failed: {:?}", e);
+            if e.is_connect() || e.is_builder() {
+                log::debug!("Refresh of login {login} was not sent: no connection");
+            } else if e.is_timeout() {
+                log_fate_unknown(&login, "timeout");
+            } else {
+                log_fate_unknown(&login, "connection lost");
+            }
             return RefreshOutcome {
                 credentials: None,
                 error: Some(RefreshError::Transient),
@@ -906,12 +1111,11 @@ async fn try_refresh_oauth_credentials_direct(
     let status = resp.status();
     if !status.is_success() {
         let body_text = resp.text().await.unwrap_or_default();
-        let preview: String = body_text.chars().take(500).collect();
-        log::debug!(
-            "OAuth refresh failed: HTTP {}, body: {}",
-            status.as_u16(),
-            preview
-        );
+        if status.is_server_error() {
+            log_fate_unknown(&login, &format!("http-{}", status.as_u16()));
+        } else {
+            log::debug!("Refresh of login {login} refused: http-{}", status.as_u16());
+        }
         let error = classify_refresh_failure(status.as_u16(), &body_text);
         return RefreshOutcome {
             credentials: None,
@@ -922,8 +1126,8 @@ async fn try_refresh_oauth_credentials_direct(
 
     let resp_data: Value = match resp.json().await {
         Ok(v) => v,
-        Err(e) => {
-            log::debug!("OAuth refresh failed: {:?}", e);
+        Err(_) => {
+            log_fate_unknown(&login, "unreadable reply");
             return RefreshOutcome {
                 credentials: None,
                 error: Some(RefreshError::Transient),
@@ -935,6 +1139,9 @@ async fn try_refresh_oauth_credentials_direct(
     let token_account = parse_token_account(&resp_data);
     let credentials_out =
         apply_refresh_response(credentials, &resp_data, Utc::now().timestamp_millis());
+    if credentials_out.is_none() {
+        log_fate_unknown(&login, "incomplete reply");
+    }
 
     RefreshOutcome {
         credentials: credentials_out,
@@ -999,13 +1206,10 @@ pub async fn refresh_oauth_credentials(credentials: &str) -> Option<String> {
 /// timeout. Strictly advisory — callers treat `None` as "unresolvable", never
 /// as an error, and must not call this while holding a credential/config lock.
 pub async fn fetch_oauth_profile(access_token: &str) -> Option<TokenAccount> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .ok()?;
+    let client = login_client(Duration::from_secs(5)).ok()?;
 
     let resp = client
-        .get(PROFILE_URL)
+        .get(endpoint(PROFILE_URL))
         .bearer_auth(access_token)
         .header("Content-Type", "application/json")
         .header("User-Agent", USER_AGENT)
@@ -1100,13 +1304,10 @@ async fn request_usage_data(access_token: &str) -> Result<Value, UsageFetchError
 }
 
 async fn request_usage_data_direct(access_token: &str) -> Result<Value, UsageFetchError> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|_| UsageFetchError::Network)?;
+    let client = login_client(Duration::from_secs(5)).map_err(|_| UsageFetchError::Network)?;
 
     let resp = client
-        .get(USAGE_URL)
+        .get(endpoint(USAGE_URL))
         .bearer_auth(access_token)
         .header("anthropic-beta", OAUTH_BETA_HEADER)
         .header("User-Agent", USER_AGENT)
@@ -1132,6 +1333,98 @@ async fn request_usage_data_direct(access_token: &str) -> Result<Value, UsageFet
     resp.json::<Value>()
         .await
         .map_err(|_| UsageFetchError::BadResponse)
+}
+
+/// cswap's header probe: every model reply carries the 5-hour and weekly use
+/// in its headers, so ask for a single token and read those.
+async fn request_usage_via_probe(access_token: &str) -> Result<Value, UsageFetchError> {
+    let client = login_client(Duration::from_secs(5)).map_err(|_| UsageFetchError::Network)?;
+    let resp = client
+        .post(endpoint(MESSAGES_URL))
+        .bearer_auth(access_token)
+        .header("anthropic-beta", OAUTH_BETA_HEADER)
+        .header("anthropic-version", "2023-06-01")
+        .header("User-Agent", USER_AGENT)
+        .json(&serde_json::json!({
+            "model": PROBE_MODEL,
+            "max_tokens": 1,
+            "system": "You are Claude Code, Anthropic's official CLI for Claude.",
+            "messages": [{"role": "user", "content": "hi"}],
+        }))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                UsageFetchError::Timeout
+            } else {
+                UsageFetchError::Network
+            }
+        })?;
+    let status = resp.status();
+    let retry_after_s = parse_retry_after(resp.headers());
+    let refused = status.as_u16() == 429
+        && unified_header(resp.headers(), "status").as_deref() == Some("rejected");
+    if !status.is_success() && !refused {
+        return Err(UsageFetchError::Http {
+            status: status.as_u16(),
+            retry_after_s,
+        });
+    }
+    Ok(usage_from_headers(resp.headers(), refused, retry_after_s))
+}
+
+fn unified_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    let value = headers.get(format!("anthropic-ratelimit-unified-{name}"))?;
+    Some(value.to_str().ok()?.trim().to_string())
+}
+
+/// The rate-limit headers in the usage endpoint's own shape. A refused
+/// request means the limit it names is spent, whatever its percent says.
+fn usage_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    refused: bool,
+    retry_after_s: Option<f64>,
+) -> Value {
+    let reset = |name: &str| {
+        let at = unified_header(headers, name)?.parse::<f64>().ok()?;
+        (at > 0.0)
+            .then(|| chrono::DateTime::from_timestamp(at as i64, 0))
+            .flatten()
+    };
+    let claim = unified_header(headers, "representative-claim");
+    let mut data = Map::new();
+    for (prefix, key) in [("5h", "five_hour"), ("7d", "seven_day")] {
+        let used = unified_header(headers, &format!("{prefix}-utilization"));
+        let spent = refused
+            && match claim.as_deref() {
+                Some("seven_day") => key == "seven_day",
+                _ => key == "five_hour",
+            };
+        if used.is_none() && !spent {
+            continue;
+        }
+        let pct = used
+            .and_then(|used| used.parse::<f64>().ok())
+            .filter(|used| used.is_finite() && *used >= 0.0)
+            .map(|used| (used * 10_000.0).round() / 100.0);
+        let pct = if spent {
+            Some(pct.unwrap_or_default().max(100.0))
+        } else {
+            pct
+        };
+        let at = reset(&format!("{prefix}-reset")).or_else(|| {
+            let wait = chrono::Duration::seconds(retry_after_s? as i64);
+            spent.then(|| Utc::now() + wait)
+        });
+        data.insert(
+            key.to_string(),
+            serde_json::json!({
+                "utilization": pct,
+                "resets_at": at.map(|at| at.to_rfc3339()),
+            }),
+        );
+    }
+    Value::Object(data)
 }
 
 /// Outcome classification for a usage-API fetch attempt.
@@ -1258,11 +1551,10 @@ fn persist(callback: Option<&PersistCallback>, account_num: &str, email: &str, c
         // No CLI surface here, so the GUI layer is expected to surface
         // persistence failures itself (e.g. a toast) if it cares.
         log::warn!(
-            "Refreshed OAuth token for account {} ({}) but failed to persist it: {}. \
+            "Refreshed OAuth token for account {} but failed to persist it: {}. \
              The refresh token on disk may now be stale; if the next refresh fails \
              with invalid_grant, sign in to this account again from the Accounts screen.",
             account_num,
-            email,
             e
         );
     }
@@ -1834,7 +2126,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_usage_null_monthly_limit_skips_only_spend() {
+    fn extra_usage_null_monthly_limit_is_spend_without_a_limit() {
         let data = json!({
             "extra_usage": {
                 "is_enabled": true,
@@ -1843,8 +2135,10 @@ mod tests {
                 "utilization": 10.0
             }
         });
-        let result = normalize_usage_response(&data).unwrap();
-        assert!(result.is_none()); // nothing else present either
+        let result = normalize_usage_response(&data).unwrap().unwrap();
+        assert!(result.spend.is_none());
+        // No limit set: the money used is still shown, with nothing to compare it to.
+        assert_eq!(result.open_spend.unwrap().used, 1.0);
     }
 
     #[test]
@@ -1862,7 +2156,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_usage_missing_utilization_skips_only_spend() {
+    fn extra_usage_missing_utilization_is_worked_out_from_the_money() {
         let data = json!({
             "extra_usage": {
                 "is_enabled": true,
@@ -1870,8 +2164,10 @@ mod tests {
                 "monthly_limit": 5000
             }
         });
-        let result = normalize_usage_response(&data).unwrap();
-        assert!(result.is_none());
+        let result = normalize_usage_response(&data).unwrap().unwrap();
+        // $1 of a $50 limit.
+        assert_eq!(result.spend.unwrap().pct, 2.0);
+        assert!(result.open_spend.is_none());
     }
 
     // -- headroom math (requirement 7) ---------------------------------------
@@ -1892,6 +2188,8 @@ mod tests {
                 clock: None,
             }),
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![],
         };
         assert_eq!(account_headroom(Some(&usage), &[]), Some(20.0));
@@ -1908,6 +2206,8 @@ mod tests {
             five_hour: None,
             seven_day: None,
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![],
         };
         assert_eq!(account_headroom(Some(&usage), &[]), None);
@@ -1924,6 +2224,8 @@ mod tests {
             }),
             seven_day: None,
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![ScopedWindow {
                 name: "Fable".to_string(),
                 pct: 95.0,

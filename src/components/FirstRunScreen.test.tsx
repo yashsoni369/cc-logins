@@ -1,80 +1,115 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import FirstRunScreen from "@/components/FirstRunScreen";
+import { emptyOutlook } from "@/test/outlook";
+import type { Account } from "@/types";
 
 /*
- * The bug this file exists for: someone with a Claude subscription, signed
- * into Claude Code, opened the app and was told "No accounts yet" — which
- * reads as "you have no Claude account" rather than "this app is not tracking
- * one". The screen already had the one-click button; it just never said it had
- * found anything, and buried it under the sign-in flow.
+ * The bug this file exists for: someone signed in to Claude Code opened the
+ * app and was told "No accounts yet", which reads as "you have no Claude
+ * account". The one-click way in has to come first unless there is surely none.
  */
-describe("FirstRunScreen", () => {
-  const props = { onAction: vi.fn(), pending: null, error: null };
+const USE_THIS = "Use this one";
 
+function show(over: Partial<Parameters<typeof FirstRunScreen>[0]> = {}) {
+  const props = {
+    accounts: [] as Account[],
+    outlook: emptyOutlook(),
+    auto: false,
+    onAction: vi.fn(),
+    onUseKey: vi.fn(),
+    onDone: vi.fn(),
+    pending: null,
+    error: null,
+    ...over,
+  };
+  return { ...render(<FirstRunScreen {...props} />), props };
+}
+const account = (number: number, active = false): Account => ({
+  number,
+  email: `a${number}@example.com`,
+  active,
+  usageStatus: "ok",
+  usage: { fiveHour: { pct: 20 } },
+});
+
+describe("FirstRunScreen, before the first account", () => {
   it("never claims the user has no Claude account", () => {
-    // The old heading. It is about *this app's* vault, and said something much
-    // broader than it meant.
-    render(<FirstRunScreen {...props} loginPresent={false} />);
-    expect(screen.queryByText("No accounts yet")).not.toBeInTheDocument();
-    expect(screen.getByText("Not tracking any accounts yet")).toBeInTheDocument();
+    show({ loginPresent: false });
+    expect(screen.queryByText(/no accounts/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Never get stopped halfway" })).toBeInTheDocument();
   });
 
-  it("says so when a login was found, and leads with adding it", () => {
-    render(<FirstRunScreen {...props} loginPresent />);
+  it("says so when a sign-in was found, and uses it in one click", () => {
+    const { props } = show({ loginPresent: true });
 
-    expect(screen.getByText("Found your Claude Code login")).toBeInTheDocument();
-    const add = screen.getByRole("button", { name: /Add my current login/ });
-    expect(add).toHaveClass("primary");
-    expect(screen.getByRole("button", { name: /Sign in/ })).not.toHaveClass("primary");
+    expect(screen.getByText("Found in Claude Code. No new sign-in needed.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: USE_THIS }));
+    expect(props.onAction).toHaveBeenCalledWith("addCurrent");
   });
 
-  it("puts adding the existing login first when one was found", () => {
-    const { container } = render(<FirstRunScreen {...props} loginPresent />);
-    const steps = [...container.querySelectorAll(".step")];
-    expect(within(steps[0] as HTMLElement).getByRole("button")).toHaveAccessibleName(
-      /Add my current login/,
-    );
+  // macOS can't be asked without a system prompt, so "couldn't tell" must act like "maybe".
+  it("treats an undetermined probe as possibly signed in, not as no", () => {
+    show({ loginPresent: undefined });
+
+    expect(screen.queryByText(/Found in Claude Code/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: USE_THIS })).toHaveClass("p");
   });
 
-  /*
-   * macOS keeps the active credential in the Keychain, and querying another
-   * application's item is what raises a system prompt — so the probe returns
-   * undefined there rather than asking. Undetermined has to behave like
-   * "possibly", or every Mac user gets told they have no login.
-   */
-  it("treats an undetermined probe as possibly-signed-in, not as no", () => {
-    render(<FirstRunScreen {...props} loginPresent={undefined} />);
+  it("leads with signing in only when there is definitely no sign-in", () => {
+    const { props } = show({ loginPresent: false });
 
-    // No confident claim either way...
-    expect(screen.queryByText("Found your Claude Code login")).not.toBeInTheDocument();
-    // ...but the one-click path is offered first and prominently.
-    const add = screen.getByRole("button", { name: /Add my current login/ });
-    expect(add).toHaveClass("primary");
+    expect(screen.queryByRole("button", { name: USE_THIS })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(props.onAction).toHaveBeenCalledWith("signIn");
   });
 
-  it("leads with signing in only when there is definitely no login", () => {
-    const { container } = render(<FirstRunScreen {...props} loginPresent={false} />);
-    const steps = [...container.querySelectorAll(".step")];
-    expect(within(steps[0] as HTMLElement).getByRole("button")).toHaveAccessibleName(/Sign in/);
-    expect(screen.getByRole("button", { name: /Sign in/ })).toHaveClass("primary");
-  });
-
-  it("offers both routes in every state", () => {
+  it("offers signing in and a key in every state", () => {
     for (const loginPresent of [true, false, undefined]) {
-      const { unmount } = render(<FirstRunScreen {...props} loginPresent={loginPresent} />);
-      expect(screen.getByRole("button", { name: /Add my current login/ })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Sign in/ })).toBeInTheDocument();
+      const { unmount, props } = show({ loginPresent });
+      expect(screen.getByRole("button", { name: /^Sign in/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Use a key instead" }));
+      expect(props.onUseKey).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
 
-  it("still shows no example account, whatever it detected", () => {
-    // An earlier version displayed a hardcoded address as though it had found
-    // one. Detecting a login must not become licence to invent its identity —
-    // the probe deliberately never reads who it belongs to.
-    render(<FirstRunScreen {...props} loginPresent />);
+  it("shows no made-up account, whatever it detected", () => {
+    show({ loginPresent: true });
     expect(screen.queryByText(/@/)).not.toBeInTheDocument();
+  });
+
+  it("does not claim the sign-in is the only thing it changes for Claude Code", () => {
+    const { container } = show();
+    expect(container.textContent).not.toMatch(/only file/);
+    expect(container.textContent).toMatch(/adds one setting to Claude Code's settings file/);
+  });
+
+  it("waits for the action in flight and shows what went wrong", () => {
+    show({ loginPresent: true, pending: "addCurrent", error: "Another app is using your accounts right now." });
+    expect(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Another app is using your accounts right now.");
+  });
+});
+
+describe("FirstRunScreen, after the first account", () => {
+  it("asks for a second account, then for auto-switch, then lets you go", () => {
+    const second = show({ accounts: [account(1, true)] });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(second.props.onAction).toHaveBeenCalledWith("signIn");
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    expect(second.props.onDone).toHaveBeenCalledTimes(1);
+    second.unmount();
+
+    const third = show({ accounts: [account(1, true), account(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+    expect(third.props.onAction).toHaveBeenCalledWith("autoOn");
+    third.unmount();
+
+    const done = show({ accounts: [account(1, true), account(2)], auto: true });
+    expect(screen.getByRole("heading", { name: "You're set" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Go to Home" }));
+    expect(done.props.onDone).toHaveBeenCalledTimes(1);
   });
 });

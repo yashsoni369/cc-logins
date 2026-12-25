@@ -1,250 +1,295 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Sample, Snapshot } from "@/types";
-
-const mocks = vi.hoisted(() => ({
-  historySamples: vi.fn(),
-}));
-
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  historySamples: mocks.historySamples,
-}));
-
-import HomeScreen, { type HomeScreenProps } from "@/components/home/HomeScreen";
+import AccountSheet from "@/components/home/AccountSheet";
+import HomeScreen, { type HomeActions } from "@/components/home/HomeScreen";
+import type { Forecast, ForecastSegment } from "@/lib/forecast";
+import { refillTime } from "@/lib/words";
+import { emptyOutlook } from "@/test/outlook";
+import type { Account } from "@/types";
 
 const T0 = Date.parse("2026-07-20T09:00:00Z");
+const HOUR = 3_600_000;
+const at = (hours: number) => new Date(T0 + hours * HOUR).toISOString();
+const DAY = 24;
 
-function sample(minutes: number, binding: number): Sample {
-  return {
-    accountKey: "k",
-    timestamp: new Date(T0 - minutes * 60_000).toISOString(),
-    fiveHourPct: binding,
-    sevenDayPct: binding,
-    bindingPct: binding,
-    scoped: [],
-  };
-}
-
-const snapshot: Snapshot = {
-  schemaVersion: 1,
-  environments: [
-    {
-      id: "native",
-      label: "Native",
-      path: "",
-      kind: "native",
-      status: "live",
-      accounts: [
-        {
-          number: 1,
-          email: "one@example.com",
-          alias: "Alpha",
-          active: true,
-          usageStatus: "ok",
-          usageAgeSeconds: 10,
-          usage: {
-            fiveHour: { pct: 62, resetsAt: new Date(T0 + 4 * 3_600_000 + 21 * 60_000).toISOString(), countdown: "9h 9m", clock: "20:39" },
-            sevenDay: { pct: 44 },
-          },
-        },
-        {
-          number: 2,
-          email: "two@example.com",
-          alias: "Beta",
-          active: false,
-          usageStatus: "ok",
-          usageAgeSeconds: 10,
-          usage: { fiveHour: { pct: 8 }, sevenDay: { pct: 12 } },
-        },
-        {
-          number: 3,
-          email: "three@example.com",
-          alias: "Gamma",
-          active: false,
-          usageStatus: "disabled",
-          usageAgeSeconds: 10,
-          usage: { fiveHour: { pct: 0 }, sevenDay: { pct: 3 } },
-        },
-      ],
-    },
-  ],
+const alpha: Account = {
+  number: 1,
+  email: "one@example.com",
+  alias: "Alpha",
+  active: true,
+  usageStatus: "ok",
+  usageAgeSeconds: 10,
+  usage: { fiveHour: { pct: 62, resetsAt: at(1.5), countdown: "9h 9m", clock: "20:39" }, sevenDay: { pct: 44, resetsAt: at(3 * DAY) } },
+};
+const beta: Account = {
+  number: 2,
+  email: "two@example.com",
+  alias: "Beta",
+  active: false,
+  usageStatus: "ok",
+  usageAgeSeconds: 10,
+  usage: { fiveHour: { pct: 8, resetsAt: at(2), countdown: "8h 8m", clock: "20:40" }, sevenDay: { pct: 12, resetsAt: at(4 * DAY) } },
+};
+const gamma: Account = {
+  number: 3,
+  email: "three@example.com",
+  alias: "Gamma",
+  active: false,
+  usageStatus: "disabled",
+  usageAgeSeconds: 10,
+  usage: { fiveHour: { pct: 0 }, sevenDay: { pct: 3, resetsAt: at(5 * DAY) } },
 };
 
-function props(overrides: Partial<HomeScreenProps> = {}): HomeScreenProps {
+const segment = (account: number | null, from: number, to: number, over: Partial<ForecastSegment> = {}): ForecastSegment => ({
+  account,
+  from: T0 + from * HOUR,
+  to: T0 + to * HOUR,
+  sure: true,
+  credits: false,
+  ...over,
+});
+const forecastOf = (segments: ForecastSegment[], over: Partial<Forecast> = {}): Forecast => ({
+  segments,
+  gapAt: null,
+  unsure: null,
+  average: false,
+  ...over,
+});
+
+function homeActions(): HomeActions {
   return {
-    snapshot,
-    settings: null,
-    now: T0,
-    degraded: false,
-    loginPresent: true,
-    drawer: null,
-    onDrawerChange: vi.fn(),
-    showToken: false,
-    onShowTokenChange: vi.fn(),
-    onSwitch: vi.fn(),
-    pendingAccount: null,
-    switchError: null,
-    onAddAccount: vi.fn(),
-    pendingAddAccount: false,
-    addAccountError: null,
-    onAddToken: vi.fn().mockResolvedValue(undefined),
-    pendingAddToken: false,
-    addTokenError: null,
-    onInteractiveLogin: vi.fn(),
-    pendingInteractiveLogin: false,
-    interactiveLoginError: null,
-    onRelogin: vi.fn(),
-    pendingReloginAccount: null,
-    reloginError: null,
-    onSetEnabled: vi.fn(),
-    pendingEnableAccount: null,
-    enableError: null,
-    onRename: vi.fn().mockResolvedValue(undefined),
-    onRemove: vi.fn().mockResolvedValue(undefined),
-    onReorder: vi.fn(),
-    onWake: vi.fn(),
-    pendingWake: null,
-    wakeError: null,
-    onViewHistory: vi.fn(),
-    mutationInFlight: false,
-    ...overrides,
+    add: vi.fn(),
+    open: vi.fn(),
+    switchTo: vi.fn(),
+    signIn: vi.fn(),
+    restart: vi.fn(),
+    retry: vi.fn(),
+    stay: vi.fn(),
+    autoOn: vi.fn(),
+    resume: vi.fn(),
   };
 }
 
+type Props = ComponentProps<typeof HomeScreen>;
+
+function props(over: Partial<Props> = {}) {
+  const actions = homeActions();
+  return {
+    accounts: [alpha, beta, gamma],
+    outlook: emptyOutlook({ ready: true, forecast: forecastOf([segment(1, 0, 1), segment(2, 1, 12)]), next: beta }),
+    phase: { kind: "monitoring" },
+    auto: true,
+    countFable: false,
+    now: T0,
+    offline: false,
+    locked: false,
+    switching: null,
+    signingIn: null,
+    errors: [],
+    ...over,
+    actions,
+  } satisfies Props;
+}
+
+const others = () => screen.getByRole("heading", { name: "Your other accounts" }).closest("section")!;
+const row = (name: string) => within(others()).getByText(name).closest<HTMLElement>(".ac")!;
+
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(T0);
-  mocks.historySamples.mockResolvedValue({ data: [sample(120, 20), sample(60, 40), sample(5, 62)], live: true });
 });
-
 afterEach(() => vi.useRealTimers());
 
-describe("Home coverage", () => {
-  it("projects a clock time once the account in use is burning, and labels it an estimate", async () => {
-    render(<HomeScreen {...props()} />);
-    await waitFor(() => expect(screen.getByTestId("coverage-value").textContent).toMatch(/\d/));
-    expect(screen.getByText("estimate")).toBeInTheDocument();
+describe("Home's headline and strip", () => {
+  it("says how long you are covered and draws who carries it", () => {
+    const p = props();
+    render(<HomeScreen {...p} />);
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You're covered for the next 12 hours");
+    expect(screen.getByText(/^Alpha carries you until about .*, then Beta takes over\.$/)).toBeInTheDocument();
+    const strip = within(screen.getByRole("group", { name: "Your next 12 hours" }));
+    fireEvent.click(strip.getByRole("button", { name: /^Beta, from/ }));
+    expect(p.actions.open).toHaveBeenCalledWith(2);
   });
 
-  it("says idle, not a runway, when nothing is burning", async () => {
-    mocks.historySamples.mockResolvedValue({ data: [sample(60, 40), sample(5, 40)], live: true });
-    render(<HomeScreen {...props()} />);
-    await waitFor(() => expect(screen.getByTestId("coverage-value")).toHaveTextContent("idle"));
-    expect(screen.getByText(/nothing is burning right now/)).toBeInTheDocument();
+  it("makes no promise before the recorded readings have loaded", () => {
+    render(<HomeScreen {...props({ outlook: emptyOutlook() })} />);
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You're on Alpha");
+    expect(screen.getByText("Reading your recent use…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add account" })).not.toBeInTheDocument();
   });
 
-  it("leaves a held-out account out of the projection and says so on its lane", async () => {
-    render(<HomeScreen {...props()} />);
-    await waitFor(() => expect(screen.getByText(/from 2 of 3 accounts/)).toBeInTheDocument());
-    expect(screen.getByRole("img", { name: "Gamma: held out" })).toBeInTheDocument();
+  it("only lets the safe answers through while another change is running", () => {
+    const phase = { kind: "warning" as const, from: 1, to: 2, deadline: new Date(T0 + 40_000).toISOString() };
+    const p = props({ phase, locked: true });
+    render(<HomeScreen {...p} />);
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Moving you to Beta in 40 seconds");
+    expect(screen.getByRole("button", { name: "Switch now" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Stay for 1 hour" }));
+    expect(p.actions.stay).toHaveBeenCalledOnce();
   });
 
-  describe("before the first reading", () => {
-    const blank: Snapshot = {
-      ...snapshot,
-      environments: [
-        { ...snapshot.environments[0]!, accounts: snapshot.environments[0]!.accounts.map((a) => ({ ...a, usage: undefined })) },
-      ],
+  it("offers a second account to someone who has one", () => {
+    const p = props({ accounts: [alpha] });
+    render(<HomeScreen {...p} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
+    expect(p.actions.add).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Home's other accounts", () => {
+  it("shows when each limit resets from its instant, not the backend's cached words", () => {
+    render(<HomeScreen {...props()} />);
+
+    const when = refillTime(at(2), "system", T0)!.replace(/\u00a0/g, " ");
+    expect(within(row("Beta")).getByText(`5-hour 8%, ${when}`)).toBeInTheDocument();
+    expect(screen.queryByText(/20:40|8h 8m/)).not.toBeInTheDocument();
+  });
+
+  it("marks who is next and who is paused", () => {
+    render(<HomeScreen {...props()} />);
+
+    expect(within(row("Beta")).getByText("Next")).toBeInTheDocument();
+    expect(within(row("Gamma")).getByText("Paused")).toBeInTheDocument();
+    expect(within(row("Gamma")).getByText("Auto-switch skips this one")).toBeInTheDocument();
+  });
+
+  it("never shows an account without a reading as zero", () => {
+    render(<HomeScreen {...props({ accounts: [alpha, { ...beta, usage: undefined }] })} />);
+
+    expect(within(row("Beta")).getByText("No usage data yet")).toBeInTheDocument();
+    expect(row("Beta")).not.toHaveTextContent("0%");
+  });
+
+  it("switches from the row, and opens the details from the rest of it", () => {
+    const p = props();
+    render(<HomeScreen {...p} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Beta" }));
+    expect(p.actions.switchTo).toHaveBeenCalledWith(2);
+    expect(p.actions.open).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row("Beta")).getByRole("button", { name: /details/ }));
+    expect(p.actions.open).toHaveBeenCalledWith(2);
+    expect(p.actions.switchTo).toHaveBeenCalledOnce();
+  });
+
+  it("offers a sign-in instead of a switch when the sign-in has ended", () => {
+    const p = props({ accounts: [alpha, { ...beta, usageStatus: "reloginrequired" }] });
+    render(<HomeScreen {...p} />);
+
+    expect(within(row("Beta")).getByText("Signed out")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Switch to Beta" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to Beta" }));
+    expect(p.actions.signIn).toHaveBeenCalledWith(2);
+  });
+
+  it("offers to renew a sign-in that is about to end", () => {
+    const p = props({ accounts: [alpha, { ...beta, loginExpiresAt: at(2 * DAY + 1) }] });
+    render(<HomeScreen {...p} />);
+
+    expect(within(row("Beta")).getByText("Renew", { selector: ".pill" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Renew sign-in for Beta" }));
+    expect(p.actions.signIn).toHaveBeenCalledWith(2);
+  });
+
+  it("puts a failure on the row it belongs to", () => {
+    render(<HomeScreen {...props({ errors: [{ accountNumber: 2, message: "That didn't work." }] })} />);
+
+    expect(within(row("Beta")).getByRole("alert")).toHaveTextContent("That didn't work.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+});
+
+describe("one account's details", () => {
+  function sheet(account: Account, over: Partial<ComponentProps<typeof AccountSheet>> = {}) {
+    const p = {
+      account,
+      accounts: [alpha, beta, gamma],
+      now: T0,
+      countFable: false,
+      locked: false,
+      error: null,
+      onClose: vi.fn(),
+      onSwitch: vi.fn(),
+      onSignIn: vi.fn(),
+      onSetEnabled: vi.fn(),
+      onRename: vi.fn().mockResolvedValue(undefined),
+      onColour: vi.fn().mockResolvedValue(undefined),
+      onRemove: vi.fn().mockResolvedValue(undefined),
+      onMove: vi.fn(),
+      onHistory: vi.fn(),
+      ...over,
     };
+    render(<AccountSheet {...p} />);
+    return p;
+  }
+  const name = () => screen.getByLabelText("Name and colour");
 
-    it("never reports zero for usage it could not read", async () => {
-      render(<HomeScreen {...props({ snapshot: blank })} />);
-      expect(await screen.findByText("waiting for the first reading")).toBeInTheDocument();
-      expect(screen.getByTestId("coverage-value")).toHaveTextContent("unknown");
-      expect(screen.getByTestId("coverage-value")).not.toHaveTextContent("0%");
-    });
+  it("saves a new name on Enter, trimmed", () => {
+    const p = sheet(beta);
+    name().focus();
+    fireEvent.change(name(), { target: { value: "  Personal  " } });
+    fireEvent.keyDown(name(), { key: "Enter" });
 
-    it("but does say so when a refresh actually failed", async () => {
-      render(<HomeScreen {...props({ snapshot: blank, degraded: true })} />);
-      expect(await screen.findByText(/no usage could be read/)).toBeInTheDocument();
-    });
-  });
-});
-
-describe("Home accounts table", () => {
-  it("counts down from the limiting window's instant, not the backend's cached strings", () => {
-    render(<HomeScreen {...props()} />);
-    expect(screen.getByRole("columnheader", { name: "Resets in" })).toBeInTheDocument();
-    expect(screen.getByText("4h 21m")).toBeInTheDocument();
-    expect(screen.queryByText("20:39")).not.toBeInTheDocument();
-    expect(screen.queryByText("9h 9m")).not.toBeInTheDocument();
+    expect(p.onRename).toHaveBeenCalledWith("Personal");
   });
 
-  it("marks the account auto-switch would pick", () => {
-    render(<HomeScreen {...props()} />);
-    const beta = screen.getByRole("button", { name: "Beta — details" });
-    expect(within(beta).getByText("best next")).toBeInTheDocument();
+  it("puts the old name back on Escape and saves nothing", () => {
+    const p = sheet(beta);
+    name().focus();
+    fireEvent.change(name(), { target: { value: "Oops" } });
+    fireEvent.keyDown(name(), { key: "Escape" });
+
+    expect(name()).toHaveValue("Beta");
+    expect(p.onRename).not.toHaveBeenCalled();
+    expect(p.onClose).not.toHaveBeenCalled();
   });
 
-  it("returns a held-out account to auto-switch without opening its drawer", () => {
-    const p = props();
-    render(<HomeScreen {...p} />);
-    fireEvent.click(screen.getByRole("switch", { name: "Gamma available to auto-switch" }));
-    expect(p.onSetEnabled).toHaveBeenCalledWith(3, true);
-    expect(p.onDrawerChange).not.toHaveBeenCalled();
+  it("says why when a name could not be saved", async () => {
+    sheet(beta, { onRename: vi.fn().mockRejectedValue(new Error("Another account has that name.")) });
+    name().focus();
+    fireEvent.change(name(), { target: { value: "Alpha" } });
+    fireEvent.blur(name());
+
+    expect(await screen.findByText("Another account has that name.")).toBeInTheDocument();
   });
 
-  it("never offers to hold out the account in use", () => {
-    render(<HomeScreen {...props()} />);
-    expect(screen.getByRole("switch", { name: "Alpha available to auto-switch" })).toHaveAttribute("aria-disabled", "true");
+  it("resumes a paused account", () => {
+    const p = sheet(gamma);
+    fireEvent.click(screen.getByRole("switch", { name: "Let auto-switch use this account" }));
+    expect(p.onSetEnabled).toHaveBeenCalledWith(true);
   });
 
-  it("switches from a row without opening the drawer", () => {
-    const p = props();
-    render(<HomeScreen {...p} />);
-    fireEvent.click(within(screen.getByRole("button", { name: "Beta — details" })).getByRole("button", { name: "Switch" }));
-    expect(p.onSwitch).toHaveBeenCalledWith(2);
-    expect(p.onDrawerChange).not.toHaveBeenCalled();
+  it("never offers to pause or remove the account in use", () => {
+    const p = sheet(alpha);
+    const toggle = screen.getByRole("switch", { name: "Let auto-switch use this account" });
+    fireEvent.click(toggle);
+
+    expect(p.onSetEnabled).not.toHaveBeenCalled();
+    expect(screen.getByText("Switch to another account before removing it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
-  it("offers Re-login instead of Switch for a rejected login, and never says expired", () => {
-    const dead: Snapshot = JSON.parse(JSON.stringify(snapshot));
-    dead.environments[0]!.accounts[1]!.usageStatus = "reloginrequired";
-    const p = props({ snapshot: dead });
-    render(<HomeScreen {...p} />);
-    const row = screen.getByRole("button", { name: "Beta — details" });
-    expect(within(row).getByText("Re-login required")).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: "Switch" })).not.toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: "Re-login" }));
-    expect(p.onRelogin).toHaveBeenCalledWith(2);
-    expect(screen.queryByText(/expired/i)).not.toBeInTheDocument();
-  });
-
-  it("moves an account down by sending the full new order", () => {
-    const p = props();
-    render(<HomeScreen {...p} />);
-    fireEvent.click(screen.getByRole("button", { name: "More actions for Alpha" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }));
-    expect(p.onReorder).toHaveBeenCalledWith([2, 1, 3]);
-  });
-
-  it("does not offer to remove the account in use", () => {
-    render(<HomeScreen {...props()} />);
-    fireEvent.click(screen.getByRole("button", { name: "More actions for Alpha" }));
-    expect(screen.getByRole("menuitem", { name: "Remove…" })).toBeDisabled();
-  });
-});
-
-describe("Home account drawer", () => {
-  it("renames inline", async () => {
-    const p = props({ drawer: { accountNumber: 2, intent: "rename" } });
-    render(<HomeScreen {...p} />);
-    const input = screen.getByRole("textbox", { name: "Account name" });
-    fireEvent.change(input, { target: { value: "  Personal  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(p.onRename).toHaveBeenCalledWith(2, "Personal"));
+  it("moves an account, and stops at the end of the list", () => {
+    const p = sheet(alpha);
+    expect(screen.getByRole("button", { name: "Move up" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move down" }));
+    expect(p.onMove).toHaveBeenCalledWith(1);
   });
 
   it("asks before removing, with the safe choice focused", async () => {
-    const p = props({ drawer: { accountNumber: 2, intent: "view" } });
-    render(<HomeScreen {...p} />);
-    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const p = sheet(beta);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove/ }));
     expect(p.onRemove).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Keep it" })).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
-    await waitFor(() => expect(p.onRemove).toHaveBeenCalledWith(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove for good" }));
+    await waitFor(() => expect(p.onRemove).toHaveBeenCalledOnce());
   });
 });

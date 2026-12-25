@@ -20,6 +20,7 @@
  */
 
 import type { Update } from "@tauri-apps/plugin-updater";
+import { holdRenewals } from "@/lib/api";
 import type { DaemonPhase } from "@/types";
 
 /** How long an automatic check waits before it is willing to run again. */
@@ -79,11 +80,11 @@ function writeLocal(key: string, value: string): void {
 export function installBlockedBy(phase: DaemonPhase | null): string | null {
   switch (phase?.kind) {
     case "switching":
-      return "A switch is in progress — updating now would interrupt it.";
+      return "A switch is going on. Update when it is done.";
     case "warning":
-      return "A switch is about to run. Let it finish, or pause auto-switching first.";
+      return "A switch is about to happen. Let it finish, or turn off auto-switch first.";
     case "recoveryRequired":
-      return "Finish credential recovery before updating.";
+      return "A switch stopped halfway. Restart CC Logins first, then update.";
     default:
       return null;
   }
@@ -142,7 +143,7 @@ export async function notifyUpdate(version: string): Promise<boolean> {
 
     sendNotification({
       title: `CC Logins ${version} is available`,
-      body: "Open Settings → About to install it.",
+      body: "Open Settings, then About, to install it.",
     });
     return true;
   } catch (error) {
@@ -273,7 +274,7 @@ export async function installUpdate(
     let downloaded = 0;
     let total: number | null = null;
 
-    await update.downloadAndInstall((event) => {
+    await update.download((event) => {
       switch (event.event) {
         case "Started":
           total = event.data.contentLength ?? null;
@@ -289,10 +290,15 @@ export async function installUpdate(
       }
     });
 
+    // On Windows the installer ends the app at once, which would lose a sign-in being renewed.
+    await holdRenewals(true);
+    await update.install();
+
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
     return { ok: true };
   } catch (error) {
+    await holdRenewals(false).catch(() => undefined);
     return { ok: false, message: describe(error) };
   }
 }

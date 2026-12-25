@@ -13,6 +13,71 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.4.0] - 2026-12-25
+
+A redesign for people who aren't developers, and sign-ins that last.
+
+### Added
+
+- **A widget on the right edge of the screen.** A small tab with rings for the account in use: the
+  5-hour limit, the week, and Fable if your plan has it. Rest the pointer on it for a quick look, or
+  click it for every account with a **Switch** button. Drag it up or down. Right-click it to open the
+  app, open Settings, use the icon near the clock instead, or quit.
+- **Sign-ins that last.** The sign-in handling now follows
+  [claude-swap](https://github.com/realiti4/claude-swap) 1.8, rewritten in Rust. Sign-ins are renewed
+  before they run out. A renewed sign-in is saved first, and kept aside if its account can't take it
+  yet, so it can't be lost. An older sign-in never replaces a newer one.
+- **Sign-in reminders.** A week before a sign-in ends and on its last day, with a button to renew it.
+- **API-key accounts in dollars.** An account added with a Console key (`sk-ant-usr-…` or a classic
+  `sk-ant-api-…` key) shows what it spent this month, today and in the last 7 days, and on which models.
+  The figures are exact if you add an Admin key, and otherwise estimated from Claude Code's logs on this
+  computer. You can set a monthly limit and enter your credit balance.
+- **Token accounts show what's left.** The usage endpoint refuses accounts added with
+  `claude setup-token`, so for those accounts each check sends a one-word message to the smallest Claude
+  model and reads the limits from the reply. It uses a tiny part of the account's allowance. Accounts you
+  signed in to normally are never checked this way. See the README for all the calls the app makes.
+- **Keep open chats going after a switch** (Settings → This computer, on by default). Since Claude Code
+  2.1.333 an open chat stops to ask when the account changes. With this on, the app adds
+  `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's `settings.json`. Nothing else in the file
+  changes, a value you set yourself is left alone, and turning it off removes only what the app added. It
+  needs Claude Code 2.1.337 or later. The chat's history is then shared with the account you move to.
+- **I mostly use Fable** (Settings → Auto-switch): an account also counts as low when its Fable limit is.
+- **Water-like motion**: the widget swells out of the screen edge and settles, and loaders, bars and
+  graphs move the same way. Nothing moves when your computer is set to reduce motion.
+- **Quit CC Logins** in Settings → About and in Search.
+
+### Changed
+
+- **Home, Usage and Settings are redrawn** in plain words. Every limit shows what is left and the exact
+  time it resets.
+- **Auto-switch is set by percent used**: "Switch at 90%", on a bar that fills as you use the account.
+  Your earlier setting is kept.
+- **An API-key account is a last resort for auto-switch.** It moves there only when every subscription
+  is known to be at its limit, and back as soon as one resets.
+- **The icon near the clock is drawn as rings** instead of a number. It is hidden while the widget is
+  showing and comes back by itself if the widget can't be shown, for example on Linux with Wayland.
+  The number is in its hover text.
+- When Claude refuses a check, the last numbers stay on screen with their age. They are never used to
+  decide a switch once they are too old.
+- On macOS, while the widget is showing, the Dock icon is shown only while the main window is open.
+- Libraries are up to date, with the Rust and JavaScript halves of each Tauri plugin matched.
+
+### Fixed
+
+- A usage check that began before a switch no longer shows the old account's numbers on the new one.
+- A slow renewal of one account no longer holds up the window.
+- An API-key account in use no longer reads as unknown, so auto-switch doesn't move away from it.
+- A switch keeps the order of everything in Claude Code's `~/.claude.json`.
+- Search matches whole words from their start. Typing "paste" and pressing Enter could switch accounts
+  instead of opening the form to paste a key.
+
+### Notes
+
+- **On disk**: the account folder keeps its layout and gains hidden `.unclaimed-*` files for sign-ins kept
+  aside, plus files for API-key spend. `settings.json` gains `notchEnabled`, `notchOffset`,
+  `skipAccountDialog` and `countFable`. `account-dialog.json` is new.
+- `"notchEnabled": false` in `settings.json` turns the widget off if the app can't be used to do it.
+
 ## [0.3.0] - 2026-10-09
 
 A redesign. Switching works exactly as before: the selected account's saved login is swapped into
@@ -280,7 +345,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/yashsoni369/cc-logins/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yashsoni369/cc-logins/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/yashsoni369/cc-logins/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/yashsoni369/cc-logins/compare/v0.2.4...v0.2.5

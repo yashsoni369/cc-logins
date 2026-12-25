@@ -1,0 +1,981 @@
+/*
+ * The notch window and the tray panel (notch.html, popover.html). They share
+ * nothing with the main window's styles: every colour and rule is here.
+ *
+ * Always dark, like hardware. Each account owns one colour (.k1 to .k5), and
+ * amber and red only mean trouble.
+ *
+ * Shape: "curved" (macOS, Windows) bends into the screen edge with concave
+ * shoulders. `data-shape="square"` (Linux) is an opaque rectangle without
+ * them, because the window cannot be transparent there.
+ */
+
+:root {
+  color-scheme: dark;
+  --ground: #0e1015;
+  --panel: #1b1e27;
+  --soft: #262a35;
+  --line: #3a3f4d;
+  --track: #3d4354;
+  --dots: #7b8294;
+  --ink: #f1f2f6;
+  --mute: #a9afbf;
+  --warn: #f3b64f;
+  --bad: #ff9384;
+  --warnbg: #3f3013;
+  --badbg: #4a201b;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* --a: the account's solid colour. --r1 to --r3: ring shades, outer to inner.
+   --tint: its row meter. The mixes are worked out here because older macOS
+   web views have no color-mix(). */
+.k1 { --a: #2459f5; --r1: #6c8cff; --r2: #a7beff; --r3: #e3ebff; --tint: #213977; }
+.k2 { --a: #0c7f70; --r1: #1fa58f; --r2: #8ecbbd; --r3: #ddefea; --tint: #214444; }
+.k3 { --a: #8e3bc9; --r1: #a463e6; --r2: #c9a7f4; --r3: #eee4fd; --tint: #492e66; }
+.k4 { --a: #c42f6d; --r1: #e0609f; --r2: #f3a5c6; --r3: #fde3ed; --tint: #5f2c43; }
+.k5 { --a: #4b5363; --r1: #8a93a3; --r2: #babfc9; --r3: #e9ebee; --tint: #2e333f; }
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+* {
+  margin: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  font: 450 15px/1.45 "Mona Sans", system-ui, sans-serif;
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 2.5px solid #fff;
+  outline-offset: 2px;
+}
+h2 {
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+b {
+  font-weight: 650;
+}
+svg {
+  display: block;
+  flex: none;
+}
+
+/* ─────────── small shared pieces ─────────── */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nw {
+  white-space: nowrap;
+}
+.s {
+  font-size: 13px;
+}
+.sub {
+  display: block;
+  font-size: 13px;
+  color: var(--mute);
+}
+.sub.warn,
+small.warn {
+  color: var(--warn);
+}
+.sub.bad,
+small.bad,
+b.bad {
+  color: var(--bad);
+}
+.nrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ni {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nface {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--a);
+  color: #fff;
+  font-weight: 700;
+}
+.nface.sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.nface.sm .ni {
+  width: 16px;
+  height: 16px;
+}
+.npill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--soft);
+  font-size: 12px;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.npill.w {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.npill.r {
+  background: var(--badbg);
+  color: var(--bad);
+}
+.nbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 8px 15px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-weight: 620;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.15s var(--ease);
+}
+.nbtn:hover:not(:disabled) {
+  background: var(--line);
+}
+.nbtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.nbtn.p {
+  background: var(--ink);
+  color: var(--ground);
+}
+.nbtn.p:hover:not(:disabled) {
+  background: #cdced2;
+}
+.nib {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+.nib:hover:not(:disabled),
+.nib[aria-expanded="true"] {
+  background: var(--soft);
+}
+.nerr {
+  font-size: 13px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.ndrain {
+  flex: none;
+  height: 6px;
+  border-radius: 6px;
+  background: #343947;
+  overflow: hidden;
+}
+.ndrain i {
+  display: block;
+  height: 100%;
+  background: var(--warn);
+  transition: width 1s linear;
+}
+.nsample {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--mute);
+  font-size: 12px;
+  text-align: center;
+}
+/* Browser only: there is no room for it in 58 px, so it rides above. */
+.notch-sample {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ─────────── the notch's shell ─────────── */
+
+.ndock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  height: 100%;
+}
+.ndock > span {
+  flex: 0 0 0px;
+}
+.notch {
+  --w: 58px;
+  --sh: 16px;
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--w);
+  /* Never taller than the work area less its margins (NotchPanel). What does
+     not fit scrolls; the grip always stays whole. */
+  max-height: var(--notch-max-h, none);
+}
+.notch[data-mode="peek"] {
+  --w: 248px;
+}
+.notch[data-mode="expanded"] {
+  --w: 364px;
+}
+/* The size being prepared: laid out and measured, not seen, until the window has grown. */
+.notch.is-waiting {
+  position: absolute;
+  top: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.notch-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ground);
+  border-radius: 22px 0 0 22px;
+}
+.notch-shoulder {
+  align-self: flex-end;
+  flex: none;
+  width: var(--sh);
+  height: var(--sh);
+  pointer-events: none;
+}
+.notch-shoulder.is-top {
+  margin-bottom: -0.5px;
+  background: radial-gradient(circle at 0 0, transparent calc(var(--sh) - 0.6px), var(--ground) var(--sh));
+}
+.notch-shoulder.is-bottom {
+  margin-top: -0.5px;
+  background: radial-gradient(circle at 0 100%, transparent calc(var(--sh) - 0.6px), var(--ground) var(--sh));
+}
+.notch[data-shape="square"] .notch-shoulder {
+  display: none;
+}
+.notch[data-shape="square"] .notch-shell {
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 3px 0 0 3px;
+}
+
+/* ─────────── tab, 58 px ─────────── */
+
+.ntab {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 0;
+  padding: 13px 0 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ntab::-webkit-scrollbar {
+  display: none;
+}
+.ntab:focus-visible {
+  outline-offset: -4px;
+  border-radius: 20px 6px 6px 20px;
+}
+.ntab b {
+  margin-top: 3px;
+  font-size: 17px;
+  font-weight: 720;
+  line-height: 1;
+}
+.ntab b.long {
+  font-size: 14px;
+}
+.ntab small {
+  max-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #c3c8d5;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ntab small.warn {
+  color: var(--warn);
+}
+.ntab small.bad {
+  color: var(--bad);
+}
+.ntab small.old {
+  color: var(--mute);
+  font-size: 11px;
+}
+.ntab.is-stale > svg,
+.ntab.is-stale > b {
+  opacity: 0.55;
+}
+.nmeters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+}
+.nmeter {
+  display: flex;
+  align-items: flex-end;
+  width: 5px;
+  height: 17px;
+  border-radius: 3px;
+  background: #343947;
+  overflow: hidden;
+}
+.nmeter i {
+  width: 100%;
+  background: var(--r1);
+}
+.nmeter.x {
+  background: var(--bad);
+}
+.nmeter.none {
+  background: none;
+  border: 1px dotted var(--dots);
+}
+.nmeter.off {
+  opacity: 0.4;
+}
+
+/* ─────────── quick look, 248 px ─────────── */
+
+.nlook {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  gap: 10px;
+  min-height: 0;
+  padding: 16px 16px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.nlook .nrow {
+  gap: 8px;
+}
+.at-end {
+  margin-left: auto;
+}
+.nhead {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.nbig {
+  font-size: 40px;
+  font-weight: 700;
+  font-stretch: 108%;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.nreads {
+  display: grid;
+  gap: 9px;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.nread {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 1.3;
+}
+
+/* ─────────── full panel, 364 px: the open notch and the tray ─────────── */
+
+.nfull {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.nfull:focus {
+  outline: none;
+}
+.ntray {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 364px;
+  max-height: var(--notch-max-h, none);
+  padding-bottom: 8px;
+  background: var(--ground);
+}
+.npanel {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 12px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.npanel > * {
+  flex: none;
+}
+.nbar {
+  gap: 2px;
+  padding-left: 4px;
+}
+.nnote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ndetail {
+  margin-top: 4px;
+  color: #d6d9e2;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.nnote.warn {
+  background: var(--warnbg);
+}
+.nnote.bad {
+  background: var(--badbg);
+}
+.nnote .nbtn {
+  min-height: 34px;
+  padding: 5px 11px;
+  background: rgba(241, 242, 246, 0.14);
+  font-size: 13.5px;
+}
+.nnote .nbtn:hover:not(:disabled) {
+  background: rgba(241, 242, 246, 0.24);
+}
+.nplain {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  /* Leaves room for the open menu above the bottom row. */
+  min-height: 74px;
+  gap: 14px;
+  padding: 0 4px;
+}
+
+.nhero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 204px;
+  border-radius: 16px;
+  background: var(--a);
+  color: #fff;
+  overflow: hidden;
+}
+.nhero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 0 14px;
+}
+.nhero .nface {
+  background: #fff;
+  color: var(--a);
+}
+.nhero-top h2 {
+  line-height: 1.25;
+}
+.nnum {
+  position: absolute;
+  top: 46px;
+  right: 16px;
+  z-index: 1;
+  text-align: right;
+}
+.nnum b {
+  display: block;
+  font-size: 44px;
+  font-weight: 700;
+  font-stretch: 112%;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+.nnum span {
+  font-size: 14px;
+  font-weight: 560;
+}
+/* A number that climbs leaves its room at the top left. */
+.nhero.rising .nnum {
+  top: 62px;
+  right: auto;
+  left: 14px;
+  text-align: left;
+}
+.nchart {
+  position: relative;
+  flex: 1;
+  min-height: 148px;
+}
+.nchart:last-child {
+  margin-bottom: 8px;
+}
+.nchart svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.ndot {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 3px solid var(--a);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px #fff;
+  transform: translate(-50%, -50%);
+}
+.nnow {
+  position: absolute;
+  white-space: nowrap;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--a);
+  font-size: 12.5px;
+  font-weight: 620;
+  line-height: 1.3;
+  transform: translate(-6px, calc(-100% - 11px));
+}
+.nnow.end { transform: translate(calc(-100% + 6px), calc(-100% - 11px)); }
+.nnow.under { transform: translate(-6px, 11px); }
+.nnow.end.under { transform: translate(calc(-100% + 6px), 11px); }
+.nlab {
+  position: absolute;
+  top: 88%;
+  font-size: 12.5px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.nrest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  padding: 2px 14px 10px;
+  font-size: 13px;
+}
+
+/* On a short screen the list gives way first, so "Auto-switch" stays in view. */
+.npanel > .nlist {
+  flex: 0 1 auto;
+  min-height: 118px;
+}
+.npace {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: #c5c8d0;
+  white-space: nowrap;
+}
+.npace-bar {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 6px;
+  background: #343947;
+}
+.npace-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--r1);
+}
+/* Where an even pace would be. */
+.npace-bar u {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2.5px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.nmore .npace {
+  display: grid;
+  gap: 4px;
+  margin: 3px 0;
+  padding: 0;
+}
+.nlist {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 6px;
+  max-height: 292px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 12px;
+}
+.nacc {
+  position: relative;
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.nacc-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+}
+/* The row is its own meter: the tint reaches as far as the account has left. */
+.nfill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--tint);
+  border-bottom: 4px solid var(--r1);
+  transition: width 0.5s var(--ease);
+}
+.nacc.off > .nfill {
+  opacity: 0.5;
+}
+.ngo {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 2px 7px 10px;
+  border-radius: 12px;
+}
+.ngo:focus-visible {
+  outline-offset: -3px;
+}
+.nname {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15.5px;
+  font-weight: 650;
+}
+.nacc .sub {
+  color: #c5c8d0;
+}
+.npct {
+  padding-right: 10px;
+  font-size: 18px;
+  font-weight: 680;
+  font-stretch: 104%;
+  letter-spacing: -0.02em;
+}
+.nacc .nbtn {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 13.5px;
+}
+.nacc .nbtn:not(.p) {
+  background: rgba(241, 242, 246, 0.09);
+}
+.nacc .nbtn:not(.p):hover:not(:disabled) {
+  background: rgba(241, 242, 246, 0.2);
+}
+.nacc-main > .nbtn {
+  margin-right: 9px;
+}
+.nmore {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 2px 10px 12px 48px;
+  font-size: 13px;
+}
+.nmore p {
+  display: flex;
+  gap: 8px;
+}
+.nmore p > span:first-child {
+  width: 46px;
+}
+.nmore p > b {
+  width: 66px;
+}
+.nmore p > .grow {
+  color: #c5c8d0;
+}
+.nmore .nrow {
+  gap: 6px;
+  margin-top: 6px;
+}
+.nhero.is-stale .nnum,
+.nhero.is-stale .nchart svg,
+.nacc.is-stale .npct,
+.nacc.is-stale > .nfill,
+.nlook .is-stale {
+  opacity: 0.6;
+}
+
+/* Stays in view when a very short screen makes the panel scroll. */
+.nfoot {
+  position: sticky;
+  bottom: -4px;
+  z-index: 2;
+  padding: 2px 4px 8px;
+  background: var(--ground);
+}
+.nsw {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 27px;
+  border-radius: 99px;
+  background: #737885;
+  transition: background 0.2s;
+}
+.nsw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.27);
+  transition: transform 0.3s var(--ease), width 0.2s var(--ease);
+}
+/* Pressed, the knob stretches towards where it is going. */
+.nsw:active:not(:disabled)::after {
+  width: 26px;
+}
+.nsw[aria-checked="true"]:active:not(:disabled)::after {
+  transform: translateX(14px);
+}
+.nsw[aria-checked="true"] {
+  background: #18794e;
+}
+.nsw[aria-checked="true"]::after {
+  transform: translateX(19px);
+}
+.nmenu-wrap {
+  position: relative;
+}
+.nmenu {
+  position: absolute;
+  right: 0;
+  bottom: 44px;
+  z-index: 2;
+  display: grid;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--soft);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.67);
+}
+.nmenu button {
+  padding: 9px 14px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.nmenu button:hover,
+.nmenu button:focus-visible {
+  background: var(--line);
+}
+.nmenu button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ─────────── grip: 18 px in every size ─────────── */
+
+.ngrip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 100%;
+  height: 18px;
+  color: #5b6172;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.ngrip svg {
+  width: 16px;
+  height: 12px;
+  overflow: visible;
+}
+.ngrip:hover,
+.ngrip:focus-visible,
+.is-dragging .ngrip {
+  color: var(--ink);
+}
+.ngrip:focus-visible {
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+.is-dragging,
+.is-dragging * {
+  cursor: ns-resize !important;
+}
+
+/* ─────────── motion ─────────── */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The outline swells and draws back in water.ts; what is inside floats up after it. */
+  .notch:not(.is-waiting) .ntab {
+    animation: nfade 0.2s;
+  }
+  .notch[data-opening] .nlook > *,
+  .notch[data-opening] .npanel > *,
+  .notch[data-opening] .nacc {
+    animation: nfloat 0.36s calc(var(--n, 0) * 35ms) var(--ease) backwards;
+  }
+  .nlook > :nth-child(2), .npanel > :nth-child(2), .nacc:nth-child(1) { --n: 1; }
+  .nlook > :nth-child(3), .npanel > :nth-child(3), .nacc:nth-child(2) { --n: 2; }
+  .nlook > :nth-child(4), .npanel > :nth-child(4), .nacc:nth-child(3) { --n: 3; }
+  .nlook > :nth-child(n + 5), .npanel > :nth-child(n + 5), .nacc:nth-child(n + 4) { --n: 4; }
+  /* Rings and bars fill, the graph runs up to now, and now gives one ripple. */
+  .notch:not(.is-waiting) .nlook .narc {
+    animation: npour 0.7s 0.1s var(--ease) backwards;
+  }
+  .nfill {
+    animation: nfill 0.7s 0.1s var(--ease) backwards;
+  }
+  .nchart svg {
+    animation: nreveal 0.7s 0.1s var(--ease) backwards;
+  }
+  .ndot,
+  .nnow {
+    animation: nfade 0.25s 0.4s backwards;
+  }
+  .ndot::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    opacity: 0;
+    animation: nripple 0.8s 0.5s ease-out;
+  }
+  /* The rings answer the pointer before the widget opens. */
+  .ntab > svg {
+    transition: transform 0.25s var(--ease);
+  }
+  .ntab:hover > svg {
+    transform: scale(1.06);
+  }
+  @keyframes nfade {
+    from { opacity: 0; }
+  }
+  @keyframes nfloat {
+    from { opacity: 0; transform: translateX(12px); }
+  }
+  @keyframes npour {
+    from { stroke-dasharray: 0 100; }
+  }
+  @keyframes nfill {
+    from { width: 0; }
+  }
+  @keyframes nreveal {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0); }
+  }
+  @keyframes nripple {
+    from { opacity: 0.8; transform: scale(0.5); }
+    to { opacity: 0; transform: scale(2.4); }
+  }
+  .narc {
+    transition: stroke-dasharray 0.5s var(--ease);
+  }
+  .is-spinning {
+    animation: nspin 0.9s linear infinite;
+  }
+  @keyframes nspin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

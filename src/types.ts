@@ -58,6 +58,14 @@ export interface SpendWindow extends UsageWindow {
   severity?: string;
 }
 
+/** Dollars spent on an account with no limit. Never a percentage. */
+export interface OpenSpend {
+  /** Major currency units spent this month, e.g. 3.08. */
+  used: number;
+  currency: string;
+  resetsAt?: string;
+}
+
 export interface Usage {
   fiveHour?: UsageWindow;
   sevenDay?: SevenDayWindow;
@@ -65,6 +73,10 @@ export interface Usage {
   scoped?: ScopedWindow[];
   /** Present on enterprise accounts, which have no rate-limit windows at all. */
   spend?: SpendWindow;
+  /** Spend with no limit set. Present instead of `spend`, never beside it. */
+  openSpend?: OpenSpend;
+  /** Windows the account has but the server sent no number for. Show a dash, never 0. */
+  unread?: Array<"fiveHour" | "sevenDay">;
 }
 
 /**
@@ -94,6 +106,8 @@ export type UsageStatus =
   | "unavailable"
   /** The CLI reported an error state for this account. */
   | "error"
+  /** A Console API key: billed per request, so there is no quota to read. */
+  | "payAsYouGo"
   /** No usage has ever been read, or a status this build does not know. */
   | "unknown"
   // eslint-disable-next-line @typescript-eslint/ban-types
@@ -116,6 +130,55 @@ export interface Account {
   usageFetchedAt?: string;
   /** Age of the measurement. Drives the staleness badge. */
   usageAgeSeconds?: number;
+  /** Claude refused the last usage check; the login is fine. */
+  checksRefused?: boolean;
+  /** What the account bills against. Absent from older backends: a subscription. */
+  kind?: AccountKind;
+  /** Dollar figures, on API-key accounts only. */
+  billing?: Billing;
+  /** ISO instant the sign-in itself ends. Absent means unknown, never "expired". */
+  loginExpiresAt?: string;
+  /** The account's colour, 1..5, when the user picked one. See `accountColour`. */
+  colour?: number;
+}
+
+/** A Claude subscription (quota windows) or a Console API key (pay as you go). */
+export type AccountKind = "subscription" | "apiKey";
+
+export interface DailySpend {
+  /** UTC day, `YYYY-MM-DD`. */
+  day: string;
+  usd: number;
+}
+
+export interface ModelSpend {
+  model: string;
+  usd: number;
+}
+
+/** What an API-key account has spent, and against what. Mirrors `model::Billing`. */
+export interface Billing {
+  /** `adminApi`: the organisation's cost report, exact. `estimate`: local Claude Code logs. */
+  source?: "adminApi" | "estimate";
+  monthToDateUsd: number;
+  todayUsd: number;
+  last7dUsd: number;
+  /** The last 31 UTC days, oldest first. */
+  daily: DailySpend[];
+  /** This month, largest first. */
+  byModel: ModelSpend[];
+  /** 00:00 UTC on the first of next month. */
+  resetsAt: string;
+  fetchedAt?: string;
+  error?: string;
+  hasAdminKey: boolean;
+  adminKeyHint?: string;
+  monthlyLimitUsd?: number;
+  prepaidBalanceUsd?: number;
+  balanceSetAt?: string;
+  balanceLeftUsd?: number;
+  /** For an estimate: when this account was first seen in use here. */
+  estimatedSince?: string;
 }
 
 /** A distinct credential store — native Windows, a WSL distro, or a profile dir. */
@@ -155,18 +218,21 @@ export interface Snapshot {
 
 // ── derived helpers ──────────────────────────────────────────────────────────
 
-/** Every window that gates this account, as `[label, pct]`. */
-export function bindingWindows(u: Usage | undefined): Array<[string, number]> {
-  if (!u) return [];
-  const out: Array<[string, number]> = [];
-  if (u.fiveHour) out.push(["5h", u.fiveHour.pct]);
-  if (u.sevenDay) out.push(["7d", u.sevenDay.pct]);
-  for (const s of u.scoped ?? []) out.push([s.name, s.pct]);
-  // Mirrors Account::binding_windows in src-tauri/src/model.rs. An enterprise
-  // account has nothing else, so omitting it made the account unmeasurable
-  // rather than simply limited by something different.
-  if (u.spend) out.push(["spend", u.spend.pct]);
-  return out;
+let countFable = false;
+
+/** The "I mostly use Fable" setting, kept in step by `useSettings`. Off until the settings are read. */
+export function setCountFable(on: boolean): void {
+  countFable = on;
+}
+
+/** Per-model windows that count as a limit. Mirrors `Usage::limiting_scoped`. */
+function limitingScoped(u: Usage): ScopedWindow[] {
+  return (u.scoped ?? []).filter((s) => countFable || !s.name.toLowerCase().includes("fable"));
+}
+
+/** The money cap, only when there are no plan limits. Mirrors `Usage::limiting_spend`. */
+function limitingSpend(u: Usage): SpendWindow | undefined {
+  return u.fiveHour || u.sevenDay || u.unread?.length ? undefined : u.spend;
 }
 
 /**
@@ -181,8 +247,9 @@ export function bindingWindow(u: Usage | undefined): UsageWindow | null {
   const windows: UsageWindow[] = [];
   if (u.fiveHour) windows.push(u.fiveHour);
   if (u.sevenDay) windows.push(u.sevenDay);
-  for (const scoped of u.scoped ?? []) windows.push(scoped);
-  if (u.spend) windows.push(u.spend);
+  windows.push(...limitingScoped(u));
+  const spend = limitingSpend(u);
+  if (spend) windows.push(spend);
 
   let binding: UsageWindow | null = null;
   for (const candidate of windows) if (!binding || candidate.pct > binding.pct) binding = candidate;
@@ -196,6 +263,46 @@ export function bindingWindow(u: Usage | undefined): UsageWindow | null {
  */
 export function bindingUtilisation(u: Usage | undefined): number | null {
   return bindingWindow(u)?.pct ?? null;
+}
+
+/** A Console API key account, billed per request from API credits. */
+export function isApiAccount(account: Pick<Account, "kind">): boolean {
+  return account.kind === "apiKey";
+}
+
+/** "$14.41". */
+export function formatUsd(value: number): string {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(value);
+}
+
+/**
+ * How much of a known money limit is used, 0..100: the monthly limit, or the
+ * prepaid balance, whichever is further along. `null` when neither is set.
+ * Mirrors `Account::credit_utilisation`.
+ */
+export function creditUtilisation(account: Account): number | null {
+  const b = account.billing;
+  if (!b) return null;
+  const pcts: number[] = [];
+  if (b.monthlyLimitUsd != null && b.monthlyLimitUsd > 0) pcts.push((b.monthToDateUsd / b.monthlyLimitUsd) * 100);
+  if (b.prepaidBalanceUsd != null && b.prepaidBalanceUsd > 0 && b.balanceLeftUsd != null) {
+    pcts.push(((b.prepaidBalanceUsd - b.balanceLeftUsd) / b.prepaidBalanceUsd) * 100);
+  }
+  return pcts.length ? Math.min(100, Math.max(0, ...pcts)) : null;
+}
+
+/** How full the account is, 0..100: its money limit for an API key, its binding window otherwise. */
+export function accountUtilisation(account: Account): number | null {
+  return isApiAccount(account) ? creditUtilisation(account) : bindingUtilisation(account.usage);
+}
+
+/** Whether a known money limit is used up. Mirrors `Account::is_out_of_credit`. */
+export function isOutOfCredit(account: Account): boolean {
+  const b = account.billing;
+  if (!b) return false;
+  const overLimit = b.monthlyLimitUsd != null && b.monthToDateUsd >= b.monthlyLimitUsd;
+  const noBalance = b.balanceLeftUsd != null && b.balanceLeftUsd <= 0;
+  return overLimit || noBalance;
 }
 
 /** Remaining percentage before the account hits a limit. */
@@ -219,7 +326,7 @@ export function windowHeadroom(u: Usage | undefined): number | null {
   const pcts: number[] = [];
   if (u.fiveHour) pcts.push(u.fiveHour.pct);
   if (u.sevenDay) pcts.push(u.sevenDay.pct);
-  for (const s of u.scoped ?? []) pcts.push(s.pct);
+  for (const s of limitingScoped(u)) pcts.push(s.pct);
   return pcts.length ? 100 - Math.max(...pcts) : null;
 }
 
@@ -234,14 +341,7 @@ export function windowHeadroom(u: Usage | undefined): number | null {
  */
 export function isEnterprise(usage: Usage | undefined): boolean {
   if (!usage?.spend) return false;
-  return !usage.fiveHour && !usage.sevenDay && (usage.scoped?.length ?? 0) === 0;
-}
-
-/** "$3.08 of $200.00" — the cap in the words the web UI uses. */
-export function formatSpend(spend: SpendWindow): string {
-  const money = (v: number) =>
-    new Intl.NumberFormat(undefined, { style: "currency", currency: spend.currency || "USD" }).format(v);
-  return `${money(spend.used)} of ${money(spend.limit)}`;
+  return !usage.fiveHour && !usage.sevenDay && !usage.unread?.length && (usage.scoped?.length ?? 0) === 0;
 }
 
 export type QuotaState = "ok" | "caution" | "danger";
@@ -252,48 +352,6 @@ export function quotaState(pct: number | null | undefined): QuotaState {
   if (pct >= 90) return "danger";
   if (pct >= 75) return "caution";
   return "ok";
-}
-
-export type PaceState = "ok" | "caution" | "danger";
-
-/**
- * Ratio of actual to expected 7-day utilisation ("1.1×"), or null when the
- * window is missing an expectation to compare against.
- */
-export function paceRatio(sevenDay: SevenDayWindow | undefined): number | null {
-  if (!sevenDay || sevenDay.expectedPct == null || sevenDay.expectedPct === 0) return null;
-  return sevenDay.pct / sevenDay.expectedPct;
-}
-
-/**
- * Colour state for the pace column. The usage API's `aheadOfPace` and
- * `willLastToReset` are authoritative — they come from the server, not our
- * arithmetic — so they drive the colour whenever present. The derived ratio
- * is only used to grade severity when no flag is available at all; a
- * disagreement between our ratio and the server's flag must never win.
- */
-export function paceState(sevenDay: SevenDayWindow | undefined, ratio: number | null): PaceState {
-  const ahead = sevenDay?.aheadOfPace;
-  if (ahead === false) return "ok";
-  if (ahead === true) {
-    return sevenDay?.willLastToReset === false ? "danger" : "caution";
-  }
-  // No authoritative flag on this window — fall back to the ratio, and only
-  // colour when it is genuinely off-pace.
-  if (ratio == null) return "ok";
-  if (ratio >= 2.0) return "danger";
-  if (ratio >= 1.5) return "caution";
-  return "ok";
-}
-
-/** Format a measurement age the way the staleness badge reads it. */
-export function ageLabel(seconds: number | undefined): string | null {
-  if (seconds == null) return null;
-  if (seconds < 30) return null; // current enough to say nothing
-  if (seconds < 90) return "1m old";
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m old`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h old`;
-  return `${Math.round(seconds / 86400)}d old`;
 }
 
 /** Mask an email for display. People screenshot this app. */
@@ -385,6 +443,26 @@ export interface Settings {
    * because a pre-0.3 backend does not send it.
    */
   displayMode?: "used" | "left";
+  /**
+   * Whether the screen-edge notch is shown. On by default, also for a file
+   * written by 0.3.0. Mirrors `Settings::notch_enabled`.
+   */
+  notchEnabled: boolean;
+  /**
+   * Where the notch sits along the right edge, as a fraction of its travel
+   * range: 0 is the top, 1 the bottom, `null` is centred. Written by the
+   * notch's own drag grip, not by a settings control.
+   */
+  notchOffset: number | null;
+  /**
+   * Keep Claude Code from stopping running sessions with its "session belongs
+   * to another account" prompt, by setting one key in its settings.json. On by
+   * default. Optional because an older backend does not send it: the UI treats
+   * a missing value as on. Mirrors `Settings::skip_account_dialog`.
+   */
+  skipAccountDialog?: boolean;
+  /** "I mostly use Fable": count the Fable weekly limit when switching. Default off. */
+  countFable?: boolean;
 }
 
 export interface SettingsSnapshot {
@@ -413,6 +491,37 @@ export interface DaemonStatus {
   phase: DaemonPhase;
   updatedAt: string;
 }
+
+// ── notch ─────────────────────────────────────────────────────────────────
+
+/** Mirrors `src-tauri/src/notch.rs`, serde camelCase. */
+export type NotchMode = "collapsed" | "peek" | "expanded";
+
+/** Curved on macOS and Windows, a plain opaque rectangle on Linux. */
+export type NotchShape = "curved" | "square";
+
+/** Why the notch is not the surface right now. */
+export type NotchReason = "disabled" | "wayland" | "noMonitor" | "showFailed" | "offscreen";
+
+export interface NotchStatus {
+  /** This session can show a notch at all (false on Wayland). */
+  supported: boolean;
+  /** The "Show the notch" setting is on. */
+  enabled: boolean;
+  /** Shown and confirmed on screen. Only then is the tray icon hidden. */
+  active: boolean;
+  reason: NotchReason | null;
+  shape: NotchShape;
+  /** Fraction of the travel range, `null` = centred. */
+  offset: number | null;
+  mode: NotchMode;
+}
+
+/** A keyboard step on the grip: arrows 2 %, Page keys 10 %, Home and End the ends. */
+export type NudgeStep = "up" | "down" | "pageUp" | "pageDown" | "home" | "end";
+
+/** The two screens of the main window that other windows can ask for. */
+export type MainView = "home" | "settings";
 
 // ── about ─────────────────────────────────────────────────────────────────
 
@@ -443,6 +552,54 @@ export interface ClaudeBinaryStatus {
   source: "env-override" | "setting" | "path" | "well-known" | null;
   /** User-facing sentence explaining why nothing was found, else null. */
   message: string | null;
+}
+
+/**
+ * How Claude Code's settings.json came out for the "skip the account prompt"
+ * setting. `pending` means no result for the current setting yet.
+ */
+export type AccountDialogState =
+  | "pending"
+  | "applied"
+  | "userValue"
+  | "invalid"
+  | "unsupported"
+  | "off"
+  | "busy"
+  | "error";
+
+/** Which kind of value of their own the user has set: `"0"` (off) or anything else. */
+export type AccountDialogUserValue = "off" | "other";
+
+/** The installed Claude Code, known separately from the file's result. */
+export interface AccountDialogVersion {
+  state: "pending" | "known" | "unknown";
+  /** major.minor.patch when known. */
+  value: string | null;
+  /** Known to be older than the first Claude Code that understands the setting. */
+  tooOld: boolean;
+}
+
+/**
+ * What the Settings screen is told about the "skip the account prompt"
+ * setting, mirroring `src-tauri/src/account_dialog.rs::Status`. Nothing in it
+ * comes from inside the user's settings.json.
+ */
+export interface AccountDialogStatus {
+  /** The saved setting this result is for ... */
+  enabled: boolean;
+  /** ... and the settings revision it was read at. */
+  preferenceRevision: number;
+  /** The settings.json that was looked at. */
+  path: string;
+  state: AccountDialogState;
+  /** A fixed sentence for `busy` and `error`, else null. */
+  detail: string | null;
+  /** With `userValue`: what kind of value it is. */
+  userValue: AccountDialogUserValue | null;
+  /** The setting is off, but something this app added is still in the file. */
+  removalPending: boolean;
+  claudeVersion: AccountDialogVersion;
 }
 
 // ── history ───────────────────────────────────────────────────────────────

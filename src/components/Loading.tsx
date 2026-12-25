@@ -6,6 +6,8 @@
  * it and `role="status"` announces it when it appears.
  */
 
+import WaterLoader from "./WaterLoader";
+
 /** Inline, for a value that is loading inside a line of existing UI. */
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
@@ -19,7 +21,8 @@ export function Loading({ label = "Loading" }: { label?: string }) {
 export function LoadingPane({ label = "Loading" }: { label?: string }) {
   return (
     <div className="loading-pane" role="status">
-      <span className="loading">{label}</span>
+      <WaterLoader size={52} />
+      <span className="s m">{label}</span>
     </div>
   );
 }

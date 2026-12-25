@@ -88,26 +88,6 @@ export function formatClock(
   return `${day} ${time}`;
 }
 
-/**
- * Full instant for the expanded details panel, e.g. `"Jul 29, 2026, 3:00 PM"`.
- * Spelled out in components rather than `dateStyle`/`timeStyle` because those
- * cannot be combined with the `hourCycle` the 24h case needs.
- */
-export function formatInstant(
-  iso: string | undefined,
-  fmt: ClockFormat,
-  locale?: string,
-): string | null {
-  const ms = parse(iso);
-  if (ms === null) return null;
-  return new Intl.DateTimeFormat(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    ...timeOptions(fmt),
-  }).format(new Date(ms));
-}
-
 interface Ticker {
   timer: number;
   subscribers: Set<(now: number) => void>;
@@ -172,20 +152,4 @@ export function formatDayClock(
     return `${day} ${time}`;
   }
   return formatClock(iso, fmt, now, locale);
-}
-
-/**
- * `"in 2h 6m · 6:30 PM"` — the countdown people act on plus the clock they
- * plan by, for places with room for both. Null when the instant is unknown.
- */
-export function formatWhen(
-  iso: string | undefined,
-  fmt: ClockFormat,
-  now = Date.now(),
-  locale?: string,
-): string | null {
-  const countdown = formatCountdown(iso, now);
-  const clock = formatDayClock(iso, fmt, now, locale);
-  if (countdown === null || clock === null) return null;
-  return countdown === "now" ? `now · ${clock}` : `in ${countdown} · ${clock}`;
 }

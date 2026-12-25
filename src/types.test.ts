@@ -1,14 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  creditUtilisation,
+  type Billing,
   bindingUtilisation,
   bindingWindow,
-  bindingWindows,
   displayName,
-  formatSpend,
   headroom,
   isEnterprise,
   maskEmail,
+  setCountFable,
   windowHeadroom,
   type Account,
   type SpendWindow,
@@ -25,6 +26,8 @@ function account(fields: Partial<Account>): Account {
  * window, which is the invariant these cover.
  */
 describe("bindingWindow", () => {
+  afterEach(() => setCountFable(false));
+
   it("returns the highest-utilised window, not the first one", () => {
     const usage: Usage = { fiveHour: { pct: 90 }, sevenDay: { pct: 40 } };
     expect(bindingWindow(usage)?.pct).toBe(90);
@@ -34,10 +37,29 @@ describe("bindingWindow", () => {
     const usage: Usage = {
       fiveHour: { pct: 10 },
       sevenDay: { pct: 20 },
-      scoped: [{ name: "Fable", pct: 97, resetsAt: "2026-08-01T00:00:00Z" }],
+      scoped: [{ name: "Opus", pct: 97, resetsAt: "2026-08-01T00:00:00Z" }],
     };
     expect(bindingWindow(usage)?.pct).toBe(97);
     expect(bindingWindow(usage)?.resetsAt).toBe("2026-08-01T00:00:00Z");
+  });
+
+  it("counts Fable's weekly limit only for someone who says they mostly use Fable", () => {
+    const usage: Usage = {
+      fiveHour: { pct: 10 },
+      sevenDay: { pct: 20 },
+      scoped: [{ name: "Fable", pct: 97 }],
+    };
+    expect(bindingWindow(usage)?.pct).toBe(20);
+    expect(windowHeadroom(usage)).toBe(80);
+    setCountFable(true);
+    expect(bindingWindow(usage)?.pct).toBe(97);
+    expect(windowHeadroom(usage)).toBe(3);
+  });
+
+  it("ignores the money cap while a plan window could not be read", () => {
+    const spend: SpendWindow = { pct: 60, used: 6, limit: 10, currency: "USD" };
+    expect(bindingWindow({ spend, unread: ["fiveHour"] })).toBeNull();
+    expect(isEnterprise({ spend, unread: ["fiveHour"] })).toBe(false);
   });
 
   it("carries the reset belonging to the window it picked", () => {
@@ -138,7 +160,6 @@ describe("enterprise spend cap", () => {
     // Without it the account has no binding utilisation: never switched away
     // from however much of the cap is gone, and no headroom to contribute.
     expect(bindingUtilisation({ spend })).toBe(1.54);
-    expect(bindingWindows({ spend })).toEqual([["spend", 1.54]]);
   });
 
   it("pairs the cap's percentage with the cap's own reset, not another window's", () => {
@@ -168,8 +189,37 @@ describe("enterprise spend cap", () => {
     expect(isEnterprise({ fiveHour: { pct: 10 } })).toBe(false);
     expect(isEnterprise(undefined)).toBe(false);
   });
+});
 
-  it("states the cap the way the web UI does", () => {
-    expect(formatSpend(spend)).toBe("$3.08 of $200.00");
+describe("API-key account money helpers", () => {
+  const billing = (patch: Partial<Billing> = {}): Billing => ({
+    monthToDateUsd: 14.41,
+    todayUsd: 1,
+    last7dUsd: 5,
+    daily: [],
+    byModel: [],
+    resetsAt: "2026-11-01T00:00:00Z",
+    hasAdminKey: true,
+    source: "adminApi",
+    ...patch,
+  });
+  const api = (b?: Billing): Account => ({
+    number: 4,
+    email: "api-key-4@token.local",
+    active: false,
+    usageStatus: "payAsYouGo",
+    kind: "apiKey",
+    billing: b,
+  });
+
+  it("measures the further-along of the monthly limit and the balance", () => {
+    expect(creditUtilisation(api(billing()))).toBeNull();
+    expect(creditUtilisation(api(billing({ monthlyLimitUsd: 50, monthToDateUsd: 25 })))).toBe(50);
+    expect(
+      creditUtilisation(
+        api(billing({ monthlyLimitUsd: 100, monthToDateUsd: 10, prepaidBalanceUsd: 200, balanceLeftUsd: 50 })),
+      ),
+    ).toBe(75);
+    expect(creditUtilisation(api(billing({ monthlyLimitUsd: 10, monthToDateUsd: 30 })))).toBe(100);
   });
 });

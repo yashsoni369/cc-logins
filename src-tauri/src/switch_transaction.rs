@@ -239,6 +239,29 @@ fn remove_stage(path: &std::path::Path) {
     }
 }
 
+/// Whether the settings' `oauthAccount` is some account other than `number`.
+/// Another program can change that name under the login; a copy of it must not
+/// become this account's saved settings.
+fn config_names_another_account(
+    config: &[u8],
+    sequence: &Map<String, Value>,
+    number: &str,
+) -> bool {
+    let text = |map: Option<&Value>, key: &str| {
+        let value = map.and_then(|map| map.get(key)).and_then(Value::as_str);
+        value.unwrap_or_default().to_string()
+    };
+    let config = serde_json::from_slice::<Value>(config).unwrap_or_default();
+    let named = config.get("oauthAccount");
+    let record = sequence.get("accounts").and_then(|all| all.get(number));
+    let (named_email, email) = (text(named, "emailAddress"), text(record, "email"));
+    if named_email.is_empty() || email.is_empty() {
+        return false;
+    }
+    !named_email.eq_ignore_ascii_case(&email)
+        || text(named, "organizationUuid") != text(record, "organizationUuid")
+}
+
 /// Execute a prepared, network-free switch while the caller holds
 /// [`LiveStateLocks`]. Before-images are protected and journaled before any
 /// live or vault mutation. Any pre-commit failure attempts a complete exact
@@ -391,12 +414,16 @@ pub(crate) fn execute_locked<H: StoreHost>(
                 config_backup_path,
             } => {
                 store.write_account_credentials(number, email, &active_value)?;
-                crate::durable_fs::stage_sibling(
-                    config_backup_path,
-                    &config_before.bytes,
-                    Some(0o600),
-                )?
-                .commit()?;
+                if config_names_another_account(&config_before.bytes, &plan.sequence, number) {
+                    log::warn!("settings name another account; keeping account {number}'s copy");
+                } else {
+                    crate::durable_fs::stage_sibling(
+                        config_backup_path,
+                        &config_before.bytes,
+                        Some(0o600),
+                    )?
+                    .commit()?;
+                }
             }
             OutgoingDestination::Unclaimed => {
                 let mut context = Map::new();
@@ -1103,6 +1130,32 @@ mod tests {
             }))
             .unwrap()
         );
+    }
+
+    #[test]
+    fn transaction_keeps_claude_codes_key_order_in_the_global_config() {
+        let env = setup();
+        let (mut store, plan, _, _, _) = transaction_fixture(&env);
+        fs::write(
+            crate::paths::global_config_path(),
+            r#"{"zeta":1,"knownAccounts":{"u-2":{"emailAddress":"b@example.com"},"u-1":{"emailAddress":"a@example.com"}},"oauthAccount":{"emailAddress":"old@example.com"},"alpha":{"y":1,"x":2}}"#,
+        )
+        .unwrap();
+
+        execute_locked(&mut store, plan, &NoFaults).unwrap();
+
+        let text = fs::read_to_string(crate::paths::global_config_path()).unwrap();
+        let config: Map<String, Value> = serde_json::from_str(&text).unwrap();
+        let keys =
+            |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
+        assert_eq!(
+            config.keys().cloned().collect::<Vec<_>>(),
+            ["zeta", "knownAccounts", "oauthAccount", "alpha"]
+        );
+        assert_eq!(keys(&config["knownAccounts"]), ["u-2", "u-1"]);
+        assert_eq!(keys(&config["alpha"]), ["y", "x"]);
+        assert!(text.find("\"knownAccounts\"").unwrap() < text.find("\"oauthAccount\"").unwrap());
+        assert_eq!(config["oauthAccount"]["emailAddress"], "target@example.com");
     }
 
     #[test]

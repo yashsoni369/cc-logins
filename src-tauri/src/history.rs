@@ -81,7 +81,7 @@ use thiserror::Error;
 use crate::model::{Snapshot, Usage};
 
 /// The highest utilisation across every window that gates an account —
-/// five-hour, seven-day, every scoped per-model window, and an enterprise
+/// five-hour, seven-day, the per-model windows that count, and an enterprise
 /// spend cap. Mirrors `bindingUtilisation()` in `src/types.ts`: this is the
 /// number that actually decides when the account gets skipped, not any single
 /// window.
@@ -101,10 +101,10 @@ fn binding_pct(usage: &Usage) -> Option<f64> {
     if let Some(w) = &usage.seven_day {
         consider(w.pct);
     }
-    for w in usage.scoped.iter().flatten() {
+    for w in usage.limiting_scoped() {
         consider(w.pct);
     }
-    if let Some(s) = &usage.spend {
+    if let Some(s) = usage.limiting_spend() {
         consider(s.pct);
     }
     best
@@ -831,6 +831,8 @@ mod tests {
                     usage_status: UsageStatus::Ok,
                     usage: Some(Usage {
                         spend: None,
+                        open_spend: None,
+                        unread: None,
                         five_hour: Some(UsageWindow {
                             pct: five_hour_pct,
                             ..Default::default()

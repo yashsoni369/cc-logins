@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { formatClock, formatCountdown, formatDayClock, formatInstant, formatWhen, useNow } from "@/lib/time";
+import { formatClock, formatCountdown, formatDayClock, useNow } from "@/lib/time";
 
 // Local noon, so every offset below stays inside the same local day whatever
 // timezone the runner is in. Locales are always passed explicitly for the same
@@ -85,19 +85,6 @@ describe("formatClock", () => {
   });
 });
 
-describe("formatInstant", () => {
-  it("carries the full date alongside the chosen clock", () => {
-    const instant = at(2026, 6, 29, 15, 0);
-    expect(norm(formatInstant(instant, "24h", "en-US"))).toMatch(/^Jul 29, 2026\b.*\b15:00$/);
-    expect(norm(formatInstant(instant, "12h", "en-US"))).toMatch(/^Jul 29, 2026\b.*\b3:00 PM$/);
-  });
-
-  it("returns null for unknown input", () => {
-    expect(formatInstant(undefined, "24h", "en-US")).toBeNull();
-    expect(formatInstant("nope", "24h", "en-US")).toBeNull();
-  });
-});
-
 describe("useNow", () => {
   afterEach(() => vi.useRealTimers());
 
@@ -143,15 +130,5 @@ describe("formatDayClock", () => {
 
   it("returns null rather than inventing a value", () => {
     expect(formatDayClock(undefined, "24h", NOW)).toBeNull();
-  });
-});
-
-describe("formatWhen", () => {
-  it("joins the countdown and the clock", () => {
-    expect(norm(formatWhen(after(2 * 3600 + 6 * 60), "24h", NOW))).toMatch(/^in 2h 6m · \d{2}:\d{2}$/);
-  });
-
-  it("is null when the instant is unknown", () => {
-    expect(formatWhen(undefined, "24h", NOW)).toBeNull();
   });
 });

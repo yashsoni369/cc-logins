@@ -1,37 +1,29 @@
-//! Tray icon rasterisation.
+//! The icon near the clock: the widget's rings, small.
 //!
-//! The Windows system tray shows an image and a hover tooltip — it has no text
-//! label (`set_title` is macOS-only, and Linux panels discourage titles). So the
-//! utilisation number is drawn *into* the icon bitmap and the bitmap is redrawn
-//! whenever the displayed value changes.
+//! The 5-hour limit is the outer ring and the week the inner one, filled with
+//! what the user chose to see (left or used). An account with one limit gets
+//! one ring. The exact number is in the hover text (`poller::tray_tooltip`).
 //!
-//! Text is deliberately not rendered with a font. At 16px a system font's digits
-//! collapse into grey mush; a hand-built 3x5 segment set stays pixel-crisp at
-//! every integer scale and costs no dependency and no font licence.
+//! Colour encodes state and nothing else (PRODUCT.md): a healthy ring is a
+//! near-neutral ink. macOS keeps only the alpha channel, so a low account also
+//! gets a dot in the middle, small then large (see [`State::dot`]).
 //!
-//! Design contract (see PRODUCT.md): colour encodes quota state and nothing
-//! else. A healthy account is drawn in a near-neutral ink on the transparent
-//! face with no colour at all.
-//!
-//! ## Why colour is not the only state channel
-//!
-//! macOS renders the tray icon as a template image — AppKit keeps the alpha
-//! channel and throws the colour away, so the ramp above is invisible there.
-//! State is therefore *also* encoded as **severity pips** under the numerals
-//! (see [`State::severity_pips`]): none / one / two for healthy / caution /
-//! critical. Shape survives an alpha-only render; colour does not.
-//!
-//! ## Ambient theme vs. app theme
-//!
-//! The icon must also read against the **OS taskbar/menu-bar background**,
-//! which is an entirely different surface from this app's own day/night
-//! setting. Someone can run the app in night mode while Windows itself uses a
-//! light taskbar — the icon sits in the taskbar, not in the app window, so it
-//! has to follow the taskbar's theme. [`AmbientTheme`] is that signal, probed
-//! fresh from the OS and threaded through [`IconSpec`]; nothing in this module
-//! reads the app's own settings.
+//! The icon sits on the OS taskbar, not in the app window, so its ink follows
+//! the taskbar's theme ([`AmbientTheme`]) and never the app's own setting.
 
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tiny_skia::{
+    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform,
+};
+
+/// The "What's left / What's used" setting, kept in step by `SettingsStore`.
+static SHOW_LEFT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_show_left(on: bool) {
+    SHOW_LEFT.store(on, Ordering::Relaxed);
+}
 
 /// The background the tray icon is actually composited against: the OS
 /// taskbar (Windows/Linux) or menu bar (macOS). Deliberately independent of
@@ -152,7 +144,7 @@ impl State {
         }
     }
 
-    /// Foreground colour for the numeral and arc, tuned for the ambient
+    /// Foreground colour for the rings, tuned for the ambient
     /// taskbar background.
     ///
     /// Dark-taskbar values are sRGB, matching the `--ink` / `--caution` /
@@ -189,49 +181,26 @@ impl State {
         }
     }
 
-    /// Number of severity pips drawn under the numerals — the colour-free
-    /// half of the state encoding, and the only half macOS shows.
-    ///
-    /// Counting marks beats every ring-based alternative here: the ring is
-    /// dropped entirely below 24px, dashing it would collide with [`Stale`],
-    /// and thickness changes are not readable in isolation. Pips ride with
-    /// the glyph run, so they exist at every size.
-    ///
-    /// [`Stale`]: State::Stale
-    fn severity_pips(self) -> u32 {
+    /// Radius of the middle dot as a share of the icon: the colour-free half of
+    /// the state, and the only half macOS shows.
+    fn dot(self) -> f32 {
         match self {
-            State::Caution => 1,
-            State::Critical => 2,
-            // Healthy is unmarked; the rest carry their own glyph or ring
-            // treatment (arrow, dash, dashed track) already.
-            _ => 0,
-        }
-    }
-
-    /// The unfilled portion of the ring. "Dimmer than the primary ink,
-    /// legible against the ambient background" in both themes: on a dark
-    /// taskbar that means lighter-than-background grey; on a light taskbar
-    /// it means darker-than-background grey. The stale variant moves a step
-    /// *toward* the background (rather than away from it) to read as
-    /// visibly de-emphasised in both cases.
-    fn track(self, theme: AmbientTheme) -> Color {
-        match theme {
-            AmbientTheme::Dark => match self {
-                State::Stale => Color::from_rgba8(0x55, 0x54, 0x51, 160),
-                _ => Color::from_rgba8(0x66, 0x65, 0x62, 200),
-            },
-            AmbientTheme::Light => match self {
-                State::Stale => Color::from_rgba8(0xB5, 0xB3, 0xAF, 160),
-                _ => Color::from_rgba8(0x8C, 0x8A, 0x86, 200),
-            },
+            State::Caution => 0.055,
+            State::Critical => 0.09,
+            _ => 0.0,
         }
     }
 }
 
-/// What to draw. `utilisation` is the worst window's percentage, 0..=100.
+/// What to draw.
 #[derive(Debug, Clone, Copy)]
 pub struct IconSpec {
+    /// The fullest limit, 0..=100: what the state and the hover text go by.
     pub utilisation: Option<f32>,
+    /// Used percentages, outer ring first. The second is empty with one limit.
+    pub rings: [Option<f32>; 2],
+    /// Fill the rings with what is left instead of what is used.
+    pub left: bool,
     pub state: State,
     /// Rotation of the arc for the switching animation, in turns (0.0..1.0).
     pub spin: f32,
@@ -244,57 +213,55 @@ impl IconSpec {
     pub fn resting(utilisation: f32, theme: AmbientTheme) -> Self {
         Self {
             utilisation: Some(utilisation),
+            rings: [Some(utilisation), None],
             state: State::from_utilisation(utilisation),
-            spin: 0.0,
-            theme,
+            ..Self::blank(State::Ok, theme)
         }
     }
 
     pub fn unconfigured(theme: AmbientTheme) -> Self {
+        Self::blank(State::Unconfigured, theme)
+    }
+
+    /// No reading to show, in the given state.
+    pub fn blank(state: State, theme: AmbientTheme) -> Self {
         Self {
             utilisation: None,
-            state: State::Unconfigured,
+            rings: [None, None],
+            left: SHOW_LEFT.load(Ordering::Relaxed),
+            state,
             spin: 0.0,
             theme,
         }
     }
 
-    /// A cheap identity for the rendered result. The rasteriser is only re-run
-    /// when this changes, which at 16px is a handful of times an hour rather
-    /// than once per poll. Folding in `theme` means a taskbar theme change
-    /// (e.g. Windows flipping light/dark) forces a redraw instead of leaving
-    /// a stale, wrong-contrast bitmap on screen.
+    /// The percentage as the user chose to see it.
+    pub fn shown(&self, used: f32) -> f32 {
+        let used = used.clamp(0.0, 100.0);
+        if self.left {
+            100.0 - used
+        } else {
+            used
+        }
+    }
+
+    /// A cheap identity for the rendered result: the icon is only redrawn when
+    /// this changes, including when the taskbar theme or the setting does.
     pub fn cache_key(&self) -> u64 {
-        let pct = self.utilisation.map(|p| p.round() as i64).unwrap_or(-1);
-        let spin = (self.spin * 12.0).round() as i64;
-        let theme = matches!(self.theme, AmbientTheme::Light) as u64;
-        ((pct + 1) as u64) << 32 | (theme << 16) | (self.state as u64) << 8 | (spin as u64 & 0xFF)
+        let whole = |p: Option<f32>| p.map_or(-1, |p| p.round() as i64);
+        let mut hasher = DefaultHasher::new();
+        (
+            whole(self.utilisation),
+            self.rings.map(whole),
+            self.left,
+            self.state as u8,
+            (self.spin * 12.0).round() as i64,
+            matches!(self.theme, AmbientTheme::Light),
+        )
+            .hash(&mut hasher);
+        hasher.finish()
     }
 }
-
-// ── 3x5 digit set ────────────────────────────────────────────────────────────
-// Each digit is 5 rows of 3 bits, most-significant bit leftmost.
-const DIGITS: [[u8; 5]; 10] = [
-    [0b111, 0b101, 0b101, 0b101, 0b111], // 0
-    [0b010, 0b110, 0b010, 0b010, 0b111], // 1
-    [0b111, 0b001, 0b111, 0b100, 0b111], // 2
-    [0b111, 0b001, 0b111, 0b001, 0b111], // 3
-    [0b101, 0b101, 0b111, 0b001, 0b001], // 4
-    [0b111, 0b100, 0b111, 0b001, 0b111], // 5
-    [0b111, 0b100, 0b111, 0b101, 0b111], // 6
-    [0b111, 0b001, 0b001, 0b001, 0b001], // 7
-    [0b111, 0b101, 0b111, 0b101, 0b111], // 8
-    [0b111, 0b101, 0b111, 0b001, 0b111], // 9
-];
-
-/// Em dash, for the unconfigured state.
-const DASH: [u8; 5] = [0b000, 0b000, 0b111, 0b000, 0b000];
-/// Right arrow, for the switching state.
-const ARROW: [u8; 5] = [0b010, 0b001, 0b111, 0b001, 0b010];
-
-const GLYPH_W: u32 = 3;
-const GLYPH_H: u32 = 5;
-const GLYPH_GAP: u32 = 1;
 
 /// Render an RGBA8 icon of `size` x `size` pixels.
 ///
@@ -304,48 +271,74 @@ const GLYPH_GAP: u32 = 1;
 /// edge of the arc renders too dark.
 pub fn render(spec: IconSpec, size: u32) -> Vec<u8> {
     let mut pm = Pixmap::new(size, size).expect("non-zero icon size");
+    let s = size as f32;
+    let two = spec.rings[1].is_some();
+    let width = s * if two { 0.14 } else { 0.17 };
+    let outer = s / 2.0 - width / 2.0 - s * 0.03;
+    let radii = [outer, outer - width - s * 0.07];
+    let ink = spec.state.ink(spec.theme);
+    let mut faint = ink;
+    faint.set_alpha(0.28);
 
-    // The ring only appears where there is room for it. At 16px the digits
-    // need the whole face, and a 1px ring around them reads as noise.
-    let draw_ring = size >= 24;
-    if draw_ring {
-        draw_arc(&mut pm, spec, size);
+    for (index, r) in radii.into_iter().take(if two { 2 } else { 1 }).enumerate() {
+        match spec.state {
+            // No reading: dotted, as in the widget, never an empty ring.
+            State::Stale | State::Unconfigured => {
+                draw_ring(&mut pm, r, 0.0, 1.0, s * 0.11, ink, true)
+            }
+            State::Switching => {
+                draw_ring(&mut pm, r, 0.0, 1.0, width, faint, false);
+                draw_ring(&mut pm, r, spec.spin, 0.25, width, ink, false);
+            }
+            _ => {
+                let used = spec.rings[index].unwrap_or(0.0);
+                let colour = State::from_utilisation(used).ink(spec.theme);
+                let mut track = State::Ok.ink(spec.theme);
+                track.set_alpha(0.28);
+                draw_ring(&mut pm, r, 0.0, 1.0, width, track, false);
+                draw_ring(
+                    &mut pm,
+                    r,
+                    0.0,
+                    spec.shown(used) / 100.0,
+                    width,
+                    colour,
+                    false,
+                );
+            }
+        }
     }
 
-    let glyphs = glyphs_for(spec);
-    if !glyphs.is_empty() {
-        // Fit the glyph run to the space left by the ring.
-        let inner = if draw_ring {
-            (size as f32 * 0.60) as u32
-        } else {
-            size - 2
-        };
-        let run_w = glyphs.len() as u32 * GLYPH_W + (glyphs.len() as u32 - 1) * GLYPH_GAP;
-        let scale = ((inner / run_w.max(1)).min(inner / GLYPH_H)).max(1);
-
-        let total_w = run_w * scale;
-        let total_h = GLYPH_H * scale;
-        let ox = (size.saturating_sub(total_w)) / 2;
-        let oy = (size.saturating_sub(total_h)) / 2;
-
-        let ink = spec.state.ink(spec.theme);
-        for (i, g) in glyphs.iter().enumerate() {
-            let gx = ox + i as u32 * (GLYPH_W + GLYPH_GAP) * scale;
-            blit_glyph(&mut pm, g, gx, oy, scale, ink);
+    let (mid, mut path) = (s / 2.0, PathBuilder::new());
+    if spec.state == State::Unconfigured {
+        // A plus: click to add an account.
+        let (arm, thick) = (s * 0.17, s * 0.045);
+        for (w, h) in [(arm, thick), (thick, arm)] {
+            if let Some(r) = tiny_skia::Rect::from_ltrb(mid - w, mid - h, mid + w, mid + h) {
+                path.push_rect(r);
+            }
         }
-
-        // The colour-free state signal. Drawn regardless of `draw_ring`, so
-        // it is still there at 16px where the ring is not.
-        draw_pips(
-            &mut pm,
-            spec.state.severity_pips(),
-            oy + total_h,
-            scale,
-            ink,
+    } else if spec.state.dot() > 0.0 {
+        path.push_circle(mid, mid, s * spec.state.dot());
+    }
+    if let Some(path) = path.finish() {
+        pm.fill_path(
+            &path,
+            &paint(ink),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
         );
     }
 
     demultiply(pm)
+}
+
+fn paint(colour: Color) -> Paint<'static> {
+    let mut paint = Paint::default();
+    paint.set_color(colour);
+    paint.anti_alias = true;
+    paint
 }
 
 /// Convert tiny-skia's premultiplied buffer to straight RGBA.
@@ -358,70 +351,36 @@ fn demultiply(pm: Pixmap) -> Vec<u8> {
     out
 }
 
-fn glyphs_for(spec: IconSpec) -> Vec<[u8; 5]> {
-    match spec.state {
-        State::Unconfigured => vec![DASH],
-        State::Switching => vec![ARROW],
-        _ => match spec.utilisation {
-            None => vec![DASH],
-            Some(p) => {
-                let v = p.round().clamp(0.0, 99.0) as u32;
-                if v >= 10 {
-                    vec![DIGITS[(v / 10) as usize], DIGITS[(v % 10) as usize]]
-                } else {
-                    vec![DIGITS[v as usize]]
-                }
-            }
-        },
-    }
-}
-
-/// Draw the track and, for a known utilisation, the filled arc.
-fn draw_arc(pm: &mut Pixmap, spec: IconSpec, size: u32) {
-    let s = size as f32;
-    let stroke_w = (s * 0.075).max(1.5);
-    let r = s / 2.0 - stroke_w / 2.0 - 1.0;
-    let cx = s / 2.0;
-    let cy = s / 2.0;
-
-    // `mut` because `dash` is set per-branch below (stale draws dashed).
-    let mut stroke = Stroke {
-        width: stroke_w,
-        ..Default::default()
-    };
-
-    // Track. Stale draws it dashed to signal that the reading is not current.
-    if let Some(path) = arc_path(cx, cy, r, 0.0, 1.0) {
-        let mut paint = Paint::default();
-        paint.set_color(spec.state.track(spec.theme));
-        paint.anti_alias = true;
-        if spec.state == State::Stale {
-            stroke.dash = tiny_skia::StrokeDash::new(vec![stroke_w * 1.6, stroke_w * 1.6], 0.0);
-        }
-        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-        stroke.dash = None;
-    }
-
-    if spec.state == State::Unconfigured || spec.state == State::Stale {
+/// One ring, or part of one, clockwise from 12 o'clock.
+fn draw_ring(
+    pm: &mut Pixmap,
+    r: f32,
+    start: f32,
+    sweep: f32,
+    width: f32,
+    colour: Color,
+    dotted: bool,
+) {
+    if sweep <= 0.005 {
         return;
     }
-
-    let (start, sweep) = match spec.state {
-        // A fixed 90-degree segment that the caller rotates each frame.
-        State::Switching => (spec.spin, 0.25),
-        _ => (
-            0.0,
-            spec.utilisation.unwrap_or(0.0).clamp(0.0, 100.0) / 100.0,
-        ),
+    let mid = pm.width() as f32 / 2.0;
+    // Whole gaps only, so the dots meet up at the top.
+    let gap = std::f32::consts::TAU * r / (std::f32::consts::TAU * r / (width * 2.0)).round();
+    let stroke = Stroke {
+        width,
+        line_cap: if dotted || sweep < 1.0 {
+            LineCap::Round
+        } else {
+            LineCap::Butt
+        },
+        dash: dotted
+            .then(|| StrokeDash::new(vec![0.01, gap - 0.01], 0.0))
+            .flatten(),
+        ..Default::default()
     };
-
-    if sweep > 0.001 {
-        if let Some(path) = arc_path(cx, cy, r, start, sweep) {
-            let mut paint = Paint::default();
-            paint.set_color(spec.state.ink(spec.theme));
-            paint.anti_alias = true;
-            pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-        }
+    if let Some(path) = arc_path(mid, mid, r, start, sweep) {
+        pm.stroke_path(&path, &paint(colour), &stroke, Transform::identity(), None);
     }
 }
 
@@ -445,62 +404,6 @@ fn arc_path(cx: f32, cy: f32, r: f32, start: f32, sweep: f32) -> Option<tiny_ski
     pb.finish()
 }
 
-/// Blit a 3x5 glyph at an integer scale. Nearest-neighbour by construction, so
-/// edges stay hard at every size.
-fn blit_glyph(pm: &mut Pixmap, glyph: &[u8; 5], ox: u32, oy: u32, scale: u32, color: Color) {
-    let w = pm.width();
-    let h = pm.height();
-    let c = color.premultiply().to_color_u8();
-    let data = pm.pixels_mut();
-
-    for (row, bits) in glyph.iter().enumerate() {
-        for col in 0..GLYPH_W {
-            // MSB is the leftmost column.
-            if bits & (1 << (GLYPH_W - 1 - col)) == 0 {
-                continue;
-            }
-            for dy in 0..scale {
-                for dx in 0..scale {
-                    let x = ox + col * scale + dx;
-                    let y = oy + row as u32 * scale + dy;
-                    if x < w && y < h {
-                        data[(y * w + x) as usize] = c;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Draw `count` square severity pips, centred in a row just under the glyph
-/// run. A pip is one glyph pixel square, spaced one pip apart so two never
-/// merge into one blob at 16px.
-fn draw_pips(pm: &mut Pixmap, count: u32, glyph_bottom: u32, scale: u32, color: Color) {
-    if count == 0 {
-        return;
-    }
-    let size = pm.width();
-    let run_w = count * scale + (count - 1) * scale;
-    let x0 = size.saturating_sub(run_w) / 2;
-    // Clamp so the row stays on-canvas when the glyphs sit low.
-    let y0 = (glyph_bottom + scale.div_ceil(2)).min(size.saturating_sub(scale));
-    for i in 0..count {
-        fill_rect(pm, x0 + i * scale * 2, y0, scale, scale, color);
-    }
-}
-
-/// Fill an axis-aligned rect of solid colour, clipped to the pixmap.
-fn fill_rect(pm: &mut Pixmap, x0: u32, y0: u32, w: u32, h: u32, color: Color) {
-    let (pw, ph) = (pm.width(), pm.height());
-    let c = color.premultiply().to_color_u8();
-    let data = pm.pixels_mut();
-    for y in y0..(y0 + h).min(ph) {
-        for x in x0..(x0 + w).min(pw) {
-            data[(y * pw + x) as usize] = c;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,19 +420,14 @@ mod tests {
     fn spec_with(state: State, theme: AmbientTheme) -> IconSpec {
         IconSpec {
             utilisation: Some(50.0),
-            state,
-            spin: 0.0,
-            theme,
+            rings: [Some(50.0), None],
+            ..IconSpec::blank(state, theme)
         }
     }
 
     /// What macOS actually keeps of a template image: the alpha channel.
     fn alpha_mask(spec: IconSpec, size: u32) -> Vec<u8> {
         render(spec, size).chunks(4).map(|px| px[3]).collect()
-    }
-
-    fn coverage(spec: IconSpec, size: u32) -> usize {
-        alpha_mask(spec, size).iter().filter(|a| **a > 0).count()
     }
 
     #[test]
@@ -550,38 +448,6 @@ mod tests {
                 assert_eq!(out.len(), (size * size * 4) as usize);
             }
         }
-    }
-
-    #[test]
-    fn single_digit_utilisation_uses_one_glyph() {
-        assert_eq!(
-            glyphs_for(IconSpec::resting(4.0, AmbientTheme::Dark)).len(),
-            1
-        );
-        assert_eq!(
-            glyphs_for(IconSpec::resting(13.0, AmbientTheme::Dark)).len(),
-            2
-        );
-        // 100% has to fit two glyphs, so it clamps to 99.
-        assert_eq!(
-            glyphs_for(IconSpec::resting(100.0, AmbientTheme::Dark)).len(),
-            2
-        );
-    }
-
-    #[test]
-    fn unconfigured_and_switching_use_symbols() {
-        assert_eq!(
-            glyphs_for(IconSpec::unconfigured(AmbientTheme::Dark)),
-            vec![DASH]
-        );
-        let sw = IconSpec {
-            utilisation: Some(50.0),
-            state: State::Switching,
-            spin: 0.0,
-            theme: AmbientTheme::Dark,
-        };
-        assert_eq!(glyphs_for(sw), vec![ARROW]);
     }
 
     #[test]
@@ -660,18 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn severity_pip_count_rises_with_state() {
-        assert_eq!(State::Ok.severity_pips(), 0);
-        assert_eq!(State::Caution.severity_pips(), 1);
-        assert_eq!(State::Critical.severity_pips(), 2);
-        // States with their own glyph or ring treatment must not add pips,
-        // or they would read as a quota severity they don't have.
-        assert_eq!(State::Stale.severity_pips(), 0);
-        assert_eq!(State::Unconfigured.severity_pips(), 0);
-        assert_eq!(State::Switching.severity_pips(), 0);
-    }
-
-    #[test]
     fn quota_states_are_distinguishable_without_colour() {
         // The property that matters on macOS: template rendering keeps only
         // alpha, so the masks alone must already tell the states apart.
@@ -692,48 +546,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[test]
-    fn pips_survive_the_sizes_that_drop_the_ring() {
-        // 16 and 20 render no ring at all, so every ring-based encoding would
-        // vanish there. Coverage must still step up once per severity level.
-        for size in SIZES {
-            let ok = coverage(spec_with(State::Ok, AmbientTheme::Dark), size);
-            let caution = coverage(spec_with(State::Caution, AmbientTheme::Dark), size);
-            let critical = coverage(spec_with(State::Critical, AmbientTheme::Dark), size);
-            assert!(
-                ok < caution && caution < critical,
-                "{size}px: coverage should grow with severity, got {ok}/{caution}/{critical}"
-            );
-        }
-    }
-
-    #[test]
-    fn pips_do_not_collide_with_the_stale_dashes() {
-        // Stale already dashes the ring; pips must stay a separate signal and
-        // must not make a stale reading look like a caution one.
-        for size in SIZES {
-            let stale = alpha_mask(spec_with(State::Stale, AmbientTheme::Dark), size);
-            for state in [State::Caution, State::Critical] {
-                assert_ne!(
-                    alpha_mask(spec_with(state, AmbientTheme::Dark), size),
-                    stale,
-                    "{size}px: {state:?} is indistinguishable from Stale in alpha"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn pips_stay_inside_the_icon() {
-        // A clipped pip would silently downgrade Critical to Caution.
-        for size in SIZES {
-            let cover = |s| coverage(spec_with(s, AmbientTheme::Dark), size);
-            let one = cover(State::Caution) - cover(State::Ok);
-            let two = cover(State::Critical) - cover(State::Ok);
-            assert_eq!(two, one * 2, "{size}px: second pip is clipped or merged");
         }
     }
 

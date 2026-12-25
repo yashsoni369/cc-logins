@@ -65,7 +65,7 @@ struct Row {
 #[serde(rename_all = "camelCase")]
 struct Persisted {
     schema_version: u32,
-    /// Keyed by `Account::stable_key()` — never by email or slot, both of
+    /// Keyed by `Account::refresh_key()` — never by email or slot, both of
     /// which change over an account's life.
     rows: HashMap<String, Row>,
 }
@@ -149,6 +149,39 @@ impl UsageCache {
         };
 
         (age_s < horizon_s).then(|| (row.last_good.clone(), age_s as f64))
+    }
+
+    /// The last good reading however old, for showing with its age and never
+    /// for deciding a switch. Limits that have refilled since are left out.
+    pub fn last_known(&self, key: &str, now: DateTime<Utc>) -> Option<(Usage, f64)> {
+        let row = self.rows.get(key)?;
+        let fetched_at = DateTime::parse_from_rfc3339(&row.fetched_at).ok()?;
+        let age_s = now.signed_duration_since(fetched_at).num_seconds().max(0);
+        let current = |resets_at: &Option<String>| {
+            resets_at
+                .as_deref()
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| at > now)
+        };
+        let mut usage = row.last_good.clone();
+        usage.five_hour = usage.five_hour.filter(|w| current(&w.resets_at));
+        usage.seven_day = usage.seven_day.filter(|w| current(&w.resets_at));
+        usage.spend = usage.spend.filter(|w| current(&w.resets_at));
+        usage.open_spend = usage.open_spend.filter(|w| current(&w.resets_at));
+        usage.scoped = usage
+            .scoped
+            .map(|all| {
+                all.into_iter()
+                    .filter(|w| current(&w.resets_at))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|all| !all.is_empty());
+        let any = usage.five_hour.is_some()
+            || usage.seven_day.is_some()
+            || usage.spend.is_some()
+            || usage.open_spend.is_some()
+            || usage.scoped.is_some();
+        any.then_some((usage, age_s as f64))
     }
 
     pub fn save(&self) {

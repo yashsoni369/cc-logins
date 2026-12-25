@@ -1,151 +1,79 @@
-/*
-  Design tokens for cc-logins.
-
-  COLOR ENCODING:
-  - Color only encodes quota state (ok/caution/danger), interactive affordances,
-    and on / in-rotation switch state.
-  - Never brand, never decoration. Monochrome at rest means healthy is the norm.
-  - --ok stays near-achromatic on purpose. --switch-on is the one real green:
-    a switch reads as on or off at a glance, and carries no quota meaning.
-
-  STATE RAMP:
-  - --ok: Account healthy; below 75% utilization.
-  - --caution: Approaching limit; 75%–89% utilization.
-  - --danger: At or past limit; 90%+ utilization.
-  - --interact: Interactive affordances only (buttons, links, focus rings).
-  - --switch-on: Toggle track fill when on / in rotation. Never text.
-  - --update-badge: An update is available. Information, not a quota or fault state.
-
-  FILL VARIANTS:
-  - --ok-fill, --caution-fill, --danger-fill: For bar/meter fills in charts and progress.
-  - Base variants (--ok, --caution, --danger): For text and text-like elements.
-
-  LIGHT & DARK THEMES:
-  - Both @media (prefers-color-scheme: light) and :root[data-theme="light/dark"] MUST be maintained.
-  - data-theme attribute overrides the media query in both directions.
-*/
-
+/* Colours for the main window, light by default and dark by system or choice.
+   .k1 to .k5 are the account colours: --a fills, --fg draws lines. */
 :root {
-  /* instrument face — dark */
-  --bg:        oklch(0.130 0 0);
-  --surface:   oklch(0.175 0 0);
-  --raised:    oklch(0.225 0 0);
-  --line:      oklch(0.300 0 0);
-  --line-soft: oklch(0.235 0 0);
-  --ink:       oklch(0.945 0.006 90);
-  --muted:     oklch(0.640 0.005 90);
-  --faint:     oklch(0.480 0.004 90);
-
-  /* the only color in the system — quota state */
-  --ok:        oklch(0.700 0.022 150);
-  --caution:   oklch(0.790 0.145 75);
-  --danger:    oklch(0.640 0.190 27);
-  --interact:  oklch(0.720 0.085 235);
-  /* Filled track behind a --bg knob, so it is a non-text component: 3:1, not
-     4.5:1. Measures 6.29:1 against --raised (the worst adjacent surface — rows
-     go --bg -> --surface -> --raised on hover) and 7.40:1 against the knob. */
-  --switch-on: oklch(0.680 0.140 150);
-  /* Plan badge. NOT a quota colour: it marks what kind of account this is, not
-     how full it is. Held at a distinctly warmer hue than --caution (75) so an
-     enterprise account at 2% is never mistaken for one nearing its limit. */
-  --plan-badge: oklch(0.800 0.150 95);
-  /* Same hue/value as --interact: this app's existing "quiet, informational
-     blue," just its own token so it can't be mistaken for a button/link. */
-  --update-badge: oklch(0.720 0.085 235);
-
-  --ok-fill:      oklch(0.560 0.018 150);
-  --caution-fill: oklch(0.700 0.140 75);
-  --danger-fill:  oklch(0.580 0.185 27);
-
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
-
-  --z-base: 1;
-  --z-sticky: 10;
-  --z-overlay: 20;
-
-  --r: 3px;
-
-  /* MOTION — state changes only (PRODUCT.md). transform/opacity only, so it
-     runs on the compositor. Durations follow Fluent's small/medium/large
-     steps; decelerate-in easing. One reduced-motion override in app.css
-     zeroes them all. */
-  --dur-fast: 120ms;   /* controls: press, toggle, hover */
-  --dur-med: 200ms;    /* menus, popover content, toasts */
-  --dur-slow: 280ms;   /* drawer, meter fill */
-  --ease-out: cubic-bezier(0, 0, 0, 1);
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  color-scheme: light;
+  --ground: #eef0f4;
+  --panel: #fff;
+  --line: #d9dde6;
+  --ink: #15171e;
+  --mute: #585e70;
+  --soft: #e4e7ee;
+  --warn: #955400;
+  --bad: #b42318;
+  --warnbg: #fdf0da;
+  --badbg: #fdeae7;
+  --tint: 17%;
+  --on: #18794e;
+  --c1: #2459f5;
+  --c2: #0c7f70;
+  --c3: #8e3bc9;
+  --c4: #c42f6d;
+  --c5: #4b5363;
+  --f1: var(--c1);
+  --f2: var(--c2);
+  --f3: var(--c3);
+  --f4: var(--c4);
+  --f5: var(--c5);
+  --shadow: 0 30px 70px -20px #0f1c2c66, 0 6px 18px -8px #0f1c2c40;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg:        oklch(0.975 0.003 250);
-    --surface:   oklch(0.945 0.003 250);
-    --raised:    oklch(0.900 0.004 250);
-    --line:      oklch(0.845 0.005 250);
-    --line-soft: oklch(0.895 0.004 250);
-    --ink:       oklch(0.220 0.006 250);
-    --muted:     oklch(0.470 0.006 250);
-    --faint:     oklch(0.600 0.005 250);
-
-    --ok:        oklch(0.500 0.030 150);
-    /* Darkened from 0.560 -> 0.500 L: at 0.560 this measured 4.48:1 against
-       --bg, just under the WCAG AA 4.5:1 body-text minimum. --caution is a
-       state colour carrying meaning, so it must clear the same bar as text. */
-    --caution:   oklch(0.500 0.140 65);
-    --danger:    oklch(0.500 0.190 27);
-    --interact:  oklch(0.500 0.120 250);
-    /* Same 3:1 non-text bar as the dark value: 3.83:1 against --raised and
-       4.81:1 against the --bg knob. Light is the tighter of the two themes. */
-
-  --plan-badge: oklch(0.560 0.130 88);
-  --update-badge: oklch(0.500 0.120 250);
-
-    --ok-fill:      oklch(0.640 0.028 150);
-    --caution-fill: oklch(0.680 0.150 70);
-    --danger-fill:  oklch(0.560 0.190 27);
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #14161c;
+    --panel: #1d2028;
+    --line: #313541;
+    --ink: #f1f2f6;
+    --mute: #a7adbd;
+    --soft: #2a2e39;
+    --warn: #f3b64f;
+    --bad: #ff9384;
+    --warnbg: #3a2c12;
+    --badbg: #421d19;
+    --tint: 34%;
+    --f1: #6c8cff;
+    --f2: #1fa58f;
+    --f3: #a463e6;
+    --f4: #e0609f;
+    --f5: #8a93a3;
+    --shadow: 0 30px 70px -20px #000c, 0 6px 18px -8px #0008;
   }
 }
 
-:root[data-theme="light"] {
-  --bg:        oklch(0.975 0.003 250);
-  --surface:   oklch(0.945 0.003 250);
-  --raised:    oklch(0.900 0.004 250);
-  --line:      oklch(0.845 0.005 250);
-  --line-soft: oklch(0.895 0.004 250);
-  --ink:       oklch(0.220 0.006 250);
-  --muted:     oklch(0.470 0.006 250);
-  --faint:     oklch(0.600 0.005 250);
-  --ok:        oklch(0.500 0.030 150);
-  /* Kept in sync with the @media block above — see note there. */
-  --caution:   oklch(0.500 0.140 65);
-  --danger:    oklch(0.500 0.190 27);
-  --interact:  oklch(0.500 0.120 250);
-  
-  --plan-badge: oklch(0.560 0.130 88);
-  --update-badge: oklch(0.500 0.120 250);
-  --ok-fill:      oklch(0.640 0.028 150);
-  --caution-fill: oklch(0.680 0.150 70);
-  --danger-fill:  oklch(0.560 0.190 27);
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #14161c;
+  --panel: #1d2028;
+  --line: #313541;
+  --ink: #f1f2f6;
+  --mute: #a7adbd;
+  --soft: #2a2e39;
+  --warn: #f3b64f;
+  --bad: #ff9384;
+  --warnbg: #3a2c12;
+  --badbg: #421d19;
+  --tint: 34%;
+  --f1: #6c8cff;
+  --f2: #1fa58f;
+  --f3: #a463e6;
+  --f4: #e0609f;
+  --f5: #8a93a3;
+  --shadow: 0 30px 70px -20px #000c, 0 6px 18px -8px #0008;
 }
 
-:root[data-theme="dark"] {
-  --bg:        oklch(0.130 0 0);
-  --surface:   oklch(0.175 0 0);
-  --raised:    oklch(0.225 0 0);
-  --line:      oklch(0.300 0 0);
-  --line-soft: oklch(0.235 0 0);
-  --ink:       oklch(0.945 0.006 90);
-  --muted:     oklch(0.640 0.005 90);
-  --faint:     oklch(0.480 0.004 90);
-  --ok:        oklch(0.700 0.022 150);
-  --caution:   oklch(0.790 0.145 75);
-  --danger:    oklch(0.640 0.190 27);
-  --interact:  oklch(0.720 0.085 235);
-  --switch-on: oklch(0.680 0.140 150);
-  --plan-badge: oklch(0.800 0.150 95);
-  --update-badge: oklch(0.720 0.085 235);
-  --ok-fill:      oklch(0.560 0.018 150);
-  --caution-fill: oklch(0.700 0.140 75);
-  --danger-fill:  oklch(0.580 0.185 27);
-}
+.k1 { --a: var(--c1); --fg: var(--f1); }
+.k2 { --a: var(--c2); --fg: var(--f2); }
+.k3 { --a: var(--c3); --fg: var(--f3); }
+.k4 { --a: var(--c4); --fg: var(--f4); }
+.k5 { --a: var(--c5); --fg: var(--f5); }

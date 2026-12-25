@@ -1,4 +1,4 @@
-import type { Environment, Snapshot } from "../types";
+import type { Snapshot } from "../types";
 
 /**
  * Instants are computed at load, not hardcoded: a fixed `resetsAt` drifts into
@@ -217,64 +217,3 @@ function buildHistoryRange(id: HistoryRangeId): HistoryRangeData {
 export const mockHistoryRanges: HistoryRangeData[] = (["7d", "30d", "90d"] as const).map(buildHistoryRange);
 
 // ── Environments ────────────────────────────────────────────────────────
-
-/**
- * Sample realms for the Environments screen: Windows native (live), a WSL
- * distro that is currently stopped (asleep — last-known values only, never
- * auto-polled because reading it would boot the VM), and a WSL distro with
- * no Claude Code install (ignored). Kept separate from `mockSnapshot` so the
- * Accounts screen's totals are unaffected — realms never merge.
- */
-export const mockEnvironments: Environment[] = [
-  {
-    id: "native-windows",
-    label: "Windows",
-    path: "~/.claude",
-    kind: "native",
-    status: "live",
-    accounts: [
-      {
-        number: 1,
-        email: "naim@example.com",
-        alias: "naim",
-        active: true,
-        usageStatus: "ok",
-        usage: { fiveHour: { pct: 61 } },
-      },
-      {
-        number: 2,
-        email: "person.two@example.com",
-        alias: "personal",
-        active: false,
-        usageStatus: "ok",
-        usage: { fiveHour: { pct: 41 } },
-      },
-    ],
-  },
-  {
-    id: "wsl-ubuntu",
-    label: "WSL · Ubuntu",
-    path: "~/.local/share/cc-logins",
-    kind: "wsl",
-    status: "asleep",
-    lastSeenSeconds: 8040, // ~2h 14m
-    accounts: [
-      {
-        number: 5,
-        email: "work.wsl@example.com",
-        alias: "work",
-        active: true,
-        usageStatus: "stale",
-        usage: { fiveHour: { pct: 44 } },
-      },
-    ],
-  },
-  {
-    id: "wsl-docker-desktop",
-    label: "WSL · docker-desktop",
-    path: "no Claude Code install",
-    kind: "wsl",
-    status: "ignored",
-    accounts: [],
-  },
-];

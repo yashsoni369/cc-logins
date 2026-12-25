@@ -1,18 +1,21 @@
 //! cc-logins.
 //!
-//! A tray application that reports Claude Code account quota and switches
-//! between accounts. It refreshes OAuth tokens and reads usage telemetry, and
+//! A tray and screen-edge notch application that reports Claude Code account
+//! quota and switches between accounts. It refreshes OAuth tokens and reads usage telemetry, and
 //! hands credentials to the official Claude Code binary. It never proxies model
 //! traffic and has no server.
 //!
 //! Portions of the credential, path and usage logic are ported from
 //! claude-swap (MIT) — https://github.com/realiti4/claude-swap
 
+pub mod account_dialog;
+pub mod billing;
 pub mod claude_cli;
 pub mod claude_locks;
 pub mod commands;
 pub mod credentials;
 pub mod durable_fs;
+pub mod entry_points;
 pub mod hex;
 pub mod history;
 pub mod linux;
@@ -20,6 +23,7 @@ pub mod locking;
 pub mod login;
 pub mod migrate;
 pub mod model;
+pub mod notch;
 pub mod oauth;
 pub mod oauth_quarantine;
 pub mod oauth_refresh;
@@ -59,6 +63,9 @@ use tray::{AmbientTheme, IconSpec};
 // comment for the full rationale.
 
 /// Show and focus the main window. The window always exists; it is only hidden.
+///
+/// With the notch on, opening the main window also brings the macOS dock icon
+/// back for as long as it is open (D6), so the entry points are re-evaluated.
 fn reveal(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -68,6 +75,8 @@ fn reveal(app: &tauri::AppHandle) {
         // works around and why a plain `set_focus` is not enough there.
         linux::nudge_window(w);
     }
+    // May run on a plugin's thread (single-instance), so hop to the main one.
+    entry_points::apply_soon(app);
 }
 
 /// Toggle the tray popover, anchored to the tray icon.
@@ -278,6 +287,13 @@ pub fn run() {
         Err(error) => log::warn!("could not import logins from 0.4 account folders: {error}"),
     }
 
+    // Console keys added before they were tagged: show them in dollars.
+    match switcher::tag_console_keys() {
+        Ok(0) => {}
+        Ok(count) => log::info!("tagged {count} Console key account(s)"),
+        Err(error) => log::warn!("could not tag Console key accounts: {error}"),
+    }
+
     // Backstop for isolated-login temp dirs. They clean up on Drop, but an
     // abort runs no destructors, and one of those briefly holds a real
     // credential. Only sweeps dirs older than an hour so a login running in
@@ -311,9 +327,13 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(poller::TrayCache::default())
         .manage(tray_menu::TrayMenuState::default())
+        .manage(account_dialog::Shared::default())
         // Managed here, not in `setup`: a config-declared window's webview can
         // invoke a command before `setup` has run.
         .manage(app_state)
+        // The notch's native menu is a popup, so its events arrive app-wide.
+        // The handler ignores every id that is not the notch menu's.
+        .on_menu_event(|app, event| entry_points::handle_menu_event(app, event.id.as_ref()))
         // Read-only commands are safe on a timer; `switch_account` mutates
         // credentials and must only ever be user-initiated. See commands.rs.
         .invoke_handler(tauri::generate_handler![
@@ -328,6 +348,11 @@ pub fn run() {
             commands::add_token,
             commands::set_account_enabled,
             commands::set_account_alias,
+            commands::set_account_colour,
+            commands::hold_renewals,
+            commands::set_billing_limits,
+            commands::set_billing_key,
+            commands::refresh_billing,
             commands::remove_account,
             commands::reorder_accounts,
             commands::wake_environment,
@@ -342,6 +367,19 @@ pub fn run() {
             commands::resume_auto_switch,
             commands::data_locations,
             commands::claude_binary_status,
+            commands::account_dialog_status,
+            commands::retry_account_dialog,
+            commands::open_main,
+            commands::quit_app,
+            commands::notch_show_menu,
+            notch::notch_status,
+            notch::notch_ready,
+            notch::notch_set_mode,
+            notch::notch_drag_start,
+            notch::notch_drag_move,
+            notch::notch_drag_end,
+            notch::notch_nudge,
+            notch::notch_commit_offset,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -379,6 +417,31 @@ pub fn run() {
             // Off the UI thread: it waits on the vault lock. After the
             // single-instance check, so a rejected second launch never sweeps.
             tauri::async_runtime::spawn_blocking(sweep_orphaned_backups);
+
+            // Dollar figures for API-key accounts. Independent of the quota
+            // poller and its budget; the next poll publishes what this reads.
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                loop {
+                    match tokio::task::spawn_blocking(switcher::read_accounts).await {
+                        Ok(Ok(accounts)) => billing::refresh(&accounts).await,
+                        Ok(Err(error)) => log::debug!("billing refresh skipped: {error}"),
+                        Err(error) => log::debug!("billing refresh skipped: {error}"),
+                    }
+                    tokio::time::sleep(billing::REFRESH_EVERY).await;
+                }
+            });
+
+            // Claude Code's "session belongs to another account" prompt: make
+            // settings.json match the setting, and note which Claude Code is
+            // installed. Off the UI thread (it runs `claude --version`), and
+            // nothing waits for it; the Settings screen is sent the result.
+            {
+                let account_dialog_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    commands::start_account_dialog(&account_dialog_handle);
+                });
+            }
 
             // A hard process termination leaves Claude Code's proper-lockfile
             // directories behind. Claude Code deliberately protects a fresh
@@ -432,6 +495,9 @@ pub fn run() {
                     tray_menu::ids::QUOTA => toggle_popover_centered(app),
                     tray_menu::ids::OPEN => reveal(app),
                     tray_menu::ids::QUIT => app.exit(0),
+                    // The notch's menu events can reach this handler too; they
+                    // are handled app-wide by `entry_points::handle_menu_event`.
+                    other if entry_points::is_notch_menu_id(other) => {}
                     other => tray_menu::on_account_click(app, other),
                 })
                 .on_tray_icon_event(|icon, event| {
@@ -449,11 +515,21 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // TODO(M1): replace with a real reading from the credential store.
+            // No reading yet: the poller paints the first real one.
             // A failure here must not abort startup — see `poller::paint_icon`'s
             // "never fails the caller" contract, the same one every mutating
             // command's tray paint relies on.
-            poller::paint_icon(&handle, IconSpec::resting(61.0, AmbientTheme::detect()));
+            poller::paint_icon(
+                &handle,
+                IconSpec::blank(tray::State::Stale, AmbientTheme::detect()),
+            );
+
+            // Show the notch, confirm it is on screen, and only then hide the
+            // tray icon: the tray is built above exactly as before and may
+            // flash briefly. Any failure leaves it in place (U-2, R2, R6). The
+            // main window still opens at launch (D7).
+            entry_points::apply(&handle);
+            entry_points::start_watchdog(&handle);
 
             // The main window is created by Tauri from tauri.conf.json with
             // `visible: true`, so it never passed through `reveal()` and never
@@ -465,14 +541,78 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Closing the window keeps the app alive in the tray; quitting is an
-            // explicit action from the tray menu.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+        // The notch's page is not ready again whenever it (re)loads (C1). On
+        // macOS a lost web-content process is reloaded by tauri-runtime-wry, so
+        // this fires. wry has no such hook on Windows or Linux: a crash after
+        // `notch_ready` is not seen there (research-fix-r.md).
+        .on_page_load(|webview, payload| {
+            if webview.label() == notch::NOTCH_LABEL
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                let visible = webview.window().is_visible().unwrap_or(false);
+                notch::page_load_started(webview.app_handle(), visible);
             }
         })
-        .run(context)
-        .expect("error while running tauri application");
+        .on_window_event(|window, event| match event {
+            // Closing a window keeps the app alive; quitting is an explicit
+            // action (tray menu, notch menu, Settings → About).
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                if window.label() == notch::NOTCH_LABEL {
+                    // Alt+F4 / Cmd+W on the notch must never hide the only way
+                    // in: it shrinks to its collapsed size and stays (W5).
+                    notch::collapse(window.app_handle());
+                } else {
+                    let _ = window.hide();
+                    if window.label() == "main" {
+                        // The macOS dock icon goes with the main window (D6).
+                        entry_points::apply(window.app_handle());
+                    }
+                }
+            }
+            // The notch moved (or its display's scale changed): check soon
+            // that it is still on screen.
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }
+                if window.label() == notch::NOTCH_LABEL =>
+            {
+                entry_points::wake_watchdog();
+            }
+            _ => {}
+        })
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                finish_renewals_before_exit(app, *code, api);
+            }
+        });
+}
+
+/// Every quit and restart passes here. A login being renewed is lost if the
+/// app exits before the reply is saved, so wait for it with the windows hidden.
+fn finish_renewals_before_exit(
+    app: &tauri::AppHandle,
+    code: Option<i32>,
+    api: &tauri::ExitRequestApi,
+) {
+    static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WAITED.load(std::sync::atomic::Ordering::Relaxed) || !oauth_refresh::stop_new_renewals() {
+        return;
+    }
+    log::info!("quitting once the login being renewed is saved");
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+    if code == Some(tauri::RESTART_EXIT_CODE) {
+        // Tauri does not let a restart be postponed, so wait right here.
+        oauth_refresh::wait_for_renewals(oauth_refresh::RENEWAL_WAIT);
+        return;
+    }
+    api.prevent_exit();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        oauth_refresh::wait_for_renewals(oauth_refresh::RENEWAL_WAIT);
+        WAITED.store(true, std::sync::atomic::Ordering::Relaxed);
+        app.exit(code.unwrap_or(0));
+    });
 }

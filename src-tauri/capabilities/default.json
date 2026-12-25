@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capabilities for the dashboard and the tray popover. Deliberately narrow: this app reads local credential files and talks to two Anthropic endpoints, nothing else.",
-  "windows": ["main", "popover"],
+  "description": "Capabilities for the dashboard, the tray popover and the screen-edge notch. Deliberately narrow: this app reads local credential files and talks to two Anthropic endpoints, nothing else.",
+  "windows": ["main", "popover", "notch"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

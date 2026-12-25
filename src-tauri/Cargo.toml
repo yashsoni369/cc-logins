@@ -1,11 +1,11 @@
 [package]
 name = "cc-logins"
-version = "0.3.0"
+version = "0.4.0"
 # Kept byte-identical to package.json's `description` and tauri.conf.json's
 # `bundle.shortDescription`. Tauri falls back to these Cargo fields when the
 # bundle config omits them, and they surface in the deb/RPM metadata, so drift
 # between the three shows up in shipped installers.
-description = "Quota visibility and account switching for Claude Code"
+description = "See what's left on every Claude account, and switch in time"
 # Tauri prefers Cargo `authors` over `bundle.publisher` for the deb Maintainer.
 authors = ["Yash Soni"]
 repository = "https://github.com/yashsoni369/cc-logins"
@@ -33,7 +33,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"
@@ -51,7 +51,9 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: we edit Claude Code's own ~/.claude.json, so its key order must survive a write.
+# With it, Map::remove is a swap that reorders keys: call shift_remove instead.
+serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "test-util"] }

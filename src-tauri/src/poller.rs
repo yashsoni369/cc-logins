@@ -422,18 +422,27 @@ pub fn next_unhealthy_ticks(previous: u32, active_usage_known_this_tick: bool) -
 /// exclusion (anti-flap on the one account just vacated), not a
 /// reinterpretation of "unknown" as disqualifying.
 fn hysteresis_ok(account: &Account, state: &LegacyDaemonState, config: &PollerConfig) -> bool {
-    if state.last_switch_from != Some(account.number) {
+    // An API account is only ever chosen once every subscription is spent,
+    // so there is no flapping to damp.
+    if state.last_switch_from != Some(account.number) || account.is_pay_as_you_go() {
         return true;
     }
     let floor = config.threshold - config.hysteresis_pct;
     matches!(account.headroom(), Some(h) if (100.0 - h) <= floor)
 }
 
-/// `(pct, resets_at)` for every window on `account` — five-hour, seven-day,
-/// and scoped — mirroring `oauth::relevant_windows` closely enough for the
-/// exhaustion/recovery math below, without the model-name filter (this port
-/// has no per-model configuration; see [`crate::model::Account::headroom`],
-/// which already folds every window in unconditionally).
+/// cswap's landing rule: move to an account below the switch line or, when
+/// there is none, to one with clearly more left than the active account.
+fn worth_moving_to(account: &Account, active_headroom: Option<f64>, config: &PollerConfig) -> bool {
+    let (Some(active), Some(left)) = (active_headroom, account.headroom()) else {
+        return true;
+    };
+    active <= 0.0 || 100.0 - left < config.threshold || left - active >= config.hysteresis_pct
+}
+
+/// `(pct, resets_at)` for every window that limits `account`, for the
+/// exhaustion/recovery math below: the same windows as
+/// [`crate::model::Account::binding_windows`].
 fn account_reset_windows(account: &Account) -> Vec<(f64, Option<&str>)> {
     let mut out = Vec::new();
     if let Some(usage) = &account.usage {
@@ -443,13 +452,13 @@ fn account_reset_windows(account: &Account) -> Vec<(f64, Option<&str>)> {
         if let Some(w) = &usage.seven_day {
             out.push((w.pct, w.resets_at.as_deref()));
         }
-        for w in usage.scoped.iter().flatten() {
+        for w in usage.limiting_scoped() {
             out.push((w.pct, w.resets_at.as_deref()));
         }
         // Enterprise accounts are gated by the spend cap and nothing else, so
         // omitting it made them look permanently unblocked — never exhausted,
         // and never recovering, because they never appeared to hit anything.
-        if let Some(sp) = &usage.spend {
+        if let Some(sp) = usage.limiting_spend() {
             out.push((sp.pct, sp.resets_at.as_deref()));
         }
     }
@@ -540,6 +549,26 @@ pub fn decide(
     let active_number = active.number;
     let active_headroom = active.headroom();
 
+    let all_accounts: Vec<Account> = snapshot
+        .environments
+        .iter()
+        .flat_map(|e| e.accounts.iter().cloned())
+        .collect();
+
+    // On an API account the only reason to move is to stop paying: leave as
+    // soon as a subscription has quota again, or when the credit runs out.
+    if active.is_pay_as_you_go() {
+        let target = switcher::pick_target(&all_accounts, config.strategy)
+            .filter(|target| !target.is_pay_as_you_go());
+        return match target {
+            Some(target) => LegacyDecision::Switch {
+                from: active_number,
+                to: target.number,
+            },
+            None => LegacyDecision::Hold,
+        };
+    }
+
     let need_switch = match active_headroom {
         Some(h) => 100.0 - h >= config.threshold,
         None => state.unhealthy_ticks >= config.unhealthy_ticks,
@@ -558,16 +587,11 @@ pub fn decide(
         }
     }
 
-    let all_accounts: Vec<Account> = snapshot
-        .environments
-        .iter()
-        .flat_map(|e| e.accounts.iter().cloned())
-        .collect();
-
     // Rule 3: hysteresis pre-filter, scoped to `last_switch_from` only.
     let candidates: Vec<Account> = all_accounts
         .iter()
         .filter(|a| hysteresis_ok(a, state, config))
+        .filter(|a| a.active || worth_moving_to(a, active_headroom, config))
         .cloned()
         .collect();
 
@@ -614,7 +638,7 @@ pub fn decide(
     // blocked this tick, not stuck) — is *known* to be at its limit.
     let relevant: Vec<&Account> = all_accounts
         .iter()
-        .filter(|a| a.active || a.is_switchable())
+        .filter(|a| (a.active || a.is_switchable()) && !a.is_pay_as_you_go())
         .collect();
     let any_unknown = relevant.iter().any(|a| a.headroom().is_none());
     let all_at_limit = !relevant.is_empty()
@@ -793,10 +817,10 @@ impl PollerLoopState {
             return decision;
         }
 
+        // An API account is never "unknown": it has no quota to measure.
         let active_known = snapshot
             .active_account()
-            .and_then(Account::headroom)
-            .is_some();
+            .is_some_and(|a| a.is_pay_as_you_go() || a.has_no_limit() || a.headroom().is_some());
         self.daemon.unhealthy_ticks =
             next_unhealthy_ticks(self.daemon.unhealthy_ticks, active_known);
 
@@ -804,9 +828,14 @@ impl PollerLoopState {
             self.daemon.pending = None;
             return Decision::Monitoring;
         };
-        let needs_switch = match active.headroom() {
-            Some(headroom) => 100.0 - headroom >= self.policy.threshold,
-            None => self.daemon.unhealthy_ticks >= self.policy.unhealthy_ticks,
+        let needs_switch = if active.is_pay_as_you_go() {
+            // Leaving is decided by `decide`: only when a subscription is back.
+            true
+        } else {
+            match active.headroom() {
+                Some(headroom) => 100.0 - headroom >= self.policy.threshold,
+                None => self.daemon.unhealthy_ticks >= self.policy.unhealthy_ticks,
+            }
         };
         if !needs_switch {
             self.daemon.pending = None;
@@ -866,6 +895,7 @@ impl PollerLoopState {
                     .iter()
                     .flat_map(|environment| environment.accounts.iter())
                     .filter(|account| account.active || account.is_switchable())
+                    .filter(|account| !account.is_pay_as_you_go())
                     .any(|account| account.headroom().is_none());
                 if has_unknown {
                     Decision::Degraded {
@@ -1016,12 +1046,7 @@ pub fn publish_snapshot(app: &AppHandle, snapshot: &Snapshot) {
 /// [`publish_snapshot`] with the fresh snapshot once it completes. Same
 /// never-fails-the-caller contract as [`publish_snapshot`].
 pub fn publish_switching(app: &AppHandle) {
-    let spec = IconSpec {
-        utilisation: None,
-        state: TrayState::Switching,
-        spin: 0.0,
-        theme: ambient_theme_cached(),
-    };
+    let spec = IconSpec::blank(TrayState::Switching, ambient_theme_cached());
     paint_icon(app, spec);
 }
 
@@ -1274,7 +1299,7 @@ pub async fn run(
 
         let now = Utc::now();
         let decision = match std::panic::catch_unwind(AssertUnwindSafe(|| {
-            state.on_snapshot(snapshot.clone(), now)
+            state.on_snapshot(for_decisions(snapshot.clone()), now)
         })) {
             Ok(d) => d,
             Err(_) => {
@@ -1428,6 +1453,20 @@ async fn fetch_snapshot_guarded() -> Option<switcher::SnapshotFetch> {
     }
 }
 
+/// Numbers too old to trust are shown, but never decide a switch.
+fn for_decisions(mut snapshot: Snapshot) -> Snapshot {
+    for account in snapshot
+        .environments
+        .iter_mut()
+        .flat_map(|e| &mut e.accounts)
+    {
+        if account.usage_status == crate::model::UsageStatus::Unavailable {
+            account.usage = None;
+        }
+    }
+    snapshot
+}
+
 fn window_visible(app: &AppHandle) -> bool {
     // Unknown defaults to visible: the safer failure mode is "poll a bit
     // more than necessary", not "go quiet because a query failed".
@@ -1514,14 +1553,24 @@ fn prune_history(app: &AppHandle, store: &HistoryStore) {
 fn tray_spec_for(snapshot: &Snapshot, theme: AmbientTheme) -> IconSpec {
     match snapshot.active_account() {
         None => IconSpec::unconfigured(theme),
+        // No quota to draw: show how much of the money limit is used, or an
+        // empty gauge when none is set. Never "stale" — nothing is missing.
+        Some(a) if a.is_pay_as_you_go() => {
+            IconSpec::resting(a.credit_utilisation().unwrap_or(0.0) as f32, theme)
+        }
         Some(a) => match a.binding_utilisation() {
-            Some(u) => IconSpec::resting(u as f32, theme),
-            None => IconSpec {
-                utilisation: None,
-                state: TrayState::Stale,
-                spin: 0.0,
-                theme,
-            },
+            Some(u) => {
+                let used = |w: &Option<crate::model::UsageWindow>| w.as_ref().map(|w| w.pct as f32);
+                let usage = a.usage.as_ref();
+                let five_hour = usage.and_then(|u| used(&u.five_hour));
+                let week = usage.and_then(|u| used(&u.seven_day));
+                let mut spec = IconSpec::resting(u as f32, theme);
+                if five_hour.or(week).is_some() {
+                    spec.rings = [five_hour.or(week), five_hour.and(week)];
+                }
+                spec
+            }
+            None => IconSpec::blank(TrayState::Stale, theme),
         },
     }
 }
@@ -1551,11 +1600,14 @@ fn ambient_theme_cached() -> AmbientTheme {
 
 fn tray_tooltip(spec: IconSpec) -> String {
     match (spec.state, spec.utilisation) {
-        (TrayState::Unconfigured, _) => "No accounts yet — click to add one".into(),
+        (TrayState::Unconfigured, _) => "No accounts yet, click to add one".into(),
         (TrayState::Switching, _) => "Switching account…".into(),
-        (TrayState::Stale, Some(p)) => format!("{p:.0}% · reading failed, showing last known"),
-        (_, Some(p)) => format!("{p:.0}% of the binding window used"),
-        (_, None) => "cc-logins".into(),
+        (_, Some(p)) => format!(
+            "{:.0}% {}",
+            spec.shown(p),
+            if spec.left { "left" } else { "used" }
+        ),
+        (_, None) => "CC Logins".into(),
     }
 }
 
@@ -1676,6 +1728,8 @@ mod tests {
     ) -> Account {
         let usage = seven_day_pct.map(|p| Usage {
             spend: None,
+            open_spend: None,
+            unread: None,
             five_hour: None,
             seven_day: Some(window(p, resets_at)),
             scoped: None,
@@ -2865,12 +2919,7 @@ mod tests {
             // utilisation happens to match the account being switched away
             // from.
             let resting = IconSpec::resting(50.0, AmbientTheme::Dark);
-            let switching = IconSpec {
-                utilisation: None,
-                state: TrayState::Switching,
-                spin: 0.0,
-                theme: AmbientTheme::Dark,
-            };
+            let switching = IconSpec::blank(TrayState::Switching, AmbientTheme::Dark);
             assert_ne!(resting.cache_key(), switching.cache_key());
             assert_eq!(
                 should_redraw(&switching, Some(resting.cache_key())),

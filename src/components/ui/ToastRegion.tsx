@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import Icon from "../Icon";
+
 export interface ToastInput {
   message: string;
   /** One optional action, e.g. Undo. */
@@ -55,7 +57,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             {toast.action && (
               <button
                 type="button"
-                className="btn ghost toast-action"
+                className="btn"
                 onClick={() => {
                   const run = toast.action?.run;
                   dismiss();
@@ -65,8 +67,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 {toast.action.label}
               </button>
             )}
-            <button type="button" className="btn ghost btn-icon" aria-label="Dismiss" onClick={dismiss}>
-              ✕
+            <button type="button" className="ib" aria-label="Dismiss" onClick={dismiss}>
+              <Icon name="x" />
             </button>
           </div>
         )}

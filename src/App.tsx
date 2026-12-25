@@ -1,116 +1,109 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import DashboardScreen from "./components/DashboardScreen";
-import SettingsScreen from "./components/SettingsScreen";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import AddAccountDialog, { type AddStep } from "./components/AddAccountDialog";
 import FirstRunScreen from "./components/FirstRunScreen";
-import HomeScreen, { type DrawerState } from "./components/home/HomeScreen";
-import type { PaletteCommand } from "./components/CommandPalette";
-import Toggle from "./components/Toggle";
-import { ToastProvider, useToast } from "./components/ui/ToastRegion";
+import Icon, { type IconName } from "./components/Icon";
 import { LoadingPane } from "./components/Loading";
-import { ClockFormatProvider } from "./lib/clockFormat";
-import { DisplayModeProvider } from "./lib/displayMode";
-import { predictTarget } from "./lib/coverage";
-import { useQuotaNotifications } from "./lib/notifications";
-import { useSnapshot } from "./lib/useSnapshot";
-import { useTheme } from "./lib/useTheme";
-import { useSettings } from "./lib/useSettings";
-import { useDaemonStatus } from "./lib/useDaemonStatus";
-import { useUpdate } from "./lib/useUpdate";
-import { formatCountdown, useNow } from "./lib/time";
+import type { PaletteCommand } from "./components/CommandPalette";
+import SettingsScreen from "./components/SettingsScreen";
+import Toggle from "./components/Toggle";
+import Tooltip from "./components/Tooltip";
+import AccountSheet from "./components/home/AccountSheet";
+import HomeScreen, { type RowError } from "./components/home/HomeScreen";
+import { ToastProvider, useToast } from "./components/ui/ToastRegion";
+import UsageScreen from "./components/usage/UsageScreen";
 import {
   addCurrentAccount,
   addToken,
+  DEFAULT_SETTINGS,
   hasBackend,
   interactiveLogin,
   IpcError,
+  onNavigate,
+  quitApp,
   refreshSnapshot,
   reloginAccount,
   removeAccount,
   reorderAccounts,
   setAccountAlias,
+  setAccountColour,
   setAccountEnabled,
   switchAccount,
   wakeEnvironment,
 } from "./lib/api";
-import { bindingUtilisation, bindingWindow, displayName, type DaemonPhase, type Snapshot } from "./types";
+import { ClockFormatProvider } from "./lib/clockFormat";
+import { moveInOrder } from "./lib/coverage";
+import { DisplayModeProvider } from "./lib/displayMode";
+import { amountText } from "./lib/headline";
+import { canSwitchTo, isOutdated } from "./lib/limits";
+import { useQuotaNotifications, useSignInNotices } from "./lib/notifications";
+import { useNow } from "./lib/time";
+import { useDaemonStatus } from "./lib/useDaemonStatus";
+import { useForecast } from "./lib/useForecast";
+import { useSettings } from "./lib/useSettings";
+import { useSnapshot } from "./lib/useSnapshot";
+import { useTheme } from "./lib/useTheme";
+import { useUpdate } from "./lib/useUpdate";
+import { withTransition } from "./lib/viewTransition";
+import { clockAt, MOD_KEY } from "./lib/words";
+import { displayName, type DaemonPhase, type Snapshot } from "./types";
 
 // Loaded the first time the palette opens, so `cmdk` stays out of the startup bundle.
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 
 type Screen = "home" | "history" | "settings";
 
-const NAV_ITEMS: Array<{ id: Screen; label: string }> = [
-  { id: "home", label: "Home" },
-  { id: "history", label: "History" },
-  { id: "settings", label: "Settings" },
+const NAV_ITEMS: Array<{ id: Screen; label: string; icon: IconName }> = [
+  { id: "home", label: "Home", icon: "home" },
+  { id: "history", label: "Usage", icon: "chart" },
+  { id: "settings", label: "Settings", icon: "sliders" },
 ];
-
-/** ⌘ on macOS, Ctrl elsewhere — for the palette hint. */
-const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? "⌘" : "Ctrl";
-
-/** Per-account outcome of the most recent switch attempt. */
-interface SwitchError {
-  accountNumber: number;
-  message: string;
-}
-
-/** Per-account outcome of the most recent enable/disable attempt. */
-interface EnableError {
-  accountNumber: number;
-  message: string;
-}
 
 /** Shared across every mutation below: the backend's single credential lock is held elsewhere. */
 const BUSY_MESSAGE =
-  "Another process is using your accounts right now. Try again in a moment.";
+  "Another app is using your accounts right now. Try again in a moment.";
 
+/** What auto-switch is doing now, in a few words. */
 export function daemonPhaseLabel(phase: DaemonPhase | undefined, strategy: string | undefined): string {
-  const strategyLabel =
-    strategy === "next-available"
-      ? "next"
-      : strategy === "consume-first"
-        ? "consume first"
-        : "best";
   switch (phase?.kind) {
     case "disabled":
-      return "Off";
+      return "Off. You choose when to switch.";
     case "paused":
-      return "Paused";
+      return "Paused for now";
     case "cooldown":
-      return "Cooldown";
+      return "Just switched, so it stays put for a while";
     case "warning":
-      return "Switch pending";
+      return "About to switch";
     case "switching":
-      return "Switching";
+      return "Switching now";
     case "exhausted":
-      return "No account available";
+      return "Every account is empty";
     case "degraded":
-      return "Degraded";
+      return "Waiting for new numbers";
     case "recoveryRequired":
-      return "Recovery required";
+      return "Needs a restart";
     case "monitoring":
-      return `Running · ${strategyLabel}`;
+      return `On. ${strategy === "next-available" ? "Picks the next one in your list" : strategy === "consume-first" ? "Picks the one that resets soonest" : "Picks your least used account"}.`;
     default:
-      return "Loading…";
+      return "Starting up";
   }
 }
 
-/** Relaunches the app; recovery is retried on start. Permission `process:allow-restart` is already granted. */
+/** Relaunches the app, which finishes a switch that stopped halfway. */
 async function restartApp(): Promise<void> {
   const { relaunch } = await import("@tauri-apps/plugin-process");
   await relaunch();
 }
 
+/** The stuck switch, on the screens that have no headline of their own. */
 export function MainRecoveryBanner({ phase }: { phase: Extract<DaemonPhase, { kind: "recoveryRequired" }> }) {
   return (
-    <div className="banner danger main-daemon-banner" role="alert">
-      <div>
-        <b>Recovery required</b>
-        <div>{phase.detail}</div>
-        <div>Account changes are disabled until recovery succeeds. Restart the app to retry recovery.</div>
+    <div className="note row" role="alert" style={{ marginBottom: 16 }}>
+      <div style={{ flex: 1 }}>
+        <b>A switch stopped halfway.</b> Your accounts are safe. Restart CC Logins and it will finish the job.
+        <div className="s">{phase.detail}</div>
       </div>
       {hasBackend() && (
-        <button type="button" className="btn" onClick={() => void restartApp()}>
+        <button type="button" className="btn p" onClick={() => void restartApp()}>
           Restart now
         </button>
       )}
@@ -123,7 +116,7 @@ function describeAddAccountError(err: unknown): string {
   if (err instanceof IpcError) {
     if (err.isBusy) return BUSY_MESSAGE;
     if (err.isAlreadyRegistered) {
-      return "This login is already registered as an account here — nothing to add.";
+      return "That account is already here, so there was nothing to add.";
     }
     return err.detail ?? err.message;
   }
@@ -143,7 +136,7 @@ export function describeInteractiveLoginError(err: unknown): string | null {
       return null;
     }
     if (err.isTimedOut) {
-      return "Timed out waiting for sign-in. Nothing was added — try again when you're ready.";
+      return "The sign-in took too long, so nothing was added. Try again when you're ready.";
     }
     if (err.isPrerequisiteMissing) {
       // The backend names the directories it actually searched, and how to
@@ -151,14 +144,14 @@ export function describeInteractiveLoginError(err: unknown): string | null {
       // this side could guess. Fall back only if `detail` is somehow absent.
       return (
         err.detail ??
-        "Claude Code isn't installed, or the `claude` command isn't on PATH. Install it, then try again."
+        "Claude Code isn't installed, or CC Logins can't find it. Install it, then try again."
       );
     }
     if (err.isNoTerminalAvailable) {
-      return 'Couldn\'t open a terminal on this system. Use "Add token" below instead.';
+      return "Couldn't open a sign-in window on this computer. Paste a key or token instead.";
     }
     if (err.isAlreadyRegistered) {
-      return "That account is already registered here — nothing to add.";
+      return "That account is already here, so there was nothing to add.";
     }
     return err.detail ?? err.message;
   }
@@ -179,25 +172,11 @@ function describeEnableError(err: unknown, enabled: boolean): string {
   if (err instanceof IpcError) {
     if (err.isBusy) return BUSY_MESSAGE;
     if (!enabled && err.isCannotDisableActive) {
-      return "This is the account currently in use — switch to another account before disabling it.";
+      return "This is the account in use. Switch to another one before pausing it.";
     }
     return err.detail ?? err.message;
   }
-  return err instanceof Error ? err.message : `Couldn't ${enabled ? "enable" : "disable"} this account.`;
-}
-
-/**
- * Persistent, non-dismissible notice that the screen is showing `mock.ts`
- * sample data rather than the user's real accounts. Only ever rendered when
- * `live === false`; there is no close button, because a stale banner beats
- * fiction that looks like someone's real quota.
- */
-function SampleDataBanner() {
-  return (
-    <div className="sample-banner" role="status">
-      Sample data — these are not your real accounts or usage.
-    </div>
-  );
+  return err instanceof Error ? err.message : `Couldn't ${enabled ? "resume" : "pause"} this account.`;
 }
 
 /** Message for a failed rename, reorder or remove. */
@@ -205,33 +184,27 @@ function describeAccountEditError(err: unknown, fallback: string): string {
   if (err instanceof IpcError) {
     if (err.isBusy) return BUSY_MESSAGE;
     if (err.isCannotRemoveActive) {
-      return "This is the account currently in use — switch to another account before removing it.";
+      return "This is the account in use. Switch to another one before removing it.";
     }
     return err.detail ?? err.message;
   }
   return err instanceof Error ? err.message : fallback;
 }
 
-/** "Next: Personal ~5:05 PM"-style hint for the sidebar, or null when nothing is predictable. */
-function nextHint(snapshot: Snapshot, phase: DaemonPhase | undefined, strategy: string | undefined, now: number): string | null {
-  const accounts = snapshot.environments.flatMap((e) => e.accounts);
-  if (phase?.kind === "warning") {
-    const to = accounts.find((a) => a.number === phase.to);
-    return to ? `Switching to ${displayName(to)}` : null;
-  }
-  if (phase?.kind !== "monitoring" && phase?.kind !== "cooldown") return null;
-  const target = predictTarget(
-    accounts,
-    strategy === "next-available" || strategy === "consume-first" ? strategy : "most-headroom",
-    now,
+/** Stays up, with no close button, for as long as the numbers are made up. */
+function SampleDataBanner() {
+  return (
+    <div className="sample" role="status">
+      Sample data. These are not your real accounts or usage.
+    </div>
   );
-  return target ? `Next: ${displayName(target)}` : "No other account ready";
 }
 
 export default function App() {
   return (
     <ToastProvider>
       <AppContent />
+      <Tooltip />
     </ToastProvider>
   );
 }
@@ -243,60 +216,71 @@ function AppContent() {
   const daemon = useDaemonStatus();
   const toast = useToast();
   const now = useNow();
-  // Mounted here and nowhere else: a second scheduler in the popover window
-  // would double every check and could announce the same release twice.
-  const update = useUpdate(
-    settings.settings?.autoCheckUpdates ?? false,
-    daemon.status?.phase ?? null,
-  );
-  // Applies the persisted theme to this window's <html> and keeps it live
-  // against OS changes. SettingsScreen gets the same instance as props
-  // rather than mounting its own, so the segmented control there and the
-  // theme actually applied to this document never disagree.
+  // Mounted here and nowhere else: a second scheduler in another window would
+  // double every check and could announce the same release twice.
+  const update = useUpdate(settings.settings?.autoCheckUpdates ?? false, daemon.status?.phase ?? null);
   const theme = useTheme(settings);
-  const clockFormat = settings.settings?.clockFormat ?? "system";
+  const prefs = settings.settings ?? DEFAULT_SETTINGS;
+  const clockFormat = prefs.clockFormat;
 
   const [pendingAccount, setPendingAccount] = useState<number | null>(null);
-  const [switchError, setSwitchError] = useState<SwitchError | null>(null);
+  const [switchError, setSwitchError] = useState<RowError | null>(null);
   const [pendingAddAccount, setPendingAddAccount] = useState(false);
   const [addAccountError, setAddAccountError] = useState<string | null>(null);
   const [pendingInteractiveLogin, setPendingInteractiveLogin] = useState(false);
   const [interactiveLoginError, setInteractiveLoginError] = useState<string | null>(null);
   const [pendingReloginAccount, setPendingReloginAccount] = useState<number | null>(null);
-  const [reloginError, setReloginError] = useState<SwitchError | null>(null);
+  const [reloginError, setReloginError] = useState<RowError | null>(null);
   const [pendingAddToken, setPendingAddToken] = useState(false);
   const [addTokenError, setAddTokenError] = useState<string | null>(null);
   const [pendingEnableAccount, setPendingEnableAccount] = useState<number | null>(null);
-  const [enableError, setEnableError] = useState<EnableError | null>(null);
+  const [enableError, setEnableError] = useState<RowError | null>(null);
   const [pendingEdit, setPendingEdit] = useState(false);
   const [pendingWake, setPendingWake] = useState<string | null>(null);
   const [wakeError, setWakeError] = useState<{ envId: string; message: string } | null>(null);
   const [autoSwitchError, setAutoSwitchError] = useState<string | null>(null);
 
-  // UI state other surfaces (the palette) can drive, so it lives here.
-  const [drawer, setDrawer] = useState<DrawerState | null>(null);
-  const [showToken, setShowToken] = useState(false);
+  const [sheet, setSheet] = useState<number | null>(null);
+  const [addStep, setAddStep] = useState<AddStep | null>(null);
+  /** The account being signed in to again, while the dialog is about that. */
+  const [renewing, setRenewing] = useState<number | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [historyFocus, setHistoryFocus] = useState<{ accountNumber: number; nonce: number } | null>(null);
+  /** First run goes on past the first account, until its steps are done or skipped. */
+  const [guided, setGuided] = useState(false);
 
-  // Every mutation below returns the post-change Snapshot, which we show
-  // immediately rather than refetching or guessing. It stands in for the
-  // poller's own `snapshot` only until that poller's next tick lands (see the
-  // effect below), at which point the real, freshly-polled data takes back
-  // over.
-  const [snapshotOverride, setSnapshotOverride] = useState<Snapshot | null>(null);
+  // Every mutation returns the new Snapshot, shown at once. It stands in only
+  // until the poller's next one lands.
+  const [snapshotOverride, setOverride] = useState<Snapshot | null>(null);
+  const setSnapshotOverride = useCallback((next: Snapshot) => withTransition(() => setOverride(next)), []);
   useEffect(() => {
-    setSnapshotOverride(null);
+    setOverride(null);
   }, [snapshot]);
+
+  // The notch and the tray ask this window to show a screen (`app://navigate`).
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onNavigate(({ view }) => {
+      if (active) setScreen(view);
+    })
+      .then((off) => {
+        if (active) unlisten = off;
+        else off();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const daemonPhase = daemon.status?.phase;
   const displaySnapshot: Snapshot | null = snapshotOverride ?? snapshot;
   useQuotaNotifications(displaySnapshot, daemonPhase, settings.settings, clockFormat);
 
-  // True while any mutating call is in flight. All mutating buttons disable
-  // together: they all touch the same single-writer credential store the
-  // backend guards with its "busy" lock, so nothing is gained by letting two
-  // race to hit it at once.
+  // They all touch one credential store behind one lock, so every mutating
+  // button waits for the one in flight.
   const recoveryBlocked = daemonPhase?.kind === "recoveryRequired";
   const mutationInFlight =
     recoveryBlocked ||
@@ -310,6 +294,22 @@ function AppContent() {
     pendingWake !== null;
 
   const accountsNow = useMemo(() => displaySnapshot?.environments.flatMap((e) => e.accounts) ?? [], [displaySnapshot]);
+  useSignInNotices(accountsNow, settings.settings, now);
+
+  // Nothing set up yet is a normal state, not an error.
+  const notConfigured = error instanceof IpcError && error.isNotConfigured;
+  const hasAccounts = !notConfigured && accountsNow.length > 0;
+  const settled = notConfigured || (!loading && displaySnapshot !== null);
+  useEffect(() => {
+    if (settled && !hasAccounts) setGuided(true);
+  }, [settled, hasAccounts]);
+
+  const outlook = useForecast(accountsNow, prefs, daemonPhase, now, displaySnapshot);
+  const active = accountsNow.find((a) => a.active) ?? null;
+  const offline =
+    error !== null ||
+    (daemonPhase?.kind === "degraded" && daemonPhase.reason === "fetchFailed") ||
+    (active !== null && isOutdated(active));
 
   // The ONLY call site for the mutating `switchAccount`. Reached from a click
   // (Home, the drawer, the palette, or Undo) — never from an effect, a timer,
@@ -326,7 +326,7 @@ function AppContent() {
           void refresh();
           if (options?.undoable !== false && previous && target) {
             toast.show({
-              message: `Switched to ${displayName(target)}`,
+              message: `You're on ${displayName(target)} now. Open chats follow on the next message.`,
               action: {
                 label: `Back to ${displayName(previous)}`,
                 run: () => switchRef.current(previous.number, { undoable: false }),
@@ -339,7 +339,7 @@ function AppContent() {
             err instanceof IpcError && err.isBusy
               ? BUSY_MESSAGE
               : err instanceof IpcError && err.isReloginRequired
-                ? "This account needs a fresh sign-in before it can be activated. Sign in again and re-add it."
+                ? "This account needs a fresh sign-in first. Sign in to it, then switch."
               : err instanceof Error
                 ? err.message
                 : "Couldn't switch accounts.";
@@ -356,57 +356,96 @@ function AppContent() {
     switchRef.current = handleSwitch;
   }, [handleSwitch]);
 
+  /** A paused account is resumed first: the one in use always takes its turn. */
+  const handleUse = useCallback(
+    (accountNumber: number) => {
+      const target = accountsNow.find((a) => a.number === accountNumber);
+      setSheet(null);
+      if (target?.usageStatus !== "disabled") return handleSwitch(accountNumber);
+      setPendingAccount(accountNumber);
+      setSwitchError(null);
+      setAccountEnabled(accountNumber, true)
+        .then(() => handleSwitch(accountNumber))
+        .catch((err: unknown) => {
+          setSwitchError({ accountNumber, message: describeEnableError(err, true) });
+          setPendingAccount(null);
+        });
+    },
+    [accountsNow, handleSwitch],
+  );
+
+  const added = useCallback(
+    (result: Snapshot) => {
+      setSnapshotOverride(result);
+      setAddStep(null);
+      toast.show({ message: "Account added." });
+    },
+    [toast],
+  );
+
   // The ONLY call site for `addCurrentAccount`.
   const handleAddAccount = useCallback(() => {
     setPendingAddAccount(true);
     setAddAccountError(null);
     addCurrentAccount()
-      .then((result) => setSnapshotOverride(result))
-      .catch((err: unknown) => setAddAccountError(describeAddAccountError(err)))
+      .then(added)
+      .catch((err: unknown) => {
+        setAddAccountError(describeAddAccountError(err));
+        setAddStep((step) => step ?? "pick");
+      })
       .finally(() => setPendingAddAccount(false));
-  }, []);
+  }, [added]);
 
   // The ONLY call site for `interactiveLogin`.
   const handleInteractiveLogin = useCallback(() => {
     setPendingInteractiveLogin(true);
     setInteractiveLoginError(null);
+    setRenewing(null);
+    setAddStep("wait");
     interactiveLogin()
-      .then((result) => setSnapshotOverride(result))
+      .then(added)
       .catch((err: unknown) => {
-        // `null` means the user cancelled by closing the terminal — quiet,
-        // not an error, so nothing is set and the flow returns to rest.
+        // `null` means the user closed the window: not an error, so nothing is said.
         const message = describeInteractiveLoginError(err);
         if (message !== null) setInteractiveLoginError(message);
+        setAddStep(message === null ? null : "pick");
       })
       .finally(() => setPendingInteractiveLogin(false));
-  }, []);
+  }, [added]);
 
   const handleRelogin = useCallback((accountNumber: number) => {
     setPendingReloginAccount(accountNumber);
     setReloginError(null);
+    setRenewing(accountNumber);
+    setAddStep("wait");
     reloginAccount(accountNumber)
-      .then((result) => setSnapshotOverride(result))
+      .then((result) => {
+        setSnapshotOverride(result);
+        setAddStep(null);
+        const account = result.environments.flatMap((e) => e.accounts).find((a) => a.number === accountNumber);
+        toast.show({ message: `${account ? displayName(account) : "The account"} is signed in again.` });
+      })
       .catch((err: unknown) => {
         const message = describeInteractiveLoginError(err);
         if (message !== null) setReloginError({ accountNumber, message });
+        setAddStep(message === null ? null : "pick");
       })
       .finally(() => setPendingReloginAccount(null));
-  }, []);
+  }, [toast]);
 
   // The ONLY call site for `addToken`, reached from the token form's submit.
   const handleAddToken = useCallback(async (token: string, email?: string, alias?: string) => {
     setPendingAddToken(true);
     setAddTokenError(null);
     try {
-      const result = await addToken(token, email, alias);
-      setSnapshotOverride(result);
+      added(await addToken(token, email, alias));
     } catch (err) {
       setAddTokenError(describeAddTokenError(err));
       throw err; // lets the form know not to close itself
     } finally {
       setPendingAddToken(false);
     }
-  }, []);
+  }, [added]);
 
   // The ONLY call site for `setAccountEnabled`.
   const handleSetEnabled = useCallback((accountNumber: number, enabled: boolean) => {
@@ -418,7 +457,7 @@ function AppContent() {
       .finally(() => setPendingEnableAccount(null));
   }, []);
 
-  /** Rename, remove: resolve on success, reject with a readable Error the drawer shows. */
+  /** Resolves on success; rejects with a readable Error the account panel shows. */
   const runEdit = useCallback(async (edit: () => Promise<Snapshot>, fallback: string) => {
     setPendingEdit(true);
     try {
@@ -435,11 +474,17 @@ function AppContent() {
     [runEdit],
   );
 
+  const handleColour = useCallback(
+    (accountNumber: number, colour: number) => runEdit(() => setAccountColour(accountNumber, colour), "Couldn't change the colour."),
+    [runEdit],
+  );
+
   const handleRemove = useCallback(
     async (accountNumber: number) => {
       const name = accountsNow.find((a) => a.number === accountNumber);
       await runEdit(() => removeAccount(accountNumber), "Couldn't remove this account.");
-      toast.show({ message: `Removed ${name ? displayName(name) : "the account"}` });
+      setSheet(null);
+      toast.show({ message: `${name ? displayName(name) : "The account"} is removed.` });
     },
     [accountsNow, runEdit, toast],
   );
@@ -460,7 +505,7 @@ function AppContent() {
     wakeEnvironment(envId)
       .then((result) => setSnapshotOverride(result))
       .catch((err: unknown) =>
-        setWakeError({ envId, message: err instanceof IpcError ? (err.detail ?? err.message) : "Couldn't wake this distro." }),
+        setWakeError({ envId, message: err instanceof IpcError ? (err.detail ?? err.message) : "Couldn't wake it." }),
       )
       .finally(() => setPendingWake(null));
   }, []);
@@ -469,13 +514,14 @@ function AppContent() {
     (enabled: boolean) => {
       setAutoSwitchError(null);
       settings.update({ autoSwitchEnabled: enabled }).catch((err: unknown) => {
-        setAutoSwitchError(err instanceof Error ? err.message : "Couldn't change auto-switch.");
+        setAutoSwitchError(err instanceof Error ? err.message : "Couldn't change that. Try again.");
       });
     },
     [settings.update],
   );
 
   const openHistoryFor = useCallback((accountNumber: number) => {
+    setSheet(null);
     setHistoryFocus((prev) => ({ accountNumber, nonce: (prev?.nonce ?? 0) + 1 }));
     setScreen("history");
   }, []);
@@ -492,260 +538,278 @@ function AppContent() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const openAdd = useCallback((step: AddStep = "pick") => {
+    setRenewing(null);
+    setAddAccountError(null);
+    setInteractiveLoginError(null);
+    setAddTokenError(null);
+    setAddStep(step);
+  }, []);
+
+  const hold = useCallback(() => {
+    settings
+      .snooze(3600)
+      .then(() => toast.show({ message: `Staying on ${active ? displayName(active) : "this account"} for 1 hour.` }))
+      .catch(() => toast.show({ message: "Couldn't stay on this account. Try again." }));
+  }, [settings.snooze, toast, active]);
+  const resume = useCallback(() => {
+    settings.resume().catch(() => toast.show({ message: "Couldn't turn it back on. Try again." }));
+  }, [settings.resume, toast]);
+  const retry = useCallback(() => {
+    refreshSnapshot()
+      .catch(() => toast.show({ message: "Still can't reach Claude. CC Logins keeps trying." }))
+      .finally(() => void refresh());
+  }, [refresh, toast]);
+
   const phaseKind = daemonPhase?.kind;
   const commands = useMemo<PaletteCommand[]>(() => {
     const list: PaletteCommand[] = [];
     for (const account of accountsNow) {
-      const unavailable =
-        account.active || account.usageStatus === "disabled" || account.usageStatus === "reloginrequired";
-      if (unavailable || mutationInFlight) continue;
-      const pct = bindingUtilisation(account.usage);
-      const reset = formatCountdown(bindingWindow(account.usage)?.resetsAt, now);
+      if (mutationInFlight || !canSwitchTo(account, prefs.countFable ?? false)) continue;
       list.push({
         id: `switch-${account.number}`,
         group: "Switch to",
-        label: displayName(account),
-        meta: [pct === null ? null : `${Math.round(pct)}%`, reset ? `resets ${reset}` : null].filter(Boolean).join(" · "),
+        icon: "refresh",
+        label: `Switch to ${displayName(account)}`,
+        meta: amountText(account, prefs.countFable ?? false, prefs.displayMode ?? "used") ?? undefined,
         keywords: [account.email, account.organizationName ?? ""],
-        run: () => handleSwitch(account.number),
+        run: () => handleUse(account.number),
       });
     }
     for (const item of NAV_ITEMS) {
-      list.push({ id: `go-${item.id}`, group: "Go to", label: item.label, run: () => setScreen(item.id) });
+      if (item.id === "history" && !hasAccounts) continue;
+      list.push({ id: `go-${item.id}`, group: "Go to", icon: item.icon, label: `Go to ${item.label}`, run: () => setScreen(item.id) });
     }
     for (const account of accountsNow) {
       list.push({
         id: `details-${account.number}`,
         group: "Go to",
-        label: `${displayName(account)} details`,
+        icon: "more",
+        label: `${displayName(account)}, details`,
         run: () => {
           setScreen("home");
-          setDrawer({ accountNumber: account.number, intent: "view" });
+          setSheet(account.number);
         },
       });
     }
-    if (hasBackend()) {
-      list.push({ id: "refresh", group: "Actions", label: "Refresh usage now", run: () => void refreshSnapshot().catch(() => {}) });
-    }
-    if (phaseKind === "disabled") {
-      list.push({ id: "auto-on", group: "Actions", label: "Turn auto-switch on", run: () => setAutoSwitch(true) });
-    } else if (phaseKind === "paused") {
-      list.push({ id: "auto-resume", group: "Actions", label: "Resume auto-switch", run: () => void settings.resume().catch(() => {}) });
-    } else if (phaseKind) {
-      list.push({ id: "auto-hold", group: "Actions", label: "Hold auto-switch for 1 hour", run: () => void settings.snooze(3600).catch(() => {}) });
-      list.push({ id: "auto-off", group: "Actions", label: "Turn auto-switch off", run: () => setAutoSwitch(false) });
+    const action = (id: string, icon: IconName, label: string, run: () => void) => list.push({ id, group: "Actions", icon, label, run });
+    // With no account there is nothing to check and nobody to hold for.
+    if (hasBackend() && hasAccounts) action("refresh", "refresh", "Check the numbers again", retry);
+    if (phaseKind === "disabled") action("auto-on", "check", "Turn on auto-switch", () => setAutoSwitch(true));
+    else if (phaseKind === "paused") action("auto-resume", "check", "Resume auto-switch", resume);
+    else if (phaseKind && hasAccounts) {
+      action("auto-hold", "check", "Stay on this account for 1 hour", hold);
+      action("auto-off", "x", "Turn off auto-switch", () => setAutoSwitch(false));
     }
     if (!mutationInFlight) {
-      list.push({ id: "add-current", group: "Actions", label: "Add the account Claude Code is signed into", run: handleAddAccount });
-      list.push({ id: "add-signin", group: "Actions", label: "Sign in to another account", run: handleInteractiveLogin });
-      list.push({
-        id: "add-token",
-        group: "Actions",
-        label: "Paste a setup token",
-        run: () => {
-          setScreen("home");
-          setShowToken(true);
-        },
-      });
+      action("add-current", "pc", "Add the sign-in already on this computer", handleAddAccount);
+      action("add-signin", "plus", "Add an account", handleInteractiveLogin);
+      action("add-token", "key", "Paste a key or token", () => openAdd("key"));
     }
-    list.push({ id: "theme-day", group: "Actions", label: "Theme: Day", run: () => theme.setTheme("day") });
-    list.push({ id: "theme-night", group: "Actions", label: "Theme: Night", run: () => theme.setTheme("night") });
-    list.push({ id: "theme-system", group: "Actions", label: "Theme: match system", run: () => theme.setTheme("system") });
+    action("theme-day", "sun", "Light colours", () => theme.setTheme("day"));
+    action("theme-night", "sun", "Dark colours", () => theme.setTheme("night"));
+    action("theme-system", "sun", "Same colours as my computer", () => theme.setTheme("system"));
+    action("quit", "x", "Quit CC Logins", () => void quitApp().catch(() => {}));
     return list;
-  }, [accountsNow, mutationInFlight, now, handleSwitch, phaseKind, setAutoSwitch, settings, handleAddAccount, handleInteractiveLogin, theme]);
+  }, [accountsNow, hasAccounts, mutationInFlight, prefs, handleUse, phaseKind, setAutoSwitch, hold, resume, retry, handleAddAccount, handleInteractiveLogin, openAdd, theme]);
 
-  // An unconfigured machine is a normal state, not an error — it routes to
-  // the same first-run screen as "zero accounts found" below.
-  const notConfigured = error instanceof IpcError && error.isNotConfigured;
-
-  if (notConfigured) {
-    return (
-      <div className="win">
-        <FirstRunScreen
-          onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
-          pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
-          error={interactiveLoginError ?? addAccountError}
-        />
-      </div>
-    );
-  }
-
-  if (loading && !snapshot) {
-    return (
-      <div className="win">
-        {/* `.loading-pane` fills and centres itself, so the pane needs no inline centring. */}
-        <div className="pane">
-          <LoadingPane />
-        </div>
-      </div>
-    );
-  }
-
-  if (!displaySnapshot) {
-    // First fetch failed before any data (good or mock) was ever obtained —
-    // e.g. unreachable on first launch. Say so plainly rather than rendering
-    // an empty accounts table.
-    return (
-      <div className="win">
-        <div className="pane" style={{ justifyContent: "center" }}>
-          <div className="empty">
-            <h3>Can&apos;t load accounts</h3>
-            <p>{error?.message ?? "Unknown error."}</p>
-            <button className="btn" onClick={() => void refresh()}>
-              Retry
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const hasAccounts = displaySnapshot.environments.some((e) => e.accounts.length > 0);
-
-  // Any realm reporting a Claude Code login means the user has one, even
-  // though this app is not tracking it yet. `undefined` is undetermined (see
-  // paths::claude_login_present) and must not read as "no".
-  const loginPresent = displaySnapshot.environments.some((e) => e.hasCredentials === true)
+  // Any place reporting a Claude Code sign-in means there is one. `undefined`
+  // is "couldn't tell" and must not read as "no".
+  const environments = displaySnapshot?.environments ?? [];
+  const loginPresent = environments.some((e) => e.hasCredentials === true)
     ? true
-    : displaySnapshot.environments.every((e) => e.hasCredentials === false)
+    : environments.length > 0 && environments.every((e) => e.hasCredentials === false)
       ? false
       : undefined;
 
-  if (!hasAccounts) {
-    return (
-      <div className="win">
-        <FirstRunScreen
-          onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : handleAddAccount())}
-          pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
-          error={interactiveLoginError ?? addAccountError}
-          loginPresent={loginPresent}
-        />
+  const errors = [switchError, enableError, reloginError].filter((e): e is RowError => e !== null);
+  const sheetAccount = accountsNow.find((a) => a.number === sheet) ?? null;
+  const renewingAccount = accountsNow.find((a) => a.number === renewing) ?? null;
+
+  let content: ReactNode;
+  if (screen === "settings") {
+    content = (
+      <SettingsScreen
+        runtime={settings}
+        theme={theme.theme}
+        onThemeChange={theme.setTheme}
+        themeError={theme.error}
+        update={update}
+        snapshot={displaySnapshot}
+        outlook={outlook}
+        onAutoSwitch={setAutoSwitch}
+        locked={mutationInFlight}
+        recoveryBlocked={recoveryBlocked}
+        onWake={handleWake}
+        pendingWake={pendingWake}
+        wakeError={wakeError}
+      />
+    );
+  } else if (!settled && !displaySnapshot && error === null) {
+    content = <LoadingPane label="Reading your accounts" />;
+  } else if (!notConfigured && !displaySnapshot) {
+    content = (
+      <div className="top">
+        <div>
+          <h1>Can&apos;t load your accounts</h1>
+          <p>{error?.message ?? "Something went wrong."}</p>
+        </div>
+        <div className="row">
+          <button type="button" className="btn p" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </div>
       </div>
+    );
+  } else if (!hasAccounts || (guided && screen === "home")) {
+    content = (
+      <FirstRunScreen
+        accounts={notConfigured ? [] : accountsNow}
+        outlook={outlook}
+        auto={prefs.autoSwitchEnabled}
+        onAction={(action) => (action === "signIn" ? handleInteractiveLogin() : action === "addCurrent" ? handleAddAccount() : setAutoSwitch(true))}
+        onUseKey={() => openAdd("key")}
+        onDone={() => setGuided(false)}
+        pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
+        error={interactiveLoginError ?? addAccountError ?? autoSwitchError}
+        loginPresent={loginPresent}
+      />
+    );
+  } else if (screen === "history" && displaySnapshot) {
+    content = (
+      <UsageScreen
+        accounts={accountsNow}
+        focus={historyFocus}
+        refreshKey={displaySnapshot}
+        threshold={prefs.threshold}
+        onOpen={setSheet}
+        onSetEnabled={handleSetEnabled}
+        locked={mutationInFlight}
+      />
+    );
+  } else {
+    content = (
+      <HomeScreen
+        accounts={accountsNow}
+        outlook={outlook}
+        phase={daemonPhase}
+        auto={prefs.autoSwitchEnabled}
+        countFable={prefs.countFable ?? false}
+        now={now}
+        offline={offline}
+        locked={mutationInFlight}
+        switching={pendingAccount}
+        signingIn={pendingReloginAccount}
+        errors={errors}
+        actions={{
+          add: () => openAdd(),
+          open: setSheet,
+          switchTo: handleUse,
+          signIn: handleRelogin,
+          restart: () => void restartApp().catch(() => toast.show({ message: "Couldn't restart. Quit CC Logins and open it again." })),
+          retry,
+          stay: hold,
+          autoOn: () => setAutoSwitch(true),
+          resume,
+        }}
+      />
     );
   }
 
-  const autoOn = settings.settings?.autoSwitchEnabled ?? false;
-  const hint = nextHint(displaySnapshot, daemonPhase, settings.settings?.strategy, now);
+  const phaseLabel = daemonPhaseLabel(daemonPhase, prefs.strategy);
+  const phaseUntil = daemonPhase?.kind === "paused" || daemonPhase?.kind === "cooldown" ? clockAt(Date.parse(daemonPhase.until), clockFormat) : null;
 
-  // Wraps every screen, so tables and the drawer read the clock and display
-  // preferences off context instead of having them prop-drilled through rows.
-  // Mounted only here, on the branch that renders real data: the early
-  // returns above show no times at all, and both hooks fall back to their
-  // defaults without a provider anyway.
   return (
     <ClockFormatProvider value={clockFormat}>
-      <DisplayModeProvider value={settings.settings?.displayMode ?? "used"}>
-        <div className={`win${!live ? " has-banner" : ""}`}>
-          {!live && <SampleDataBanner />}
-          <div className="winbody">
-            <nav className="nav" aria-label="Main">
-              {NAV_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`navlink${screen === item.id ? " is-active" : ""}`}
-                  aria-current={screen === item.id ? "page" : undefined}
-                  onClick={() => setScreen(item.id)}
-                >
-                  {item.label}
-                  {item.id === "settings" && update.available && (
-                    <span
-                      className="navlink-update-pill"
-                      title={
-                        update.status?.kind === "available"
-                          ? `Version ${update.status.version} is available — Settings → About to install`
-                          : "Update available"
-                      }
-                    >
-                      Update
-                    </span>
-                  )}
-                </button>
-              ))}
-
-              <button type="button" className="nav-cmdk" onClick={() => setPaletteOpen(true)}>
-                <span>Search</span>
-                <span className="kbd">{MOD_KEY} K</span>
+      <DisplayModeProvider value={prefs.displayMode ?? "used"}>
+        <div className={`win${offline ? " stale" : ""}`}>
+          {displaySnapshot && !live && <SampleDataBanner />}
+          {/* Settings, search and Quit stay in reach even with no account, or the app would be a trap. */}
+          <nav className="nav" aria-label="Main">
+            {NAV_ITEMS.filter((item) => hasAccounts || item.id !== "history").map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="tab"
+                aria-current={screen === item.id ? "page" : undefined}
+                onClick={() => setScreen(item.id)}
+              >
+                <Icon name={item.icon} />
+                {item.label}
+                {item.id === "settings" && update.available && (
+                  <span className="pill" title={update.status?.kind === "available" ? `Version ${update.status.version} is ready, under About` : undefined}>
+                    Update
+                  </span>
+                )}
               </button>
-
-              <div className="nav-auto">
-                <div className="nav-auto-row">
-                  <span>Auto-switch</span>
-                  <Toggle
-                    checked={autoOn}
-                    ariaLabel="Auto-switch"
-                    disabled={recoveryBlocked || settings.settings === null}
-                    onChange={setAutoSwitch}
-                  />
-                </div>
-                <span className="nav-auto-phase">{daemonPhaseLabel(daemonPhase, settings.settings?.strategy)}</span>
-                {autoOn && hint && <span className="nav-auto-next">{hint}</span>}
-                {autoSwitchError && <span className="nav-auto-err" role="alert">{autoSwitchError}</span>}
+            ))}
+            <span className="sp" />
+            <button type="button" className="btn q" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">
+              <Icon name="search" />
+              <span className="m">Search</span>
+              <span className="kbd" aria-hidden="true">
+                {MOD_KEY} K
+              </span>
+            </button>
+            {hasAccounts && (
+              <div className="nav-auto" data-tip={`Moves you to another account before this one runs out\n${phaseLabel}${phaseUntil ? ` (until ${phaseUntil})` : ""}`}>
+                <span aria-hidden="true">Auto-switch</span>
+                <span className="sr" role="status">
+                  {phaseLabel}
+                </span>
+                <Toggle
+                  checked={prefs.autoSwitchEnabled}
+                  ariaLabel="Auto-switch"
+                  disabled={recoveryBlocked || settings.settings === null}
+                  onChange={setAutoSwitch}
+                />
               </div>
-            </nav>
-
-            <main className="main-content">
-              {recoveryBlocked && <MainRecoveryBanner phase={daemonPhase} />}
-              {screen === "home" && (
-                <HomeScreen
-                  snapshot={displaySnapshot}
-                  settings={settings.settings}
-                  now={now}
-                  degraded={error !== null}
-                  loginPresent={loginPresent}
-                  drawer={drawer}
-                  onDrawerChange={setDrawer}
-                  showToken={showToken}
-                  onShowTokenChange={setShowToken}
-                  onSwitch={(n) => handleSwitch(n)}
-                  pendingAccount={pendingAccount}
-                  switchError={switchError}
-                  onAddAccount={handleAddAccount}
-                  pendingAddAccount={pendingAddAccount}
-                  addAccountError={addAccountError}
-                  onAddToken={handleAddToken}
-                  pendingAddToken={pendingAddToken}
-                  addTokenError={addTokenError}
-                  onInteractiveLogin={handleInteractiveLogin}
-                  pendingInteractiveLogin={pendingInteractiveLogin}
-                  interactiveLoginError={interactiveLoginError}
-                  onRelogin={handleRelogin}
-                  pendingReloginAccount={pendingReloginAccount}
-                  reloginError={reloginError}
-                  onSetEnabled={handleSetEnabled}
-                  pendingEnableAccount={pendingEnableAccount}
-                  enableError={enableError}
-                  onRename={handleRename}
-                  onRemove={handleRemove}
-                  onReorder={handleReorder}
-                  onWake={handleWake}
-                  pendingWake={pendingWake}
-                  wakeError={wakeError}
-                  onViewHistory={openHistoryFor}
-                  mutationInFlight={mutationInFlight}
-                />
-              )}
-              {screen === "history" && (
-                <DashboardScreen
-                  snapshot={displaySnapshot}
-                  settingsThreshold={settings.settings?.threshold ?? 90}
-                  degraded={error !== null}
-                  focus={historyFocus}
-                />
-              )}
-              {screen === "settings" && (
-                <SettingsScreen
-                  runtime={settings}
-                  theme={theme.theme}
-                  onThemeChange={theme.setTheme}
-                  themeError={theme.error}
-                  update={update}
-                  snapshot={displaySnapshot}
-                />
-              )}
-            </main>
-          </div>
+            )}
+          </nav>
+          {autoSwitchError && (
+            <p className="err nav-note" role="alert">
+              {autoSwitchError}
+            </p>
+          )}
+          <main className="main" key={screen}>
+            {recoveryBlocked && screen !== "home" && <MainRecoveryBanner phase={daemonPhase} />}
+            {content}
+          </main>
         </div>
+
+        <AccountSheet
+          account={sheetAccount}
+          accounts={accountsNow}
+          now={now}
+          countFable={prefs.countFable ?? false}
+          locked={mutationInFlight}
+          error={errors.find((e) => e.accountNumber === sheet)?.message ?? null}
+          onClose={() => setSheet(null)}
+          onSwitch={() => sheet !== null && handleUse(sheet)}
+          onSignIn={() => {
+            if (sheet === null) return;
+            setSheet(null);
+            handleRelogin(sheet);
+          }}
+          onSetEnabled={(enabled) => sheet !== null && handleSetEnabled(sheet, enabled)}
+          onRename={(name) => (sheet === null ? Promise.resolve() : handleRename(sheet, name))}
+          onColour={(colour) => (sheet === null ? Promise.resolve() : handleColour(sheet, colour))}
+          onRemove={() => (sheet === null ? Promise.resolve() : handleRemove(sheet))}
+          onMove={(direction) => sheet !== null && handleReorder(moveInOrder(accountsNow, sheet, direction))}
+          onHistory={() => sheet !== null && openHistoryFor(sheet)}
+        />
+        <AddAccountDialog
+          step={addStep}
+          renewing={renewingAccount ? displayName(renewingAccount) : null}
+          loginPresent={loginPresent}
+          pending={pendingAddAccount ? "current" : pendingAddToken ? "token" : null}
+          error={renewing !== null ? (reloginError?.message ?? null) : addStep === "key" ? addTokenError : (interactiveLoginError ?? addAccountError)}
+          onStep={setAddStep}
+          onClose={() => setAddStep(null)}
+          onSignIn={() => (renewing !== null ? handleRelogin(renewing) : handleInteractiveLogin())}
+          onAddCurrent={handleAddAccount}
+          onAddToken={handleAddToken}
+        />
         {paletteOpen && (
           <Suspense fallback={null}>
             <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
@@ -755,4 +819,3 @@ function AppContent() {
     </ClockFormatProvider>
   );
 }
-
