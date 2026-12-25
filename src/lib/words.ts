@@ -29,6 +29,13 @@ export function clockAt(ms: number, fmt: ClockFormat): string {
 /** For a forecast: to the nearest 5 minutes, because it is never more exact than that. */
 export const aboutClock = (ms: number, fmt: ClockFormat) => clockAt(Math.round(ms / 300_000) * 300_000, fmt);
 
+/** The same as part of a sentence: "about 4:05 PM", "tomorrow 9:00 AM", "Monday". */
+export function aboutWhen(ms: number, fmt: ClockFormat, now: number): string {
+  const at = Math.round(ms / 300_000) * 300_000;
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  return at < midnight ? `about ${clockAt(at, fmt)}` : (dayOrTime(new Date(at).toISOString(), fmt, now) ?? "");
+}
+
 /** "4:40 PM" today, "tomorrow 9:00 AM", "Monday" this week, "Jan 1" after that. */
 export function dayOrTime(iso: string | undefined, fmt: ClockFormat, now: number): string | null {
   const ms = iso ? Date.parse(iso) : Number.NaN;

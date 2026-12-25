@@ -4,8 +4,8 @@ import type { GlideData, GlidePoint } from "@/components/home/Glide";
 import type { DisplayMode } from "@/lib/displayMode";
 import { runsOutAt } from "@/lib/forecast";
 import { leftPct, type Money, type PlanLimit, type Reading } from "@/lib/limits";
-import { formatCountdown, type ClockFormat } from "@/lib/time";
-import { aboutClock, clockAt, dayName, dayOrTime, dollars, monthDay, refillTime, shownPct } from "@/lib/words";
+import type { ClockFormat } from "@/lib/time";
+import { aboutWhen, clockAt, dayName, dollars, duration, monthDay, refillTime, shownPct } from "@/lib/words";
 import type { Account, DayStat, Sample } from "@/types";
 
 const HOUR = 3_600_000;
@@ -27,6 +27,26 @@ export function split(points: GlidePoint[], maxGap: number): GlidePoint[][] {
 export const joins = (all: GlidePoint[][]): GlidePoint[][] =>
   all.slice(1).map((run, i) => [all[i]?.slice(-1)[0], run[0]].filter((p): p is GlidePoint => p !== undefined));
 
+/** What happens to a limit, in the same words on Home and in the panel. */
+export function planOutcome({ left, out, to, switchAt, mode, clock, now }: {
+  left: number;
+  /** When it runs out at this pace. */
+  out: number | null;
+  /** When it resets. */
+  to: number;
+  switchAt: number | null;
+  mode: DisplayMode;
+  clock: ClockFormat;
+  now: number;
+}): string | null {
+  const empty = mode === "left" ? "Empty" : "At the limit";
+  if (left <= 0) return `${empty} now`;
+  if (switchAt !== null && switchAt < to && switchAt - now >= 5 * 60_000) return `Auto-switch ${aboutWhen(switchAt, clock, now)}`;
+  if (out === null) return null;
+  if (out >= to) return "Lasts until it resets";
+  return out - now < 5 * 60_000 ? `${empty} any minute` : `${empty} ${aboutWhen(out, clock, now)}`;
+}
+
 interface Input {
   accounts: Account[];
   account: Account;
@@ -35,6 +55,7 @@ interface Input {
   /** Daily summaries for this month, for a company plan's dollars. */
   daily: DayStat[];
   samplesOf: (account: Account) => Sample[];
+  switchAt: number | null;
   now: number;
   mode: DisplayMode;
   clock: ClockFormat;
@@ -43,10 +64,12 @@ interface Input {
 export function glideData(input: Input): GlideData | null {
   const { reading } = input;
   if (reading.kind === "none") return null;
-  return reading.kind === "money" ? moneyGlide(input, reading.money) : planGlide(input, reading.limit);
+  if (reading.kind === "plan") return planGlide(input, reading.limit);
+  // The daily figures are the plan's, so they say nothing about credits.
+  return moneyGlide(reading.kind === "credits" ? { ...input, daily: [] } : input, reading.money);
 }
 
-function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, limit: PlanLimit & { used: number }): GlideData {
+function planGlide({ accounts, samples, samplesOf, switchAt, now, mode, clock }: Input, limit: PlanLimit & { used: number }): GlideData {
   const five = limit.kind === "fiveHour";
   const span = five ? 5 * HOUR : 7 * DAY;
   const reset = limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN;
@@ -70,17 +93,8 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
 
   const left = 100 - limit.used;
   const out = left > 0 ? runsOutAt(accounts, limit, samplesOf, now) : now;
-  let ahead: GlidePoint | null = null;
-  let outcome: string | null = null;
-  if (left <= 0) outcome = "Empty now";
-  else if (out !== null && out < to) {
-    ahead = { t: out, h: height(100) };
-    const when = five ? aboutClock(out, clock) : dayOrTime(new Date(out).toISOString(), clock, now);
-    outcome = out - now < 5 * 60_000 ? "Empty any minute" : `${mode === "left" ? "Empty" : "At the limit"} ${five ? "about " : ""}${when}`;
-  } else if (out !== null) {
-    ahead = { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };
-    outcome = "Lasts until it resets";
-  }
+  const ahead: GlidePoint | null =
+    out === null || left <= 0 ? null : out < to ? { t: out, h: height(100) } : { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };
   return {
     from,
     to,
@@ -89,10 +103,10 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
     guess: joins(all),
     current: height(limit.used),
     ahead,
-    outcome,
+    outcome: planOutcome({ left, out, to, switchAt, mode, clock, now }),
     start: known ? `Started ${five ? clockAt(from, clock) : dayName(from)}` : "",
     refill: known ? refillTime(limit.resetsAt, clock, now) : null,
-    wait: known ? formatCountdown(limit.resetsAt, now) : null,
+    wait: known ? duration(reset - now) : null,
     amount: `${shownPct(limit.used, mode)}%`,
     top: mode === "left" ? "Full" : "Limit",
     tip: (p) => {

@@ -103,6 +103,7 @@ export default function HomeScreen(props: HomeScreenProps) {
               account={active}
               accounts={accounts}
               samplesOf={outlook.samplesOf}
+              switchAt={outlook.switchAt}
               countFable={countFable}
               now={now}
               offline={offline}

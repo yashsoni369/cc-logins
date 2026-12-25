@@ -43,6 +43,10 @@ export default function Glide({ data, old }: { data: GlideData; old: boolean }) 
   const path = (run: GlidePoint[]) => run.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(2)} ${y(p.h).toFixed(2)}`).join("");
   const end = ahead ? x(ahead.t) : x(now);
 
+  // The top line's word steps aside when the dot is on it.
+  const onCap = current > 86 && (limit ? x(now) > 50 && x(now) < 68 : x(now) < 14);
+  const capAt = limit ? (onCap ? 86 : 56) : onCap ? 34 : 4;
+
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const t = from + (((e.clientX - box.left) / box.width) * 100 - 4) / 90 * (to - from);
@@ -89,9 +93,9 @@ export default function Glide({ data, old }: { data: GlideData; old: boolean }) 
         <path d="M0 86H100" stroke="#fff" strokeOpacity=".5" vectorEffect="non-scaling-stroke" />
         {refill && <path d={`M${x(to)} ${limit ? y(100) : 40}V86`} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
       </svg>
-      {top && <span className="cap" style={{ top: `${y(100)}%`, left: limit ? "56%" : "4%" }}>{top}</span>}
+      {top && <span className="cap" style={{ top: `${y(100)}%`, left: `${capAt}%` }}>{top}</span>}
       <span
-        className={`now${x(now) > (climbs ? 25 : 72) ? " end" : ""}${current > 80 || (!climbs && x(now) > 72) ? " under" : ""}`}
+        className={`now${x(now) > (climbs ? 25 : 72) ? " end" : ""}${current > 80 || (!climbs && x(now) > 72 && current > 16) ? " under" : ""}`}
         style={{ left: `${x(now)}%`, top: `${y(current)}%` }}
       >
         {old ? "Last known" : "Now"}, {amount}

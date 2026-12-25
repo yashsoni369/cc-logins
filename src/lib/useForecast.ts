@@ -13,10 +13,12 @@ export interface Outlook {
   /** False until the recorded readings have loaded once. */
   ready: boolean;
   forecast: Forecast;
-  /** The same hours as if "Switch for me" were on or off, for Settings and first run. */
+  /** The same hours as if auto-switch were on or off, for Settings and first run. */
   forecastWith: (over: Partial<Settings>) => Forecast;
   /** Who takes over next, or who is best to move to by hand. */
   next: Account | null;
+  /** When auto-switch leaves the account in use, or null when it does not. */
+  switchAt: number | null;
   samplesOf: (account: Account) => Sample[];
 }
 
@@ -59,5 +61,8 @@ export function useForecast(
     return reading && reading.kind !== "none" && !isEmpty(reading) ? target : null;
   }, [accounts, current, phase, settings, now]);
 
-  return { ready: accounts.length === 0 || burnByKey.size > 0, forecast: current, forecastWith, next, samplesOf };
+  const inUse = accounts.find((a) => a.active);
+  const switchAt = settings.autoSwitchEnabled && inUse ? (handover(current, inUse.number)?.from ?? null) : null;
+
+  return { ready: accounts.length === 0 || burnByKey.size > 0, forecast: current, forecastWith, next, switchAt, samplesOf };
 }

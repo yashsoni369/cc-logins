@@ -43,6 +43,7 @@ export default function Hero({
   account,
   accounts,
   samplesOf,
+  switchAt,
   countFable,
   now,
   offline,
@@ -51,6 +52,7 @@ export default function Hero({
   account: Account;
   accounts: Account[];
   samplesOf: (account: Account) => Sample[];
+  switchAt: number | null;
   countFable: boolean;
   now: number;
   offline: boolean;
@@ -64,13 +66,13 @@ export default function Hero({
   const history = useAccountHistory(account, longWindow ? 7 * 24 : 24, reading.kind === "money");
 
   const chart = useMemo(
-    () => glideData({ accounts, account, reading, samples: history.samples, daily: history.daily, samplesOf, now, mode, clock }),
-    [accounts, account, reading, history, samplesOf, now, mode, clock],
+    () => glideData({ accounts, account, reading, samples: history.samples, daily: history.daily, samplesOf, switchAt, now, mode, clock }),
+    [accounts, account, reading, history, samplesOf, switchAt, now, mode, clock],
   );
-  const main = reading.kind === "plan" || reading.kind === "credits" ? reading.limit.id : null;
+  const main = reading.kind === "plan" ? reading.limit.id : null;
   const others = planLimits(account).filter((l) => l.id !== main);
   // The line climbs when it counts what is used or spent, so the number moves out of its way.
-  const rising = reading.kind === "money" ? reading.money.left === null : reading.kind !== "none" && mode === "used";
+  const rising = reading.kind === "plan" ? mode === "used" : reading.kind !== "none" && reading.money.left === null;
   // When the line runs high under the number, the chart starts lower instead of crossing it.
   const middle = chart ? (chart.from + chart.to) / 2 : 0;
   const later = chart ? Math.max(chart.now, middle) : 0;

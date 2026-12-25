@@ -42,7 +42,6 @@ function moneySub(face: Face): string | null {
   if (of === null) return source === "credits" ? "Credits spent, plan is empty" : `Spent so far${estimated ? ", estimated" : ", no limit set"}`;
   if (amount <= 0) return "No credit left";
   if (source === "credits") return `Credits left, plan is empty`;
-  if (source === "enterprise") return `Left of ${moneyText(of, currency)}, company plan`;
   return `Left of ${moneyText(of, currency)}${prepaid ? " prepaid" : ""}`;
 }
 
@@ -68,7 +67,7 @@ function rowState(account: Account, face: Face, isNext: boolean, data: NotchData
     ? { text: "Renew", tone: " w" }
     : isPaused(account)
       ? { text: "Paused", tone: "" }
-      : isNext
+      : isNext && !empty
         ? { text: "Next", tone: "" }
         : tone !== "ok"
           ? { text: empty ? "Empty" : "Low", tone: " w" }
@@ -130,7 +129,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
         ) : (
           <button
             type="button"
-            className={`nbtn${isNext ? " p" : ""}`}
+            className={`nbtn${isNext && !(face.left !== null && face.left <= 0) ? " p" : ""}`}
             aria-label={`Switch to ${name}`}
             disabled={blocked || actions.pending !== null}
             onClick={() => actions.switchTo(account.number)}

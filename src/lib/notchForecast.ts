@@ -7,11 +7,11 @@
 import { useEffect, useState } from "react";
 
 import { historySamples } from "@/lib/api";
-import { dayText, instantText, clockText, moneyText, type DisplayMode, type Face, type Limit } from "@/lib/notchFace";
-import { refillTime } from "@/lib/words";
+import { dayText, moneyText, type DisplayMode, type Face, type Limit } from "@/lib/notchFace";
+import { aboutWhen, refillTime } from "@/lib/words";
 import { sampleHistory } from "@/lib/notchScenarios";
 import { runsOutAt } from "@/lib/forecast";
-import { joins, split } from "@/lib/glideData";
+import { joins, planOutcome, split } from "@/lib/glideData";
 import { planLimits } from "@/lib/limits";
 import type { ClockFormat } from "@/lib/time";
 import { stableKey, type Account, type Sample } from "@/types";
@@ -77,6 +77,8 @@ function readings(samples: readonly Sample[], face: Face): Reading[] {
 export interface PaceSource {
   accounts: Account[];
   samplesOf: (account: Account) => Sample[];
+  /** When auto-switch leaves the account in use, or null when it does not. */
+  switchAt: number | null;
 }
 
 /** When the account gets down to `floor` percent left at its recent pace. Null when that is unknown. */
@@ -126,8 +128,7 @@ export function lastsText(options: {
   if (Number.isFinite(refillAt) && at >= refillAt) return `${mode === "left" ? "Enough" : "Fine"} until it resets.${byHand}`;
   const then = auto && next ? `, then ${next}` : "";
   if (at <= now) return then ? `Almost empty. ${next} is next.` : `Almost empty.${byHand}`;
-  const when = at - now > 20 * HOUR_MS ? instantText(new Date(at).toISOString(), clock, now) : clockText(at, clock, now);
-  return `Until about ${when}${then}.${byHand}`;
+  return `Until ${aboutWhen(at, clock, now)}${then}.${byHand}`;
 }
 
 export interface Glide {
@@ -171,7 +172,7 @@ export function buildGlide(
 
 /** The big number's room: where it ends (rising) or starts (falling), and how high the line may come there. */
 const NUMBER_EDGE = { rising: 63, falling: 50 };
-const NUMBER_CLEAR = 48;
+const NUMBER_CLEAR = 40;
 
 /** Lower the whole chart, in proportion and from its zero line, until it no longer runs through the big number. */
 function clearOfNumber(glide: Glide): Glide {
@@ -211,14 +212,7 @@ function limitGlide(account: Account, pace: PaceSource, face: Face, samples: rea
 
   const emptyAt = reachesAt(account, pace, face, 0, now);
   const left = face.left;
-  const at = clockText(emptyAt, clock, now);
-  let outlook = "";
-  if (left <= 0) outlook = mode === "left" ? "Empty now" : "At the limit now";
-  else if (emptyAt !== null && emptyAt < end) {
-    const when = key === "fiveHour" ? at : (instantText(new Date(emptyAt).toISOString(), clock, now) ?? at);
-    outlook = emptyAt - now < 5 * 60_000 ? "Empty any minute" : `${mode === "left" ? "Empty" : "At the limit"} about ${when}`;
-  } else if (emptyAt !== null) outlook = "Lasts until it resets";
-  else if (left >= 100) outlook = "Full";
+  const outlook = planOutcome({ left, out: emptyAt, to: end, switchAt: pace.switchAt, mode, clock, now }) ?? (left >= 100 ? "Not used yet" : "");
 
   let ahead: Glide["ahead"] = null;
   if (emptyAt !== null && left > 0) {

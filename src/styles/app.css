@@ -172,7 +172,7 @@ button.bl:hover { filter: brightness(1.12); }
 .ac.off > i { opacity: 0.5; }
 .ac .go { flex: 1; display: flex; gap: 12px; align-items: center; padding: 10px 4px 10px 14px; min-width: 0; align-self: stretch; border-radius: 16px; outline-offset: -3px; }
 .ac .who { min-width: 0; flex: 1; }
-.ac .nm { white-space: nowrap; display: flex; gap: 7px; align-items: center; font-weight: 650; font-size: 15.5px; }
+.ac .nm { white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; font-weight: 650; font-size: 15.5px; }
 .ac .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .ac .sub { display: block; font-size: 13px; color: var(--mute); color: color-mix(in oklab, var(--ink) 74%, var(--panel)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ac .pc { font-size: 24px; font-weight: 680; font-stretch: 104%; letter-spacing: -0.02em; padding-right: 10px; text-align: right; line-height: 1.05; }

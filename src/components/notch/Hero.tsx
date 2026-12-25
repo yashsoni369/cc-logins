@@ -12,9 +12,14 @@ const px = (x: number) => 4 + x * 0.9;
 const py = (y: number) => 86 - y * 0.8;
 const point = ([x, y]: [number, number]) => `${px(x).toFixed(1)} ${py(y).toFixed(1)}`;
 
-function Chart({ glide }: { glide: Glide }) {
+function Chart({ glide, old }: { glide: Glide; old: boolean }) {
   const { runs, guess, now, ahead, refill, rising } = glide;
   const pathOf = (run: Array<[number, number]>) => `M${run.map(point).join("L")}`;
+  // The label goes below the dot where the big number leaves no room above it.
+  const room = old ? 24 : 12;
+  const beside = rising ? now[0] < 63 + room : now[0] > 50 - room;
+  const under = now[1] > 78 || (beside && now[1] > 26);
+  const end = px(now[0]) > (under === rising ? 75 : 25);
   const label = [glide.outlook, glide.next].filter(Boolean).join(". ");
   return (
     <div className="nchart">
@@ -42,7 +47,7 @@ function Chart({ glide }: { glide: Glide }) {
           />
         )}
       </svg>
-      <span className={`nnow${px(now[0]) > (rising ? 25 : 72) ? " end" : ""}${now[1] > 78 || (!rising && px(now[0]) > 72) ? " under" : ""}`} style={{ left: `${px(now[0])}%`, top: `${py(now[1])}%` }}>Now</span>
+      <span className={`nnow${end ? " end" : ""}${under ? " under" : ""}`} style={{ left: `${px(now[0])}%`, top: `${py(now[1])}%` }}>{old ? "Last known" : "Now"}</span>
       <span className="ndot" style={{ left: `${px(now[0])}%`, top: `${py(now[1])}%` }} />
       <span className="nlab" style={{ left: "4%" }}>{glide.outlook}</span>
       <span className="nlab" style={{ right: "4%" }}>{glide.next}</span>
@@ -55,8 +60,9 @@ export default function Hero({ account, face, data, now }: { account: Account; f
   const main = face.by?.kind === "limit" ? face.by.limit : null;
   const rest = face.limits.filter((limit) => limit !== main);
   const signedOut = isSignedOut(account) || isMismatched(account);
+  const drawn = buildGlide(account, face, data.samples, data, mode, data.clock, now);
   // Nothing can be spent while signed out, so an old forecast would mislead.
-  const glide = signedOut ? null : buildGlide(account, face, data.samples, data, mode, data.clock, now);
+  const glide = drawn && signedOut ? { ...drawn, ahead: null, outlook: "" } : drawn;
   const stale = isStale(account) || data.outdated || signedOut;
   const age = stale ? ageText(account) : null;
   return (
@@ -69,20 +75,20 @@ export default function Hero({ account, face, data, now }: { account: Account; f
         <Avatar account={account} />
         <div className="cut">
           <h2 className="cut" title={displayName(account)}>{displayName(account)}</h2>
-          <span className="s">{age ? (signedOut ? `Last seen ${age} ago` : `Updated ${age} ago`) : "In use now"}</span>
+          <span className="s">{isSignedOut(account) ? "Signed out" : age ? `Updated ${age} ago` : "In use now"}</span>
         </div>
       </div>
       <div className="nnum">
         <b>{bigText(face, mode)}</b>
         <span>{bigLabel(face, mode)}</span>
       </div>
-      {glide ? <Chart glide={glide} /> : <div className="nchart" />}
+      {glide ? <Chart glide={glide} old={stale} /> : <div className="nchart" />}
       {rest.length > 0 && (
         <div className="nrest">
           {rest.map((limit) => (
             <span key={`${limit.key}:${limit.label}`}>
               {limit.label} <b>{limit.left === null ? DASH : `${shown(limit.left, mode)}%`}</b>
-              {!signedOut && refillText(limit.window, data.clock, now) ? `, ${refillText(limit.window, data.clock, now)}` : ""}
+              {refillText(limit.window, data.clock, now) ? `, ${refillText(limit.window, data.clock, now)}` : ""}
             </span>
           ))}
         </div>

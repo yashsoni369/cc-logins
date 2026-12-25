@@ -245,6 +245,8 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
                   ? "The account in use is always available."
                   : paused
                     ? "Paused. Auto-switch skips it."
+                    : signIn.kind === "ended"
+                      ? "Auto-switch skips it until you sign in again."
                     : api
                       ? "Used only when the others are empty."
                       : "Auto-switch can use it."}

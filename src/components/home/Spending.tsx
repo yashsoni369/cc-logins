@@ -234,7 +234,7 @@ function ApiDetails({ account, now, locked }: { account: Account; now: number; l
         </div>
         {billing?.fetchedAt && (
           <p className="s m" style={{ marginTop: 8 }}>
-            Last read {new Date(billing.fetchedAt).toDateString() === new Date(now).toDateString() ? dayOrTime(billing.fetchedAt, clock, now) : monthDay(billing.fetchedAt)}
+            Spending checked {new Date(billing.fetchedAt).toDateString() === new Date(now).toDateString() ? dayOrTime(billing.fetchedAt, clock, now) : monthDay(billing.fetchedAt)}
           </p>
         )}
         {(error ?? billing?.error) && (

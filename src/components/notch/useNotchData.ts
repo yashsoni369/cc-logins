@@ -20,6 +20,8 @@ export interface NotchData {
   samples: Sample[];
   /** Recent readings of any account, for the pace. */
   samplesOf: (account: Account) => Sample[];
+  /** When auto-switch leaves the account in use, or null when it does not. */
+  switchAt: number | null;
   /** Where automatic switching goes next, if anywhere. */
   next: Account | null;
   phase: DaemonPhase | undefined;
@@ -51,7 +53,7 @@ export function useNotchData(
   const countFable = settings?.countFable ?? false;
   const face = useMemo(() => (active ? accountFace(active, countFable) : null), [active, countFable]);
   const samples = useAccountHistory(active, face, snap.snapshot);
-  const { next, samplesOf } = useForecast(accounts, settings ?? DEFAULT_SETTINGS, phase, useNow(), snap.snapshot);
+  const { next, switchAt, samplesOf } = useForecast(accounts, settings ?? DEFAULT_SETTINGS, phase, useNow(), snap.snapshot);
 
   const notConfigured = snap.error instanceof IpcError && snap.error.isNotConfigured;
   const loading = forceLoading || (snap.loading && !snap.snapshot);
@@ -62,6 +64,7 @@ export function useNotchData(
     face,
     samples,
     samplesOf,
+    switchAt,
     next,
     phase,
     auto: phase ? phase.kind !== "disabled" : (settings?.autoSwitchEnabled ?? false),

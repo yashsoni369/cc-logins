@@ -588,7 +588,7 @@ b.bad {
 .nchart {
   position: relative;
   flex: 1;
-  min-height: 132px;
+  min-height: 148px;
 }
 .nchart:last-child {
   margin-bottom: 8px;
@@ -612,6 +612,7 @@ b.bad {
 }
 .nnow {
   position: absolute;
+  white-space: nowrap;
   padding: 0 4px;
   border-radius: 4px;
   background: var(--a);
