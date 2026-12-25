@@ -1780,13 +1780,16 @@ mod tests {
 
     #[test]
     fn the_view_is_pending_until_a_result_for_this_preference_exists() {
+        let d = dirs();
+        let _lock = env_lock();
+        let config = d.settings.parent().unwrap();
+        let _env = EnvGuard::set("CLAUDE_CONFIG_DIR", config.to_str().unwrap());
         let shared = Shared::default();
         let first = Preference {
             enabled: true,
             revision: 1,
         };
         assert_eq!(shared.view(first).state, StatusState::Pending);
-        let d = dirs();
         reconcile_at(
             &shared,
             &pref(true),

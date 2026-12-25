@@ -2126,7 +2126,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_usage_null_monthly_limit_skips_only_spend() {
+    fn extra_usage_null_monthly_limit_is_spend_without_a_limit() {
         let data = json!({
             "extra_usage": {
                 "is_enabled": true,
@@ -2135,8 +2135,10 @@ mod tests {
                 "utilization": 10.0
             }
         });
-        let result = normalize_usage_response(&data).unwrap();
-        assert!(result.is_none()); // nothing else present either
+        let result = normalize_usage_response(&data).unwrap().unwrap();
+        assert!(result.spend.is_none());
+        // No limit set: the money used is still shown, with nothing to compare it to.
+        assert_eq!(result.open_spend.unwrap().used, 1.0);
     }
 
     #[test]

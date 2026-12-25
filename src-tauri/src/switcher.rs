@@ -5065,6 +5065,12 @@ mod tests {
         store
             .write_account_credentials("2", "bravo@example.com", &expired)
             .unwrap();
+        // The login in use must be readable: an unreadable one might be this one.
+        let live = oauth_creds_json("alpha-refresh", "alpha-access");
+        store
+            .write_account_credentials("1", "alpha@example.com", &live)
+            .unwrap();
+        std::fs::write(paths::credentials_path(), &live).unwrap();
         let network = Arc::new(ActivationNetwork {
             successor: successor.clone(),
             refresh_calls: AtomicUsize::new(0),
@@ -5443,7 +5449,7 @@ mod tests {
         let account = read_accounts().unwrap().remove(0);
         OAuthQuarantine::new(paths::backup_root())
             .reject(
-                &account.stable_key(),
+                &account.refresh_key(),
                 &oauth::credential_fingerprint(&backup).unwrap(),
                 chrono::Utc::now(),
             )
@@ -5496,7 +5502,7 @@ mod tests {
         let account = read_accounts().unwrap().remove(0);
         let leases =
             oauth_refresh::FileRefreshLeases::new(paths::backup_root(), Duration::from_secs(1));
-        let held = leases.acquire(&account.stable_key()).await.unwrap();
+        let held = leases.acquire(&account.refresh_key()).await.unwrap();
         let network = ActiveUsageNetwork {
             refreshes: Mutex::new(VecDeque::from([RefreshOutcome {
                 credentials: Some(successor),
@@ -5642,7 +5648,7 @@ mod tests {
         assert_eq!(result, Err(ActiveUsageError::ReloginRequired));
         let fingerprint = oauth::credential_fingerprint(&original).unwrap();
         assert!(OAuthQuarantine::new(paths::backup_root())
-            .is_rejected(&account.stable_key(), &fingerprint));
+            .is_rejected(&account.refresh_key(), &fingerprint));
         assert_eq!(*network.calls.lock().unwrap(), vec!["refresh:dead-refresh"]);
 
         let no_retry_network = ActiveUsageNetwork {
@@ -5702,29 +5708,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn active_refresh_rechecks_config_identity_before_consuming_a_grant() {
+    async fn active_refresh_rechecks_whose_login_is_live_before_consuming_a_grant() {
         let _env = setup_env();
-        let original = expiring_oauth_creds_json("owned-refresh", "owned-access", 1.0);
+        let observed = expiring_oauth_creds_json("owned-refresh", "owned-access", 1.0);
+        let other = expiring_oauth_creds_json("other-refresh", "other-access", 1.0);
         write_json_file(
             &accounts_file(),
-            &serde_json::json!({"sequence":[1],"accounts":{"1":{"email":"alpha@example.com","organizationUuid":"org-1"}}}),
+            &serde_json::json!({"sequence":[1,2],"accounts":{
+                "1":{"email":"alpha@example.com","organizationUuid":"org-1"},
+                "2":{"email":"bravo@example.com","organizationUuid":"org-2"}
+            }}),
         );
         write_json_file(
             &paths::global_config_path(),
-            &serde_json::json!({"oauthAccount":{"emailAddress":"someone-else@example.com","organizationUuid":"org-2"}}),
+            &serde_json::json!({"oauthAccount":{"emailAddress":"alpha@example.com","organizationUuid":"org-1"}}),
         );
-        let account = Account {
-            number: 1,
-            email: "alpha@example.com".into(),
-            organization_uuid: Some("org-1".into()),
-            active: true,
-            ..Default::default()
-        };
         let mut store = CredentialStore::new(GuiStoreHost);
-        store.write_refreshed_oauth_credentials(&original).unwrap();
         store
-            .write_account_credentials("1", "alpha@example.com", &original)
+            .write_account_credentials("1", "alpha@example.com", &observed)
             .unwrap();
+        store
+            .write_account_credentials("2", "bravo@example.com", &other)
+            .unwrap();
+        // Another program put account 2's login in place after `observed` was read.
+        store.write_refreshed_oauth_credentials(&other).unwrap();
+        let account = read_accounts().unwrap().remove(0);
         let network = ActiveUsageNetwork {
             refreshes: Mutex::new(VecDeque::new()),
             usages: Mutex::new(VecDeque::new()),
@@ -5733,8 +5741,8 @@ mod tests {
 
         let result = fetch_active_usage_with_network(
             &account,
-            &original,
-            &original,
+            &observed,
+            &observed,
             &network,
             Duration::from_secs(1),
         )
@@ -5742,6 +5750,22 @@ mod tests {
 
         assert_eq!(result, Err(ActiveUsageError::Unavailable));
         assert!(network.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_account_in_use_comes_from_the_login_not_from_a_stale_name_in_the_config() {
+        let _env = setup_env();
+        seed_two_accounts();
+        let live = oauth_creds_json("bravo-refresh", "bravo-access");
+        let mut store = CredentialStore::new(GuiStoreHost);
+        store
+            .write_account_credentials("2", "bravo@example.com", &live)
+            .unwrap();
+        std::fs::write(paths::credentials_path(), &live).unwrap();
+
+        // The config still names alpha; the login belongs to bravo.
+        let sequence = read_sequence_data().unwrap();
+        assert_eq!(current_account_number(&sequence).as_deref(), Some("2"));
     }
 
     #[tokio::test]
@@ -6538,15 +6562,15 @@ mod tests {
         let email = "recovered@example.com";
         let old = oauth_creds_json("dead-refresh", "dead-access");
         let replacement = oauth_creds_json("fresh-refresh", "fresh-access");
-        let stable_key = Account {
+        let refresh_key = Account {
             email: email.to_string(),
             ..Account::default()
         }
-        .stable_key();
+        .refresh_key();
         let old_fingerprint = oauth::credential_fingerprint(&old).unwrap();
         let quarantine = OAuthQuarantine::new(paths::backup_root());
         quarantine
-            .reject(&stable_key, &old_fingerprint, chrono::Utc::now())
+            .reject(&refresh_key, &old_fingerprint, chrono::Utc::now())
             .unwrap();
 
         add_oauth_credential_with_timeout(
@@ -6559,7 +6583,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            !quarantine.is_rejected(&stable_key, &old_fingerprint),
+            !quarantine.is_rejected(&refresh_key, &old_fingerprint),
             "a committed replacement must release the prior dead-token lineage"
         );
     }
@@ -6599,7 +6623,7 @@ mod tests {
         let quarantine = OAuthQuarantine::new(paths::backup_root());
         let old_fingerprint = oauth::credential_fingerprint(&old).unwrap();
         quarantine
-            .reject(&account.stable_key(), &old_fingerprint, chrono::Utc::now())
+            .reject(&account.refresh_key(), &old_fingerprint, chrono::Utc::now())
             .unwrap();
 
         replace_oauth_credential_with_timeout(
@@ -6622,7 +6646,7 @@ mod tests {
             store.read_active_credentials().value.as_deref(),
             Some(replacement.as_str())
         );
-        assert!(!quarantine.is_rejected(&account.stable_key(), &old_fingerprint));
+        assert!(!quarantine.is_rejected(&account.refresh_key(), &old_fingerprint));
     }
 
     #[test]

@@ -1466,7 +1466,7 @@ mod tests {
         let peek = notch_rect(FHD, 1.0, NotchMode::Peek, 204.0, None);
         let expanded = notch_rect(FHD, 1.0, NotchMode::Expanded, 204.0, None);
 
-        assert_eq!(collapsed, rect(1876, 418, 44, 204));
+        assert_eq!(collapsed, rect(1862, 418, 58, 204));
         assert_eq!(peek, rect(1672, 418, 248, 204));
         assert_eq!(expanded, rect(1556, 418, 364, 204));
         for r in [collapsed, peek, expanded] {
@@ -1520,9 +1520,9 @@ mod tests {
             Some(0.0),
         );
 
-        // 44 x 204 logical, 12 px margin at 1.5, 16 px at 2.0.
-        assert_eq!(s15, rect(2814, 627, 66, 306));
-        assert_eq!(s20, rect(3752, 846, 88, 408));
+        // 58 x 204 logical, 12 px margin at 1.5, 16 px at 2.0.
+        assert_eq!(s15, rect(2793, 627, 87, 306));
+        assert_eq!(s20, rect(3724, 846, 116, 408));
         assert_eq!(s20_top.y, 16);
     }
 
@@ -1531,7 +1531,7 @@ mod tests {
         let work = rect(-1920, 0, 1920, 1040);
         let r = notch_rect(work, 1.0, NotchMode::Collapsed, 204.0, Some(0.0));
 
-        assert_eq!(r, rect(-44, 8, 44, 204));
+        assert_eq!(r, rect(-58, 8, 58, 204));
         assert!(r.intersects(&work));
     }
 
@@ -1552,7 +1552,7 @@ mod tests {
         let work = rect(0, 0, 1860, 1040);
         let r = notch_rect(work, 1.0, NotchMode::Collapsed, 204.0, None);
 
-        assert_eq!(r.x, 1816);
+        assert_eq!(r.x, 1802);
         assert_eq!(r.right(), 1860);
     }
 
@@ -1583,9 +1583,9 @@ mod tests {
         let zero_h = notch_rect(FHD, 1.0, NotchMode::Collapsed, 0.0, None);
         let bad_scale = notch_rect(FHD, f64::NAN, NotchMode::Collapsed, 204.0, None);
 
-        assert_eq!(nan_h.h, 204);
+        assert_eq!(nan_h.h, 181);
         assert_eq!(zero_h.h, 1);
-        assert_eq!(bad_scale, rect(1876, 418, 44, 204));
+        assert_eq!(bad_scale, rect(1862, 418, 58, 204));
     }
 
     // ── offset_for_y ────────────────────────────────────────────────────────
@@ -1696,11 +1696,11 @@ mod tests {
 
     #[test]
     fn the_pointer_watch_polls_fast_only_near_the_right_edge() {
-        assert!(near_right_edge(FHD, 1.0, 1856.0));
+        assert!(near_right_edge(FHD, 1.0, 1842.0));
         assert!(near_right_edge(FHD, 1.0, 1919.0));
-        assert!(!near_right_edge(FHD, 1.0, 1855.0));
-        assert!(near_right_edge(FHD, 2.0, 1920.0 - 128.0));
-        assert!(!near_right_edge(FHD, 2.0, 1920.0 - 129.0));
+        assert!(!near_right_edge(FHD, 1.0, 1841.0));
+        assert!(near_right_edge(FHD, 2.0, 1920.0 - 156.0));
+        assert!(!near_right_edge(FHD, 2.0, 1920.0 - 157.0));
     }
 
     #[test]
@@ -1789,26 +1789,26 @@ mod tests {
     // ── the grip (M4) ───────────────────────────────────────────────────────
 
     #[test]
-    fn the_grip_is_the_bottom_14_logical_px_of_the_window() {
-        // A 44 x 204 window at (1876, 418): the grip is y in 608 .. 622.
+    fn the_grip_is_the_bottom_18_logical_px_of_the_window() {
+        // A 44 x 204 window at (1876, 418): the grip is y in 604 .. 622.
         let window = rect(1876, 418, 44, 204);
 
         assert!(over_grip(window, 1.0, 1890.0, 621.0));
-        assert!(over_grip(window, 1.0, 1890.0, 608.0));
-        assert!(!over_grip(window, 1.0, 1890.0, 607.0));
+        assert!(over_grip(window, 1.0, 1890.0, 604.0));
+        assert!(!over_grip(window, 1.0, 1890.0, 603.0));
         assert!(!over_grip(window, 1.0, 1890.0, 500.0));
     }
 
     #[test]
     fn the_grip_height_follows_the_display_scale() {
-        // At 2x the grip is 28 physical px: y in 594 .. 622 of a 204 px window.
+        // At 2x the grip is 36 physical px: y in 586 .. 622 of a 204 px window.
         let window = rect(0, 418, 88, 204);
 
-        assert!(over_grip(window, 2.0, 10.0, 594.0));
-        assert!(!over_grip(window, 2.0, 10.0, 593.0));
+        assert!(over_grip(window, 2.0, 10.0, 586.0));
+        assert!(!over_grip(window, 2.0, 10.0, 585.0));
         // A bad scale reads as 1.
-        assert!(over_grip(window, f64::NAN, 10.0, 608.0));
-        assert!(!over_grip(window, f64::NAN, 10.0, 607.0));
+        assert!(over_grip(window, f64::NAN, 10.0, 604.0));
+        assert!(!over_grip(window, f64::NAN, 10.0, 603.0));
     }
 
     #[test]
@@ -1822,9 +1822,9 @@ mod tests {
     }
 
     // The curved window has a 15.5 px shoulder under its shell (rounded to 16
-    // physical px here), and the grip is the shell's last 14 px: for a
-    // 44 x 204 window at (1876, 418), bottom 622, the grip is y in 592 .. 606
-    // (curved) and 607 .. 621 (square).
+    // physical px here), and the grip is the shell's last 18 px: for a
+    // 44 x 204 window at (1876, 418), bottom 622, the grip is y in 588 .. 606
+    // (curved) and 603 .. 621 (square).
 
     #[test]
     fn the_curved_grip_sits_above_the_bottom_shoulder() {
@@ -1833,14 +1833,14 @@ mod tests {
 
         // 22 px above the window bottom is on the grip, and used to read as off it.
         assert!(on(600.0));
-        assert!(on(592.0));
+        assert!(on(588.0));
         assert!(on(605.0));
         // The shoulder below the grip is not the grip (it used to be).
         assert!(!on(606.0));
         assert!(!on(615.0));
         assert!(!on(621.0));
         // Directly above the grip is the rings.
-        assert!(!on(591.0));
+        assert!(!on(587.0));
         assert!(!on(500.0));
     }
 
@@ -1849,23 +1849,23 @@ mod tests {
         let window = rect(1876, 418, 44, 204);
         let on = |y| over_drawn_grip(NotchShape::Square, window, 1.0, 1890.0, y);
 
-        assert!(on(607.0));
+        assert!(on(603.0));
         assert!(on(620.0));
         assert!(!on(621.0));
-        assert!(!on(606.0));
+        assert!(!on(602.0));
     }
 
     #[test]
     fn the_drawn_grip_follows_the_display_scale() {
-        // At 2x the curved grip is 28 px tall and ends 31 px above the window
-        // bottom (826): y in 767 .. 795.
+        // At 2x the curved grip is 36 px tall and ends 31 px above the window
+        // bottom (826): y in 759 .. 795.
         let window = rect(0, 418, 88, 408);
         let on = |y| over_drawn_grip(NotchShape::Curved, window, 2.0, 10.0, y);
 
-        assert!(on(767.0));
+        assert!(on(759.0));
         assert!(on(794.0));
         assert!(!on(795.0));
-        assert!(!on(766.0));
+        assert!(!on(758.0));
         // A bad scale reads as 1.
         let small = rect(0, 418, 44, 204);
         assert!(over_drawn_grip(
@@ -1915,11 +1915,11 @@ mod tests {
 
     #[test]
     fn the_fast_poll_distance_is_used_by_the_edge_check() {
-        // 64 logical px: the edge of a 1920 px work area is 1856.
-        assert!(near_right_edge(FHD, 1.0, 1856.0));
-        assert!(!near_right_edge(FHD, 1.0, 1855.0));
-        assert!(near_right_edge(FHD, 2.0, 1792.0));
-        assert!(!near_right_edge(FHD, 2.0, 1791.0));
+        // 78 logical px: the edge of a 1920 px work area is 1842.
+        assert!(near_right_edge(FHD, 1.0, 1842.0));
+        assert!(!near_right_edge(FHD, 1.0, 1841.0));
+        assert!(near_right_edge(FHD, 2.0, 1764.0));
+        assert!(!near_right_edge(FHD, 2.0, 1763.0));
     }
 
     #[test]
@@ -2066,17 +2066,17 @@ mod tests {
 
     // ── the grip of a short notch (R4) ──────────────────────────────────────
 
-    /// The grip plus one 38 px row: a notch with one ring, or with the first
+    /// The grip plus one 38 px row: a short notch, as with the first
     /// run's "+" alone. The window is as tall as the content's 120 px floor
     /// used to make it, or has not shrunk to a shorter notch yet.
-    const ONE_ROW: f64 = 52.0;
+    const ONE_ROW: f64 = 56.0;
 
     #[test]
     fn the_content_rect_is_the_window_cut_to_the_content() {
         let window = rect(1856, 100, 64, 120);
 
-        assert_eq!(content_rect(window, ONE_ROW, 1.0), rect(1856, 100, 64, 52));
-        assert_eq!(content_rect(window, ONE_ROW, 2.0), rect(1856, 100, 64, 104));
+        assert_eq!(content_rect(window, ONE_ROW, 1.0), rect(1856, 100, 64, 56));
+        assert_eq!(content_rect(window, ONE_ROW, 2.0), rect(1856, 100, 64, 112));
         assert_eq!(content_rect(window, 120.0, 1.0), window, "an exact fit");
     }
 
@@ -2087,8 +2087,8 @@ mod tests {
         assert_eq!(content_rect(window, 600.0, 1.0), window);
         assert_eq!(content_rect(window, f64::NAN, 1.0).h, 120);
         assert_eq!(content_rect(window, -5.0, 1.0).h, 120);
-        assert_eq!(content_rect(window, ONE_ROW, f64::NAN).h, 52);
-        assert_eq!(content_rect(rect(0, 0, 64, 300), f64::NAN, 1.0).h, 204);
+        assert_eq!(content_rect(window, ONE_ROW, f64::NAN).h, 56);
+        assert_eq!(content_rect(rect(0, 0, 64, 300), f64::NAN, 1.0).h, 181);
     }
 
     /// What the pointer at `y` reads, over a window `window_h` physical px
@@ -2106,8 +2106,8 @@ mod tests {
 
     #[test]
     fn the_grip_of_a_one_ring_notch_is_where_it_is_drawn_not_at_the_window_bottom() {
-        // 1x, curved: the shell ends 16 px above the content's bottom (152), so
-        // the grip is y 122 to 136. The 120 px window's bottom is 220.
+        // 1x, curved: the shell ends 16 px above the content's bottom (156), so
+        // the grip is y 122 to 140. The 120 px window's bottom is 220.
         let at = |y| grip_reading(NotchShape::Curved, 120, ONE_ROW, 1.0, y);
         assert!(at(130.0).over_grip, "on the drawn grip");
         assert!(!at(121.0).over_grip, "above it");
@@ -2126,17 +2126,17 @@ mod tests {
     #[test]
     fn the_grip_of_the_first_run_plus_notch_is_where_it_is_drawn_at_1x_and_2x() {
         // The same height, in the square shell: the border is 1 px, the grip
-        // is y 137 to 151 at 1x (content bottom 152), 174 to 202 at 2x (204).
+        // is y 137 to 155 at 1x (content bottom 156), 174 to 210 at 2x (212).
         let at = |y| grip_reading(NotchShape::Square, 120, ONE_ROW, 1.0, y);
         assert!(at(145.0).over_grip);
         assert!(!at(136.0).over_grip);
-        assert!(!at(152.0).over_grip);
+        assert!(!at(155.0).over_grip);
         assert!(!at(210.0).over_grip);
 
         let at = |y| grip_reading(NotchShape::Square, 240, ONE_ROW, 2.0, y);
         assert!(at(190.0).over_grip);
         assert!(!at(172.0).over_grip);
-        assert!(!at(203.0).over_grip);
+        assert!(!at(210.0).over_grip);
         assert!(!at(300.0).over_grip);
     }
 

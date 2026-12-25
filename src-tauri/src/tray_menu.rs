@@ -407,8 +407,8 @@ mod tests {
         let mut work = account(1, Some(72.0));
         work.alias = Some("Work".to_string());
 
-        assert_eq!(account_label(&work, DisplayMode::Used), "Work — 72%");
-        assert_eq!(account_label(&work, DisplayMode::Left), "Work — 28% left");
+        assert_eq!(account_label(&work, DisplayMode::Used), "Work, 72% used");
+        assert_eq!(account_label(&work, DisplayMode::Left), "Work, 28% left");
     }
 
     #[test]
@@ -416,7 +416,7 @@ mod tests {
         let unread = account(2, None);
         assert_eq!(
             account_label(&unread, DisplayMode::Used),
-            "u•••@example.com — no reading yet"
+            "u•••@example.com, no usage data yet"
         );
 
         let mut expired = account(3, Some(10.0));
@@ -429,8 +429,8 @@ mod tests {
         let mut team = account(4, Some(130.0));
         team.alias = Some("R&D".to_string());
 
-        assert_eq!(account_label(&team, DisplayMode::Used), "R&&D — 100%");
-        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D — 0% left");
+        assert_eq!(account_label(&team, DisplayMode::Used), "R&&D, 100% used");
+        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D, 0% left");
     }
 
     #[test]
@@ -457,7 +457,7 @@ mod tests {
             structure(&rows),
             vec![(2, true, false), (1, false, false), (3, false, true)]
         );
-        assert_eq!(rows[0].label, "u•••@example.com — 50%");
+        assert_eq!(rows[0].label, "u•••@example.com, 50% used");
     }
 
     #[test]

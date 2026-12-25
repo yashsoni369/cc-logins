@@ -631,12 +631,26 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
     struct FakeStore {
         current: Mutex<Option<StoredGeneration>>,
         rejected_generation: Mutex<Option<String>>,
         fail_write: Mutex<bool>,
         supersede_before_cas: Mutex<Option<String>>,
+        stashed: Mutex<Option<(String, String)>>,
+        live_holds: Option<bool>,
+    }
+
+    impl Default for FakeStore {
+        fn default() -> Self {
+            Self {
+                current: Mutex::default(),
+                rejected_generation: Mutex::default(),
+                fail_write: Mutex::default(),
+                supersede_before_cas: Mutex::default(),
+                stashed: Mutex::default(),
+                live_holds: Some(false),
+            }
+        }
     }
 
     impl FakeStore {
@@ -699,6 +713,20 @@ mod tests {
                 *self.rejected_generation.lock().unwrap() = Some(expected_generation.to_string());
             }
             Ok(matches)
+        }
+
+        fn stash_successor(
+            &self,
+            _: &AccountIdentity,
+            spent: &str,
+            successor: &str,
+        ) -> Result<(), String> {
+            *self.stashed.lock().unwrap() = Some((spent.to_string(), successor.to_string()));
+            Ok(())
+        }
+
+        fn live_login_holds(&self, _: &str) -> Option<bool> {
+            self.live_holds
         }
     }
 
@@ -772,7 +800,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rotation_is_persisted_before_healthy_usage_is_returned() {
+    async fn a_login_that_only_looks_expired_is_asked_first_and_never_used_up() {
+        let old = credentials("a-old", "r-old", 1.0);
+        let store = Arc::new(FakeStore::with(old.clone()));
+        let network = Arc::new(ScriptedNetwork {
+            refreshes: Mutex::new(VecDeque::new()),
+            usages: Mutex::new(VecDeque::from([Ok(
+                json!({"five_hour":{"utilization":15.0}}),
+            )])),
+            calls: Mutex::new(Vec::new()),
+        });
+
+        let usage = coordinator(Arc::clone(&store), Arc::clone(&network))
+            .fetch_inactive_usage(&identity())
+            .await
+            .unwrap();
+        assert_eq!(usage.five_hour.unwrap().pct, 15.0);
+        assert_eq!(*network.calls.lock().unwrap(), vec!["usage:a-old"]);
+        assert_eq!(store.read(&identity()).unwrap().unwrap().credentials, old);
+    }
+
+    #[tokio::test]
+    async fn rotation_is_persisted_before_an_activation_is_validated() {
         let old = credentials("a-old", "r-old", 1.0);
         let new = credentials("a-new", "r-new", 9_999_999.0);
         let store = Arc::new(FakeStore::with(old));
@@ -782,43 +831,83 @@ mod tests {
                 error: None,
                 token_account: None,
             }])),
-            usages: Mutex::new(VecDeque::from([Ok(
-                json!({"five_hour":{"utilization":15.0}}),
-            )])),
+            usages: Mutex::new(VecDeque::new()),
             calls: Mutex::new(Vec::new()),
         });
 
-        let usage = coordinator(Arc::clone(&store), network)
-            .fetch_inactive_usage(&identity())
+        let validated = coordinator(Arc::clone(&store), network)
+            .freshen_for_activation(&identity())
             .await
             .unwrap();
-        assert_eq!(usage.five_hour.unwrap().pct, 15.0);
+        assert_eq!(validated.credentials, new);
         assert_eq!(store.read(&identity()).unwrap().unwrap().credentials, new);
+    }
+
+    #[tokio::test]
+    async fn a_login_claude_code_holds_or_might_hold_is_never_used_up() {
+        for live_holds in [Some(true), None] {
+            let old = credentials("a-old", "r-old", 1.0);
+            let store = Arc::new(FakeStore {
+                live_holds,
+                ..FakeStore::with(old.clone())
+            });
+            let network = Arc::new(ScriptedNetwork {
+                refreshes: Mutex::new(VecDeque::new()),
+                usages: Mutex::new(VecDeque::from([Err(UsageFetchError::Http {
+                    status: 401,
+                    retry_after_s: None,
+                })])),
+                calls: Mutex::new(Vec::new()),
+            });
+            let coordinator = coordinator(store, Arc::clone(&network));
+
+            let ready = coordinator
+                .freshen_for_activation(&identity())
+                .await
+                .unwrap();
+            assert_eq!(ready.credentials, old);
+            assert_eq!(
+                coordinator
+                    .fetch_inactive_usage(&identity())
+                    .await
+                    .unwrap_err(),
+                RefreshCoordinatorError::RefreshFailed(Some(RefreshError::Transient))
+            );
+            assert_eq!(*network.calls.lock().unwrap(), vec!["usage:a-old"]);
+        }
     }
 
     #[tokio::test]
     async fn persistence_failure_is_not_reported_as_healthy_usage() {
         let old = credentials("a-old", "r-old", 1.0);
         let new = credentials("a-new", "r-new", 9_999_999.0);
-        let store = Arc::new(FakeStore::with(old));
+        let store = Arc::new(FakeStore::with(old.clone()));
         *store.fail_write.lock().unwrap() = true;
         let network = Arc::new(ScriptedNetwork {
             refreshes: Mutex::new(VecDeque::from([RefreshOutcome {
-                credentials: Some(new),
+                credentials: Some(new.clone()),
                 error: None,
                 token_account: None,
             }])),
-            usages: Mutex::new(VecDeque::new()),
+            usages: Mutex::new(VecDeque::from([Err(UsageFetchError::Http {
+                status: 401,
+                retry_after_s: None,
+            })])),
             calls: Mutex::new(Vec::new()),
         });
 
-        let error = coordinator(store, network)
+        let error = coordinator(Arc::clone(&store), network)
             .fetch_inactive_usage(&identity())
             .await
             .unwrap_err();
         assert_eq!(
             error,
             RefreshCoordinatorError::PersistenceFailed("disk full".to_string())
+        );
+        assert_eq!(
+            *store.stashed.lock().unwrap(),
+            Some((old, new)),
+            "the only copy of the new login must be kept aside"
         );
     }
 

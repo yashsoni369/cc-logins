@@ -619,8 +619,17 @@ mod tests {
 
     #[test]
     fn a_maxed_model_binds_even_with_general_headroom() {
-        let a = acct((10.0, 20.0), &[100.0]);
+        let mut a = acct((10.0, 20.0), &[100.0]);
+        let scoped = a.usage.as_mut().unwrap().scoped.as_mut().unwrap();
+        scoped[0].name = Some("Opus".into());
         assert_eq!(a.binding_utilisation(), Some(100.0));
+    }
+
+    #[test]
+    fn a_maxed_fable_does_not_bind_unless_the_setting_counts_it() {
+        // Off is the default; the setting itself is process-wide, so not toggled here.
+        let a = acct((10.0, 20.0), &[100.0]);
+        assert_eq!(a.binding_utilisation(), Some(20.0));
     }
 
     #[test]
