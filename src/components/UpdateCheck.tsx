@@ -29,7 +29,7 @@ export default function UpdateCheck({ update }: { update: UseUpdateResult }) {
         <i>Verified against this build&apos;s signing key before installing.</i>
       </div>
       <div className="v">
-        <button className="btn" onClick={() => void update.check()} disabled={busy}>
+        <button className="btn about-btn" onClick={() => void update.check()} disabled={busy}>
           {checking ? "Checking…" : "Check for updates"}
         </button>
 
@@ -70,7 +70,7 @@ export default function UpdateCheck({ update }: { update: UseUpdateResult }) {
             {blocked ? (
               <span className="about-note">{blocked}</span>
             ) : (
-              <button className="btn" onClick={() => void update.startInstall()}>
+              <button className="btn about-btn" onClick={() => void update.startInstall()}>
                 Download and install {status.version}
               </button>
             )}

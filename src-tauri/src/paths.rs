@@ -298,16 +298,17 @@ pub fn backup_root() -> PathBuf {
 /// ourselves. Callers must treat `None` as "possibly", never as "no".
 pub fn claude_login_present() -> Option<bool> {
     let file_exists = credentials_path().is_file();
-    if file_exists {
-        return Some(true);
-    }
     #[cfg(target_os = "macos")]
     {
-        None
+        if file_exists {
+            Some(true)
+        } else {
+            None
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Some(false)
+        Some(file_exists)
     }
 }
 

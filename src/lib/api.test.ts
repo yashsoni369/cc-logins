@@ -4,17 +4,32 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   claudeBinaryStatus,
+  DEFAULT_SETTINGS,
   getDaemonStatus,
+  getNotchStatus,
   getSettingsSnapshot,
   IpcError,
+  notchCommitOffset,
+  notchDragEnd,
+  notchDragMove,
+  notchDragStart,
+  notchNudge,
+  notchSetMode,
+  notchShowMenu,
   onDaemonStatusUpdated,
+  onNavigate,
+  onNotchPointer,
+  onNotchStatus,
   onSettingsUpdated,
+  openMain,
+  quitApp,
   reloginAccount,
   resumeAutoSwitch,
   snoozeAutoSwitch,
   updateSettings,
 } from "@/lib/api";
 import type { ClaudeBinaryStatus, DaemonStatus, SettingsSnapshot } from "@/types";
+import type { NotchStatus } from "@/types";
 
 const settingsSnapshot: SettingsSnapshot = {
   revision: 4,
@@ -36,6 +51,8 @@ const settingsSnapshot: SettingsSnapshot = {
     theme: "system",
     clockFormat: "system",
     claudeBinaryPath: null,
+    notchEnabled: true,
+    notchOffset: null,
   },
 };
 
@@ -154,5 +171,149 @@ describe("runtime IPC contracts", () => {
     await emit("daemon://status", { ...daemonStatus, revision: 8 });
     expect(settingsHandler).toHaveBeenCalledTimes(1);
     expect(daemonHandler).toHaveBeenCalledTimes(1);
+  });
+});
+
+const notchStatus: NotchStatus = {
+  supported: true,
+  enabled: true,
+  active: true,
+  reason: null,
+  shape: "curved",
+  offset: 0.25,
+  mode: "peek",
+};
+
+/** What a plain browser looks like: no Tauri runtime at all. */
+function withoutBackend() {
+  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+}
+
+describe("notch IPC contracts", () => {
+  it("sends each notch command with camelCase arguments", async () => {
+    const calls: Array<[string, unknown]> = [];
+    mockIPC((command, args) => {
+      calls.push([command, args]);
+      if (command === "notch_drag_move" || command === "notch_nudge") return 0.4;
+      if (command.startsWith("notch_") && command !== "notch_show_menu") return notchStatus;
+      return undefined;
+    });
+
+    await expect(getNotchStatus()).resolves.toEqual({ data: notchStatus, live: true });
+    await expect(notchSetMode("expanded", 412)).resolves.toEqual(notchStatus);
+    await notchDragStart();
+    await expect(notchDragMove()).resolves.toBe(0.4);
+    await expect(notchDragEnd()).resolves.toEqual(notchStatus);
+    await expect(notchNudge("pageDown")).resolves.toBe(0.4);
+    await expect(notchCommitOffset()).resolves.toEqual(notchStatus);
+    await notchShowMenu(12, 34);
+    await notchShowMenu();
+    await openMain("settings");
+    await openMain();
+    await quitApp();
+
+    expect(calls).toEqual([
+      ["notch_status", {}],
+      ["notch_set_mode", { mode: "expanded", contentHeight: 412 }],
+      ["notch_drag_start", {}],
+      ["notch_drag_move", {}],
+      ["notch_drag_end", {}],
+      ["notch_nudge", { step: "pageDown" }],
+      ["notch_commit_offset", {}],
+      ["notch_show_menu", { x: 12, y: 34 }],
+      ["notch_show_menu", { x: undefined, y: undefined }],
+      ["open_main", { view: "settings" }],
+      ["open_main", { view: undefined }],
+      ["quit_app", {}],
+    ]);
+  });
+
+  it("keeps the last height when a mode change gives none", async () => {
+    const calls: Array<[string, unknown]> = [];
+    mockIPC((command, args) => {
+      calls.push([command, args]);
+      return notchStatus;
+    });
+
+    await notchSetMode("collapsed");
+
+    expect(calls).toEqual([["notch_set_mode", { mode: "collapsed", contentHeight: 0 }]]);
+  });
+
+  it("rejects with a tagged error when a notch command fails", async () => {
+    mockIPC(() => {
+      throw { kind: "internal", detail: "the notch window does not exist" };
+    });
+
+    const error = await notchSetMode("peek", 100).catch((reason) => reason);
+
+    expect(error).toBeInstanceOf(IpcError);
+    expect(error).toMatchObject({ kind: "internal", detail: "the notch window does not exist" });
+  });
+
+  it("subscribes to the notch and navigation events and unlistens cleanly", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const status = vi.fn();
+    const pointer = vi.fn();
+    const navigate = vi.fn();
+    const offStatus = await onNotchStatus(status);
+    const offPointer = await onNotchPointer(pointer);
+    const offNavigate = await onNavigate(navigate);
+
+    await emit("notch://status", notchStatus);
+    await emit("notch://pointer", { inside: true });
+    await emit("app://navigate", { view: "settings" });
+    expect(status).toHaveBeenCalledWith(notchStatus);
+    expect(pointer).toHaveBeenCalledWith({ inside: true });
+    expect(navigate).toHaveBeenCalledWith({ view: "settings" });
+
+    offStatus();
+    offPointer();
+    offNavigate();
+    await emit("notch://status", { ...notchStatus, active: false });
+    await emit("notch://pointer", { inside: false });
+    await emit("app://navigate", { view: "home" });
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(pointer).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults the two notch settings to on and centred, like the backend", () => {
+    expect(DEFAULT_SETTINGS.notchEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.notchOffset).toBeNull();
+  });
+
+  it("answers with sample values and does nothing without a backend", async () => {
+    withoutBackend();
+    const handlers = [vi.fn(), vi.fn(), vi.fn()];
+
+    const sample = await getNotchStatus();
+    expect(sample.live).toBe(false);
+    expect(sample.data).toEqual({
+      supported: true,
+      enabled: true,
+      active: false,
+      reason: null,
+      shape: "curved",
+      offset: null,
+      mode: "collapsed",
+    });
+    await expect(notchSetMode("expanded", 400)).resolves.toMatchObject({ mode: "expanded" });
+    await expect(notchDragStart()).resolves.toBeUndefined();
+    await expect(notchDragMove()).resolves.toBe(0.5);
+    await expect(notchDragEnd()).resolves.toMatchObject({ offset: null });
+    await expect(notchNudge("up")).resolves.toBe(0.5);
+    await expect(notchCommitOffset()).resolves.toMatchObject({ offset: null });
+    await expect(notchShowMenu(1, 2)).resolves.toBeUndefined();
+    await expect(openMain("home")).resolves.toBeUndefined();
+    await expect(quitApp()).resolves.toBeUndefined();
+
+    const offs = await Promise.all([
+      onNotchStatus(handlers[0]!),
+      onNotchPointer(handlers[1]!),
+      onNavigate(handlers[2]!),
+    ]);
+    for (const off of offs) expect(off).toBeTypeOf("function");
+    for (const handler of handlers) expect(handler).not.toHaveBeenCalled();
   });
 });

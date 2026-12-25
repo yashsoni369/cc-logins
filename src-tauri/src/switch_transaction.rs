@@ -1106,6 +1106,32 @@ mod tests {
     }
 
     #[test]
+    fn transaction_keeps_claude_codes_key_order_in_the_global_config() {
+        let env = setup();
+        let (mut store, plan, _, _, _) = transaction_fixture(&env);
+        fs::write(
+            crate::paths::global_config_path(),
+            r#"{"zeta":1,"knownAccounts":{"u-2":{"emailAddress":"b@example.com"},"u-1":{"emailAddress":"a@example.com"}},"oauthAccount":{"emailAddress":"old@example.com"},"alpha":{"y":1,"x":2}}"#,
+        )
+        .unwrap();
+
+        execute_locked(&mut store, plan, &NoFaults).unwrap();
+
+        let text = fs::read_to_string(crate::paths::global_config_path()).unwrap();
+        let config: Map<String, Value> = serde_json::from_str(&text).unwrap();
+        let keys =
+            |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
+        assert_eq!(
+            config.keys().cloned().collect::<Vec<_>>(),
+            ["zeta", "knownAccounts", "oauthAccount", "alpha"]
+        );
+        assert_eq!(keys(&config["knownAccounts"]), ["u-2", "u-1"]);
+        assert_eq!(keys(&config["alpha"]), ["y", "x"]);
+        assert!(text.find("\"knownAccounts\"").unwrap() < text.find("\"oauthAccount\"").unwrap());
+        assert_eq!(config["oauthAccount"]["emailAddress"], "target@example.com");
+    }
+
+    #[test]
     fn transaction_fault_before_journal_leaves_no_recovery_artifacts() {
         let env = setup();
         let (mut store, plan, active, config, sequence) = transaction_fixture(&env);

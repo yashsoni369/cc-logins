@@ -269,6 +269,11 @@ export function creditUtilisation(account: Account): number | null {
   return pcts.length ? Math.min(100, Math.max(0, ...pcts)) : null;
 }
 
+/** How full the account is, 0..100: its money limit for an API key, its binding window otherwise. */
+export function accountUtilisation(account: Account): number | null {
+  return isApiAccount(account) ? creditUtilisation(account) : bindingUtilisation(account.usage);
+}
+
 /** Whether a known money limit is used up. Mirrors `Account::is_out_of_credit`. */
 export function isOutOfCredit(account: Account): boolean {
   const b = account.billing;
@@ -293,6 +298,17 @@ export function apiSpendLine(billing: Billing | undefined): string {
 /** "$14.41/mo", for narrow cells. */
 export function apiSpendShort(billing: Billing | undefined): string {
   return billing ? `${formatUsd(billing.monthToDateUsd)}/mo` : "API";
+}
+
+/** "$14" or "$1K", for a ring that has no percentage to show. */
+export function ringUsd(value: number, currency = "USD"): string {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+    currencyDisplay: "narrowSymbol",
+    notation: "compact",
+    maximumFractionDigits: 0,
+  }).format(value);
 }
 
 /** Remaining percentage before the account hits a limit. */
@@ -482,6 +498,24 @@ export interface Settings {
    * because a pre-0.3 backend does not send it.
    */
   displayMode?: "used" | "left";
+  /**
+   * Whether the screen-edge notch is shown. On by default, also for a file
+   * written by 0.3.0. Mirrors `Settings::notch_enabled`.
+   */
+  notchEnabled: boolean;
+  /**
+   * Where the notch sits along the right edge, as a fraction of its travel
+   * range: 0 is the top, 1 the bottom, `null` is centred. Written by the
+   * notch's own drag grip, not by a settings control.
+   */
+  notchOffset: number | null;
+  /**
+   * Keep Claude Code from stopping running sessions with its "session belongs
+   * to another account" prompt, by setting one key in its settings.json. On by
+   * default. Optional because an older backend does not send it: the UI treats
+   * a missing value as on. Mirrors `Settings::skip_account_dialog`.
+   */
+  skipAccountDialog?: boolean;
 }
 
 export interface SettingsSnapshot {
@@ -510,6 +544,37 @@ export interface DaemonStatus {
   phase: DaemonPhase;
   updatedAt: string;
 }
+
+// ── notch ─────────────────────────────────────────────────────────────────
+
+/** Mirrors `src-tauri/src/notch.rs`, serde camelCase. */
+export type NotchMode = "collapsed" | "peek" | "expanded";
+
+/** Curved on macOS and Windows, a plain opaque rectangle on Linux. */
+export type NotchShape = "curved" | "square";
+
+/** Why the notch is not the surface right now. */
+export type NotchReason = "disabled" | "wayland" | "noMonitor" | "showFailed" | "offscreen";
+
+export interface NotchStatus {
+  /** This session can show a notch at all (false on Wayland). */
+  supported: boolean;
+  /** The "Show the notch" setting is on. */
+  enabled: boolean;
+  /** Shown and confirmed on screen. Only then is the tray icon hidden. */
+  active: boolean;
+  reason: NotchReason | null;
+  shape: NotchShape;
+  /** Fraction of the travel range, `null` = centred. */
+  offset: number | null;
+  mode: NotchMode;
+}
+
+/** A keyboard step on the grip: arrows 2 %, Page keys 10 %, Home and End the ends. */
+export type NudgeStep = "up" | "down" | "pageUp" | "pageDown" | "home" | "end";
+
+/** The two screens of the main window that other windows can ask for. */
+export type MainView = "home" | "settings";
 
 // ── about ─────────────────────────────────────────────────────────────────
 
@@ -540,6 +605,54 @@ export interface ClaudeBinaryStatus {
   source: "env-override" | "setting" | "path" | "well-known" | null;
   /** User-facing sentence explaining why nothing was found, else null. */
   message: string | null;
+}
+
+/**
+ * How Claude Code's settings.json came out for the "skip the account prompt"
+ * setting. `pending` means no result for the current setting yet.
+ */
+export type AccountDialogState =
+  | "pending"
+  | "applied"
+  | "userValue"
+  | "invalid"
+  | "unsupported"
+  | "off"
+  | "busy"
+  | "error";
+
+/** Which kind of value of their own the user has set: `"0"` (off) or anything else. */
+export type AccountDialogUserValue = "off" | "other";
+
+/** The installed Claude Code, known separately from the file's result. */
+export interface AccountDialogVersion {
+  state: "pending" | "known" | "unknown";
+  /** major.minor.patch when known. */
+  value: string | null;
+  /** Known to be older than the first Claude Code that understands the setting. */
+  tooOld: boolean;
+}
+
+/**
+ * What the Settings screen is told about the "skip the account prompt"
+ * setting, mirroring `src-tauri/src/account_dialog.rs::Status`. Nothing in it
+ * comes from inside the user's settings.json.
+ */
+export interface AccountDialogStatus {
+  /** The saved setting this result is for ... */
+  enabled: boolean;
+  /** ... and the settings revision it was read at. */
+  preferenceRevision: number;
+  /** The settings.json that was looked at. */
+  path: string;
+  state: AccountDialogState;
+  /** A fixed sentence for `busy` and `error`, else null. */
+  detail: string | null;
+  /** With `userValue`: what kind of value it is. */
+  userValue: AccountDialogUserValue | null;
+  /** The setting is off, but something this app added is still in the file. */
+  removalPending: boolean;
+  claudeVersion: AccountDialogVersion;
 }
 
 // ── history ───────────────────────────────────────────────────────────────

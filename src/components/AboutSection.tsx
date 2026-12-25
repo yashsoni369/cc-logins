@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { appVersion, dataLocations, openExternal } from "../lib/api";
+import { appVersion, dataLocations, openExternal, quitApp } from "../lib/api";
 import { Loading } from "./Loading";
 import UpdateCheck from "./UpdateCheck";
 import type { UseUpdateResult } from "../lib/useUpdate";
@@ -70,6 +70,9 @@ export default function AboutSection({
   const [version, setVersion] = useState<Loadable<string>>(undefined);
   const [locations, setLocations] = useState<Loadable<DataLocations>>(undefined);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Next to the Quit button, not in the banner at the top of the page: the
+  // user is looking at the button they pressed.
+  const [quitError, setQuitError] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -206,6 +209,34 @@ export default function AboutSection({
             )}
             {binaryStatus && !binaryStatus.found && (
               <span className="about-note">{binaryStatus.message}</span>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <div className="k">
+            Quit
+            <i>Stops CC Logins completely, including the notch and auto-switch.</i>
+          </div>
+          <div className="v">
+            <button
+              type="button"
+              className="btn about-btn"
+              onClick={() => {
+                setQuitError(null);
+                quitApp().catch(() =>
+                  setQuitError(
+                    "Couldn't quit CC Logins. Try again, or close it from your system's task manager.",
+                  ),
+                );
+              }}
+            >
+              Quit CC Logins
+            </button>
+            {quitError && (
+              <span className="field-error" role="alert">
+                {quitError}
+              </span>
             )}
           </div>
         </div>

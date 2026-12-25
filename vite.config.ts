@@ -48,13 +48,15 @@ export default defineConfig({
     minify: process.env.TAURI_ENV_DEBUG ? false : "oxc",
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     rollupOptions: {
-      // Two windows, two HTML entries: the main dashboard and the tray
-      // popover (see `tauri.conf.json`'s "popover" window, which points its
-      // `url` at popover.html). Both must be emitted into `dist/` for Tauri
-      // to serve either one.
+      // Three windows, three HTML entries: the main dashboard, the tray
+      // popover and the screen-edge notch (see `tauri.conf.json`'s "popover"
+      // and "notch" windows, which point their `url` at popover.html and
+      // notch.html). All three must be emitted into `dist/` for Tauri to
+      // serve any of them.
       input: {
         main: path.resolve(__dirname, "index.html"),
         popover: path.resolve(__dirname, "popover.html"),
+        notch: path.resolve(__dirname, "notch.html"),
       },
     },
   },
