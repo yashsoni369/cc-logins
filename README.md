@@ -64,13 +64,11 @@ between the app's last check and its replacement of the file could be overwritte
 right before, and keeps the change you made if the file moved. **Continuing a session under another
 account shares its conversation history with that account.**
 
-This distinction matters because Anthropic's terms treat it as the line between what's allowed and
-what isn't. They accept per-profile switching between real, individually-authenticated accounts
-using the official client — refresh a token, hand it to the real binary, done. They ban relay
-servers that pool tokens and impersonate the official client to multiple users or sessions at
-once. Running several accounts you legitimately hold is not itself a violation; evading rate
-limits through token sharing or relaying is. This app only ever does the former: it moves
-credentials on your own machine, into the same binary you'd otherwise run by hand.
+Anthropic has not approved this app. Its
+[legal page](https://code.claude.com/docs/en/legal-and-compliance) says developers "may not
+collect, store, or intermediate Claude.ai credentials or session tokens". This app does store your
+sign-ins, on your own machine, and moves them into the same binary you'd otherwise run by hand. It
+runs no relay server and doesn't share your tokens with anyone else.
 
 ### What it asks Anthropic with your sign-in
 
@@ -116,8 +114,7 @@ moves back as soon as a subscription resets. Pause the account if you'd rather i
 credits on its own.
 
 That's a description of what the app does, not a legal opinion — read Anthropic's terms yourself
-if you're deciding whether multi-account use fits your situation. This project takes no position
-beyond staying on the side of it described above.
+if you're deciding whether multi-account use fits your situation.
 
 ## Install
 
@@ -186,8 +183,8 @@ running before trusting it with your tokens.** Building from source remains the 
 
 - **Local usage history and burn-rate charts.** Every reading is written to a local SQLite
   database, so you can see how fast an account is climbing toward its limit over days and weeks,
-  not just its current percentage. Nothing else in this space tracks history at all — it's the
-  main reason to run this instead of a one-shot CLI command.
+  not just its current percentage. It's the main reason to run this instead of a one-shot CLI
+  command.
 - **Sign-ins that last.** A sign-in is renewed before it runs out, and the renewed one is saved
   before anything else happens. The sign-in handling follows
   [claude-swap](https://github.com/realiti4/claude-swap), rewritten in Rust.
