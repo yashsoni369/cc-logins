@@ -66,9 +66,9 @@ describe("NotchGrip", () => {
     vi.clearAllMocks();
   });
 
-  it("is a vertical slider named Notch position, valued by the offset in percent", () => {
+  it("is a vertical slider named Widget position, valued by the offset in percent", () => {
     render(<NotchGrip offset={0.38} />);
-    const slider = screen.getByRole("slider", { name: "Notch position" });
+    const slider = screen.getByRole("slider", { name: "Widget position" });
 
     expect(slider).toHaveAttribute("aria-orientation", "vertical");
     expect(slider).toHaveAttribute("aria-valuemin", "0");

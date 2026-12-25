@@ -126,7 +126,7 @@ function daemon(phase: DaemonStatus["phase"], revision = 1): DaemonStatus {
 
 const root = () => document.querySelector(".notch") as HTMLElement;
 const mode = () => root().dataset.mode;
-const ringsButton = () => root().querySelector<HTMLElement>(".notch-hit");
+const ringsButton = () => root().querySelector<HTMLElement>(".ntab");
 
 /** Run timers and the promise work behind them. */
 function advance(ms: number) {
@@ -183,7 +183,7 @@ describe("NotchPanel", () => {
       expect(mode()).toBe("collapsed");
       expect(root().querySelectorAll(".usage-ring")).toHaveLength(4);
       expect(root().querySelectorAll(".nrow.is-active .mark.on")).toHaveLength(1);
-      expect(screen.getByRole("slider", { name: "Notch position" })).toBeInTheDocument();
+      expect(screen.getByRole("slider", { name: "Widget position" })).toBeInTheDocument();
     });
 
     it("shows four rings and +N for the accounts that do not fit the five rows", async () => {
@@ -265,7 +265,7 @@ describe("NotchPanel", () => {
 
       leaveNotch();
       advance(200);
-      fireEvent.pointerEnter(root().querySelector(".notch-peek")!);
+      fireEvent.pointerEnter(root().querySelector(".nlook")!);
       advance(1000);
 
       expect(mode()).toBe("peek");
@@ -285,7 +285,7 @@ describe("NotchPanel", () => {
       hoverRings();
       advance(PEEK_DELAY_MS);
 
-      fireEvent.click(root().querySelector(".notch-peek")!);
+      fireEvent.click(root().querySelector(".nlook")!);
 
       expect(mode()).toBe("expanded");
     });
@@ -362,7 +362,7 @@ describe("NotchPanel", () => {
       const head = root().querySelector(".notch-head") as HTMLElement;
       expect(within(head).getByRole("button", { name: "Open the main window" })).toBeInTheDocument();
       expect(within(head).getByRole("button", { name: /^More/ })).toBeInTheDocument();
-      expect(within(head).getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+      expect(within(head).getByRole("button", { name: "Close" })).toBeInTheDocument();
       expect(within(root()).getByRole("button", { name: /personal/i })).toBeInTheDocument();
     });
 
@@ -381,7 +381,7 @@ describe("NotchPanel", () => {
     it("collapses on the collapse button and on losing focus", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(mode()).toBe("collapsed");
 
       fireEvent.click(ringsButton()!);
@@ -395,7 +395,7 @@ describe("NotchPanel", () => {
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
-      fireEvent.click(root().querySelector(".notch-peek")!);
+      fireEvent.click(root().querySelector(".nlook")!);
 
       fireEvent.keyDown(window, { key: "Escape" });
       hoverRings();
@@ -458,7 +458,7 @@ describe("NotchPanel", () => {
       advance(2000);
       expect(mode()).toBe("peek");
 
-      fireEvent.click(within(root()).getByRole("button", { name: "Hold 1h" }));
+      fireEvent.click(within(root()).getByRole("button", { name: "Stay for 1 hour" }));
       expect(mocks.snooze).toHaveBeenCalledWith(3600);
     });
 
@@ -499,7 +499,7 @@ describe("NotchPanel", () => {
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
-      fireEvent.click(root().querySelector(".notch-peek")!);
+      fireEvent.click(root().querySelector(".nlook")!);
       advance(5000);
 
       expect(mocks.refreshSnapshot).not.toHaveBeenCalled();
@@ -515,7 +515,7 @@ describe("NotchPanel", () => {
       advance(PEEK_DELAY_MS);
       expect(mocks.notchSetMode).toHaveBeenLastCalledWith("peek", expect.any(Number));
 
-      fireEvent.click(root().querySelector(".notch-peek")!);
+      fireEvent.click(root().querySelector(".nlook")!);
       expect(mocks.notchSetMode).toHaveBeenLastCalledWith("expanded", expect.any(Number));
     });
   });
@@ -571,7 +571,7 @@ describe("NotchPanel", () => {
       hoverRings();
       advance(PEEK_DELAY_MS);
 
-      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
       leaveNotch();
       advance(2000);
       expect(mode()).toBe("peek");
@@ -592,7 +592,7 @@ describe("NotchPanel", () => {
       await mount();
       hoverRings();
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
       leaveNotch();
 
       fireEvent.focus(window);

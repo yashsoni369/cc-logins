@@ -97,8 +97,8 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
         <details className="why">
           <summary style={{ fontSize: 15 }}>What does CC Logins do with my sign-in?</summary>
           <p>
-            It keeps a copy of each sign-in in its own folder on this computer. Switching puts the one you pick where Claude Code looks for it. That is the only
-            file it shares with anything else.
+            It keeps a copy of each sign-in in its own folder on this computer. Switching puts the one you pick where Claude Code looks for it. It also adds
+            one setting to Claude Code's settings file, so open chats keep going after a switch. You can turn that off in Settings.
           </p>
           <p>It asks Claude how much is left, and keeps each sign-in fresh so those numbers stay right. It never sees or sends your chats.</p>
           <p>It only switches by itself after you turn that on.</p>

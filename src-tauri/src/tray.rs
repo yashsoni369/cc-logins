@@ -430,10 +430,6 @@ mod tests {
         render(spec, size).chunks(4).map(|px| px[3]).collect()
     }
 
-    fn coverage(spec: IconSpec, size: u32) -> usize {
-        alpha_mask(spec, size).iter().filter(|a| **a > 0).count()
-    }
-
     #[test]
     fn classifies_by_binding_window() {
         assert_eq!(State::from_utilisation(0.0), State::Ok);

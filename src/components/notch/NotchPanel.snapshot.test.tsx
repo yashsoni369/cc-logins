@@ -139,7 +139,7 @@ describe("the notch and the usage snapshot (B5)", () => {
     await mount();
     expect(mocks.getSnapshot).toHaveBeenCalledTimes(1);
 
-    const rings = () => root().querySelector<HTMLElement>(".notch-hit")!;
+    const rings = () => root().querySelector<HTMLElement>(".ntab")!;
     fireEvent.click(rings());
     await act(async () => {});
     expect(mode()).toBe("expanded");
@@ -151,7 +151,7 @@ describe("the notch and the usage snapshot (B5)", () => {
     act(() => {
       vi.advanceTimersByTime(PEEK_DELAY_MS);
     });
-    fireEvent.click(root().querySelector<HTMLElement>(".notch-peek")!);
+    fireEvent.click(root().querySelector<HTMLElement>(".nlook")!);
     await act(async () => {});
 
     expect(mode()).toBe("expanded");
@@ -162,7 +162,7 @@ describe("the notch and the usage snapshot (B5)", () => {
   it("shows the account straight away when it opens, with no loading state in between", async () => {
     await mount();
 
-    fireEvent.click(root().querySelector<HTMLElement>(".notch-hit")!);
+    fireEvent.click(root().querySelector<HTMLElement>(".ntab")!);
 
     expect(root().querySelector(".pop-head .alias")).toHaveTextContent("naim");
     expect(root().querySelector(".loading")).toBeNull();
@@ -171,7 +171,7 @@ describe("the notch and the usage snapshot (B5)", () => {
   it("reads the daemon status once too", async () => {
     await mount();
 
-    fireEvent.click(root().querySelector<HTMLElement>(".notch-hit")!);
+    fireEvent.click(root().querySelector<HTMLElement>(".ntab")!);
     await act(async () => {});
 
     expect(mocks.getDaemonStatus).toHaveBeenCalledTimes(1);

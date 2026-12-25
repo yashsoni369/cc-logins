@@ -28,7 +28,7 @@ async function mount() {
   return view;
 }
 
-describe("App and the notch", () => {
+describe("App and the widget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.navigate = null;
@@ -37,21 +37,21 @@ describe("App and the notch", () => {
 
   it("shows Settings when another window navigates there (app://navigate)", async () => {
     await mount();
-    expect(screen.queryByRole("heading", { name: "Display" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "On your screen" })).not.toBeInTheDocument();
 
     act(() => mocks.navigate?.({ view: "settings" }));
 
-    expect(await screen.findByRole("heading", { name: "Display" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "On your screen" })).toBeInTheDocument();
   });
 
   it("shows Home again on a navigate to home", async () => {
     await mount();
     act(() => mocks.navigate?.({ view: "settings" }));
-    await screen.findByRole("heading", { name: "Display" });
+    await screen.findByRole("heading", { name: "On your screen" });
 
     act(() => mocks.navigate?.({ view: "home" }));
 
-    expect(screen.queryByRole("heading", { name: "Display" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "On your screen" })).not.toBeInTheDocument();
   });
 
   it("stops listening when it unmounts", async () => {

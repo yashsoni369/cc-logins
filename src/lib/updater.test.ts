@@ -241,17 +241,17 @@ describe("installBlockedBy", () => {
   it("refuses while credentials are mid-rotation", () => {
     // Installing restarts the app. Doing that during a switch means relying on
     // the journal to recover from a crash we chose to cause.
-    expect(installBlockedBy({ kind: "switching", from: 0, to: 1 })).toMatch(/in progress/i);
+    expect(installBlockedBy({ kind: "switching", from: 0, to: 1 })).toMatch(/going on/i);
   });
 
   it("refuses during the pre-switch countdown", () => {
     expect(
       installBlockedBy({ kind: "warning", from: 0, to: 1, deadline: "2026-01-01T00:00:00Z" }),
-    ).toMatch(/about to run/i);
+    ).toMatch(/about to happen/i);
   });
 
   it("refuses until recovery has completed", () => {
-    expect(installBlockedBy({ kind: "recoveryRequired", detail: "x" })).toMatch(/recovery/i);
+    expect(installBlockedBy({ kind: "recoveryRequired", detail: "x" })).toMatch(/stopped halfway/i);
   });
 
   it("allows the ordinary phases and an unknown one", () => {

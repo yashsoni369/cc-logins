@@ -6,20 +6,20 @@ import { IpcError } from "./lib/api";
 
 describe("main-window daemon state", () => {
   it("labels authoritative phases instead of claiming auto-switch is always running", () => {
-    expect(daemonPhaseLabel({ kind: "disabled" }, "most-headroom")).toBe("Off");
+    expect(daemonPhaseLabel({ kind: "disabled" }, "most-headroom")).toBe("Off. You choose when to switch.");
     expect(daemonPhaseLabel({ kind: "paused", until: "2026-07-29T12:00:00Z" }, "most-headroom"))
-      .toBe("Paused");
-    expect(daemonPhaseLabel({ kind: "monitoring" }, "next-available")).toBe("Running · next");
+      .toBe("Paused for now");
+    expect(daemonPhaseLabel({ kind: "monitoring" }, "next-available")).toBe("On. Picks the next one in your list.");
     expect(daemonPhaseLabel({ kind: "recoveryRequired", detail: "repair needed" }, "most-headroom"))
-      .toBe("Recovery required");
+      .toBe("Needs a restart");
   });
 
-  it("shows recovery detail and explains that account changes are blocked", () => {
+  it("shows the detail of a stuck switch and how to finish it", () => {
     render(<MainRecoveryBanner phase={{ kind: "recoveryRequired", detail: "journal requires repair" }} />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Recovery required");
+    expect(screen.getByRole("alert")).toHaveTextContent("A switch stopped halfway.");
     expect(screen.getByRole("alert")).toHaveTextContent("journal requires repair");
-    expect(screen.getByRole("alert")).toHaveTextContent("Account changes are disabled");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your accounts are safe. Restart CC Logins and it will finish the job.");
   });
 });
 
@@ -35,7 +35,7 @@ describe("interactive login error messages", () => {
   it("returns the static fallback when detail is absent", () => {
     const err = new IpcError("prerequisiteMissing");
     expect(describeInteractiveLoginError(err)).toBe(
-      "Claude Code isn't installed, or the `claude` command isn't on PATH. Install it, then try again."
+      "Claude Code isn't installed, or CC Logins can't find it. Install it, then try again."
     );
   });
 

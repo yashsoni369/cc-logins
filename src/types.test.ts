@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   creditUtilisation,
@@ -9,6 +9,7 @@ import {
   headroom,
   isEnterprise,
   maskEmail,
+  setCountFable,
   windowHeadroom,
   type Account,
   type SpendWindow,
@@ -25,6 +26,8 @@ function account(fields: Partial<Account>): Account {
  * window, which is the invariant these cover.
  */
 describe("bindingWindow", () => {
+  afterEach(() => setCountFable(false));
+
   it("returns the highest-utilised window, not the first one", () => {
     const usage: Usage = { fiveHour: { pct: 90 }, sevenDay: { pct: 40 } };
     expect(bindingWindow(usage)?.pct).toBe(90);
@@ -34,10 +37,29 @@ describe("bindingWindow", () => {
     const usage: Usage = {
       fiveHour: { pct: 10 },
       sevenDay: { pct: 20 },
-      scoped: [{ name: "Fable", pct: 97, resetsAt: "2026-08-01T00:00:00Z" }],
+      scoped: [{ name: "Opus", pct: 97, resetsAt: "2026-08-01T00:00:00Z" }],
     };
     expect(bindingWindow(usage)?.pct).toBe(97);
     expect(bindingWindow(usage)?.resetsAt).toBe("2026-08-01T00:00:00Z");
+  });
+
+  it("counts Fable's weekly limit only for someone who says they mostly use Fable", () => {
+    const usage: Usage = {
+      fiveHour: { pct: 10 },
+      sevenDay: { pct: 20 },
+      scoped: [{ name: "Fable", pct: 97 }],
+    };
+    expect(bindingWindow(usage)?.pct).toBe(20);
+    expect(windowHeadroom(usage)).toBe(80);
+    setCountFable(true);
+    expect(bindingWindow(usage)?.pct).toBe(97);
+    expect(windowHeadroom(usage)).toBe(3);
+  });
+
+  it("ignores the money cap while a plan window could not be read", () => {
+    const spend: SpendWindow = { pct: 60, used: 6, limit: 10, currency: "USD" };
+    expect(bindingWindow({ spend, unread: ["fiveHour"] })).toBeNull();
+    expect(isEnterprise({ spend, unread: ["fiveHour"] })).toBe(false);
   });
 
   it("carries the reset belonging to the window it picked", () => {

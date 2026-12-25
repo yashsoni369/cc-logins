@@ -18,6 +18,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 import SettingsScreen from "@/components/SettingsScreen";
+import { settingsProps } from "@/test/settingsProps";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import type { UseUpdateResult } from "@/lib/useUpdate";
 
@@ -78,44 +79,42 @@ async function mount() {
     resume: vi.fn(),
   };
   render(
-    <SettingsScreen runtime={runtime} theme="system" onThemeChange={vi.fn()} themeError={null} update={noUpdate} />,
+    <SettingsScreen {...settingsProps()} runtime={runtime} theme="system" onThemeChange={vi.fn()} themeError={null} update={noUpdate} />,
   );
   await act(async () => {});
 }
 
-describe("SettingsScreen: the notch while it starts", () => {
+describe("SettingsScreen: the widget while it starts", () => {
   beforeEach(() => {
     mocks.onStatus = null;
   });
 
-  it("does not report a failure while the notch is enabled but not up yet and has no reason", async () => {
+  it("does not report a failure while the widget is on but not up yet and has no reason", async () => {
     mocks.status = { data: status({}), live: true };
     await mount();
 
-    expect(screen.queryByText(/Couldn't show the notch/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't be shown/)).not.toBeInTheDocument();
   });
 
-  it("reports the failure once a reason arrives, and clears it when the notch is up", async () => {
+  it("reports the failure once a reason arrives, and clears it when the widget is up", async () => {
     mocks.status = { data: status({}), live: true };
     await mount();
 
     await act(async () => {
       mocks.onStatus?.(status({ reason: "showFailed" }));
     });
-    expect(screen.getByText("Couldn't show the notch; using the tray icon.")).toBeInTheDocument();
+    expect(screen.getByText("The widget couldn't be shown, so CC Logins is an icon near the clock for now.")).toBeInTheDocument();
 
     await act(async () => {
       mocks.onStatus?.(status({ active: true }));
     });
-    expect(screen.queryByText(/Couldn't show the notch/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't be shown/)).not.toBeInTheDocument();
   });
 
-  it("says the tray comes back when the notch can't be shown", async () => {
+  it("says where CC Logins goes when the widget is off", async () => {
     mocks.status = { data: status({ active: true }), live: true };
     await mount();
 
-    expect(
-      screen.getByText(/tray icon is hidden while the notch is showing, and comes back if it can't be shown/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/When it is off, CC Logins is an icon near the clock\./)).toBeInTheDocument();
   });
 });

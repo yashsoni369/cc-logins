@@ -32,11 +32,12 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 import SettingsScreen from "@/components/SettingsScreen";
+import { settingsProps } from "@/test/settingsProps";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import type { UseUpdateResult } from "@/lib/useUpdate";
 
-const SWITCH = "Skip Claude Code's session belongs to another account prompt";
-const NOTE = "Continuing a session under another account shares its conversation history with that account.";
+const SWITCH = "Keep open chats going after a switch";
+const NOTE = /Without this, Claude Code stops them to ask\. That chat's history is then shared with the account you move to\./;
 const PATH = "/home/u/.claude/settings.json";
 
 const base: Settings = {
@@ -102,7 +103,7 @@ async function mount(settingsExtra: Partial<Settings> = {}, update = vi.fn()) {
     resume: vi.fn(),
   };
   const view = render(
-    <SettingsScreen runtime={runtime} theme="system" onThemeChange={vi.fn()} themeError={null} update={noUpdate} />,
+    <SettingsScreen {...settingsProps()} runtime={runtime} theme="system" onThemeChange={vi.fn()} themeError={null} update={noUpdate} />,
   );
   unmountLast = view.unmount;
   await act(async () => {});
@@ -132,7 +133,7 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
 
   it("shows the title and the privacy note in full", async () => {
     await mount();
-    expect(screen.getByText(/Skip Claude Code.s .session belongs to another account. prompt/)).toBeTruthy();
+    expect(screen.getByText(SWITCH)).toBeTruthy();
     expect(screen.getByText(NOTE)).toBeTruthy();
   });
 
@@ -184,16 +185,16 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
   it("shows a warning that arrives after a pending result, without remounting", async () => {
     mocks.status = { data: status({ state: "pending", claudeVersion: { state: "pending", value: null, tooOld: false } }), live: true };
     await mount();
-    expect(screen.queryByText(/isn't valid JSON/)).toBeNull();
+    expect(screen.queryByText(/has a mistake in it/)).toBeNull();
     expect(screen.queryByText(/Set in/)).toBeNull();
 
     await emit(status({ state: "invalid" }));
-    expect(screen.getByText(`Not changed: ${PATH} isn't valid JSON`)).toBeTruthy();
+    expect(screen.getByText(`Not changed: ${PATH} has a mistake in it, so it was left alone.`)).toBeTruthy();
 
     await emit(status({ state: "applied", claudeVersion: { state: "known", value: "2.1.336", tooOld: true } }));
-    expect(screen.queryByText(/isn't valid JSON/)).toBeNull();
+    expect(screen.queryByText(/has a mistake in it/)).toBeNull();
     expect(screen.getByText(`Set in ${PATH}`)).toBeTruthy();
-    expect(screen.getByText(/needs Claude Code 2\.1\.337\+ for this to take effect/)).toBeTruthy();
+    expect(screen.getByText(/needs Claude Code 2\.1\.337 or newer/)).toBeTruthy();
   });
 
   it("keeps a status that came by event when an older read answers later", async () => {
@@ -204,12 +205,12 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
       });
     await mount();
     await emit(status({ state: "invalid" }));
-    expect(screen.getByText(`Not changed: ${PATH} isn't valid JSON`)).toBeTruthy();
+    expect(screen.getByText(`Not changed: ${PATH} has a mistake in it, so it was left alone.`)).toBeTruthy();
 
     await act(async () => {
       finish({ data: status({ state: "pending" }), live: true });
     });
-    expect(screen.getByText(`Not changed: ${PATH} isn't valid JSON`)).toBeTruthy();
+    expect(screen.getByText(`Not changed: ${PATH} has a mistake in it, so it was left alone.`)).toBeTruthy();
   });
 
   // -- what it says ------------------------------------------------------------------
@@ -222,38 +223,38 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
   it("says nothing while no result for the current setting is there yet", async () => {
     mocks.status = { data: status({ state: "pending", claudeVersion: { state: "pending", value: null, tooOld: false } }), live: true };
     await mount();
-    expect(screen.queryByText(/Set in|Not changed|Couldn.t|Claude Code version unknown|Left as you set it/)).toBeNull();
+    expect(screen.queryByText(/Set in|Not changed|Couldn.t|Left as you set it/)).toBeNull();
   });
 
   it("says a value the user set was left alone, without quoting it", async () => {
     mocks.status = { data: status({ state: "userValue", userValue: "off" }), live: true };
     await mount();
-    expect(screen.getByText("Left as you set it (off)")).toBeTruthy();
+    expect(screen.getByText("Left as you set it (off).")).toBeTruthy();
   });
 
   it("says a value of any other kind was left alone, without quoting it", async () => {
     mocks.status = { data: status({ state: "userValue", userValue: "other" }), live: true };
     await mount();
-    expect(screen.getByText("Left as you set it")).toBeTruthy();
+    expect(screen.getByText("Left as you set it.")).toBeTruthy();
   });
 
   it("warns that a file that is not valid JSON was not changed", async () => {
     mocks.status = { data: status({ state: "invalid" }), live: true };
     await mount();
-    expect(screen.getByText(`Not changed: ${PATH} isn't valid JSON`)).toBeTruthy();
+    expect(screen.getByText(`Not changed: ${PATH} has a mistake in it, so it was left alone.`)).toBeTruthy();
   });
 
   it("says a valid file of a shape it does not edit is not the same as invalid JSON", async () => {
     mocks.status = { data: status({ state: "unsupported" }), live: true };
     await mount();
-    expect(screen.getByText(`Not changed: ${PATH} has a shape this app doesn't edit`)).toBeTruthy();
-    expect(screen.queryByText(/isn't valid JSON/)).toBeNull();
+    expect(screen.getByText(`Not changed: ${PATH} is written in a way CC Logins doesn't edit.`)).toBeTruthy();
+    expect(screen.queryByText(/has a mistake in it/)).toBeNull();
   });
 
   it("still warns about an unreadable file while the setting is off", async () => {
     mocks.status = { data: status({ enabled: false, state: "invalid" }), live: true };
     await mount({ skipAccountDialog: false });
-    expect(screen.getByText(`Not changed: ${PATH} isn't valid JSON`)).toBeTruthy();
+    expect(screen.getByText(`Not changed: ${PATH} has a mistake in it, so it was left alone.`)).toBeTruthy();
   });
 
   it("reports a write that failed, with the reason", async () => {
@@ -268,15 +269,15 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
       live: true,
     };
     await mount();
-    expect(screen.getByText(/needs Claude Code 2\.1\.337\+ for this to take effect/)).toBeTruthy();
-    expect(screen.getByText(/Claude Code 2\.1\.336 is installed/)).toBeTruthy();
+    expect(screen.getByText(/needs Claude Code 2\.1\.337 or newer/)).toBeTruthy();
+    expect(screen.getByText(/You have 2\.1\.336\./)).toBeTruthy();
     expect(screen.getByText(`Set in ${PATH}`)).toBeTruthy();
   });
 
   it("says when the Claude Code version is unknown, and does not call it too old", async () => {
     mocks.status = { data: status({ claudeVersion: { state: "unknown", value: null, tooOld: false } }), live: true };
     await mount();
-    expect(screen.getByText("Claude Code version unknown")).toBeTruthy();
+    expect(screen.getByText("Couldn't tell which Claude Code version you have.")).toBeTruthy();
     expect(screen.queryByText(/needs Claude Code/)).toBeNull();
     expect(screen.getByText(`Set in ${PATH}`)).toBeTruthy();
   });
@@ -284,7 +285,7 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
   it("does not warn about the version while it is still being asked", async () => {
     mocks.status = { data: status({ claudeVersion: { state: "pending", value: null, tooOld: false } }), live: true };
     await mount();
-    expect(screen.queryByText(/needs Claude Code|Claude Code version unknown/)).toBeNull();
+    expect(screen.queryByText(/needs Claude Code|Couldn't tell which/)).toBeNull();
   });
 
   it("does not talk about the version while the setting is off", async () => {
@@ -298,36 +299,36 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
 
   // -- an off that could not finish --------------------------------------------------
 
-  it("says when turning it off has not finished, with a Retry that asks again", async () => {
+  it("says when turning it off has not finished, with a Try again that asks again", async () => {
     mocks.status = {
       data: status({ enabled: false, state: "busy", detail: "another CC Logins operation is still running", removalPending: true }),
       live: true,
     };
     mocks.retry.mockResolvedValue(status({ enabled: false, state: "off" }));
     await mount({ skipAccountDialog: false });
-    expect(screen.getByText("Couldn't remove the setting yet")).toBeTruthy();
+    expect(screen.getByText("Couldn't take the setting out yet.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await act(async () => {});
     expect(mocks.retry).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Couldn't remove the setting yet")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText("Couldn't take the setting out yet.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("shows no Retry while the setting is on, or when nothing is left to remove", async () => {
+  it("shows no Try again while the setting is on, or when nothing is left to remove", async () => {
     await mount();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await emit(status({ removalPending: true }));
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows the pending removal when the result arrives after the setting was turned off", async () => {
     mocks.status = { data: status({ enabled: false, state: "off" }), live: true };
     await mount({ skipAccountDialog: false });
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await emit(status({ enabled: false, state: "error", detail: "settings.json was changed, but the change couldn't be confirmed on disk", removalPending: true }));
-    expect(screen.getByText("Couldn't remove the setting yet")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByText("Couldn't take the setting out yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   // -- the rest ----------------------------------------------------------------------
@@ -337,18 +338,5 @@ describe("SettingsScreen: skipping Claude Code's account prompt", () => {
     await mount();
     expect(screen.queryByText(/Set in /)).toBeNull();
     expect(screen.getByText(NOTE)).toBeTruthy();
-  });
-
-  it("no longer claims the login is the only thing the app touches", async () => {
-    await mount();
-    expect(screen.queryByText(/the only thing anything else here touches/)).toBeNull();
-  });
-
-  it("says in a sentence of its own that CC Logins also adds one setting", async () => {
-    await mount();
-    expect(screen.getByText(/Switching installs the chosen login into Claude Code.s official location\./)).toBeTruthy();
-    expect(screen.getByText(/When .Skip Claude Code.s prompt. below is on, CC Logins also adds one setting to\s+Claude Code.s settings\.json\./)).toBeTruthy();
-    // The switch itself is not said to write the file.
-    expect(screen.queryByText(/Switching installs[^.]*one setting/)).toBeNull();
   });
 });

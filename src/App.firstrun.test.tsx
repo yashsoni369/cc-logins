@@ -53,18 +53,18 @@ const states: Array<[string, () => void, RegExp]> = [
   [
     "an unconfigured install",
     () => setSnap({ error: new IpcError("notConfigured") }),
-    /Not tracking any accounts yet/,
+    /Never get stopped halfway/,
   ],
   [
     "a failed first snapshot",
     () => setSnap({ error: new Error("usage service unreachable") }),
-    /Can.t load accounts/,
+    /Can.t load your accounts/,
   ],
   ["a snapshot that is still loading", () => setSnap({ loading: true }), /^$/],
   [
     "a snapshot with no accounts",
     () => setSnap({ snapshot: noAccounts }),
-    /Not tracking any accounts yet|Found your Claude Code login/,
+    /Never get stopped halfway/,
   ],
 ];
 
@@ -83,8 +83,8 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
     expect(within(nav).getByRole("button", { name: "Home" })).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "Settings" })).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: /Search/ })).toBeInTheDocument();
-    // History has nothing to show without accounts.
-    expect(within(nav).queryByRole("button", { name: "History" })).not.toBeInTheDocument();
+    // Usage has nothing to show without accounts.
+    expect(within(nav).queryByRole("button", { name: "Usage" })).not.toBeInTheDocument();
     if (homeHeading.source !== "^$") {
       expect(await screen.findByRole("heading", { name: homeHeading })).toBeInTheDocument();
     }
@@ -95,11 +95,11 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
 
-    expect(await screen.findByRole("heading", { name: "Display" })).toBeInTheDocument();
-    expect(await screen.findByRole("switch", { name: "Show the notch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "On your screen" })).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Widget on the screen edge" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Home" }));
-    expect(screen.queryByRole("heading", { name: "Display" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "On your screen" })).not.toBeInTheDocument();
   });
 
   it("shows Settings when the notch menu navigates there (app://navigate)", async () => {
@@ -109,7 +109,7 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
 
     act(() => mocks.navigate?.({ view: "settings" }));
 
-    expect(await screen.findByRole("heading", { name: "Display" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "On your screen" })).toBeInTheDocument();
   });
 
   it("opens the palette with Ctrl+K and quits from it", async () => {
@@ -125,7 +125,7 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
     expect(mocks.quitApp).toHaveBeenCalledTimes(1);
   });
 
-  it("does not offer 'Paste a setup token' where there is no form to paste it in", async () => {
+  it("pastes a key or token from the palette too, now that its form opens anywhere", async () => {
     render(<App />);
     await screen.findByRole("navigation", { name: "Main" });
 
@@ -133,20 +133,19 @@ describe.each(states)("App with %s", (_name, arrange, homeHeading) => {
     const input = await screen.findByRole("combobox");
     fireEvent.change(input, { target: { value: "token" } });
 
-    expect(screen.queryByText("Paste a setup token")).not.toBeInTheDocument();
-    // The first-run actions that do work from here are still there.
-    fireEvent.change(input, { target: { value: "sign in" } });
-    expect(screen.getByText("Sign in to another account")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByLabelText(/key or token/i)).toBeInTheDocument();
   });
 
-  it("opens the palette from the Search button, without a History entry", async () => {
+  it("opens the palette from the Search button, without a Usage entry", async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Search/ }));
     await screen.findByRole("combobox");
 
-    expect(screen.getByRole("option", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "History" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Go to Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Go to Usage" })).not.toBeInTheDocument();
   });
 });
 
@@ -156,7 +155,7 @@ describe("App with accounts", () => {
     setSnap({ snapshot: mockSnapshot });
   });
 
-  it("offers 'Paste a setup token' and shows its form when it is chosen", async () => {
+  it("offers 'Paste a key or token' and shows its form when it is chosen", async () => {
     render(<App />);
     await screen.findByRole("navigation", { name: "Main" });
 
@@ -165,13 +164,13 @@ describe("App with accounts", () => {
     fireEvent.change(input, { target: { value: "token" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(await screen.findByLabelText(/setup token/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/key or token/i)).toBeInTheDocument();
   });
 
-  it("still has History in the nav", async () => {
+  it("has Usage in the nav", async () => {
     render(<App />);
 
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("button", { name: "History" })).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "Usage" })).toBeInTheDocument();
   });
 });

@@ -8,6 +8,7 @@ import { useSizeToContent } from "@/lib/useSizeToContent";
 /** A node that measures `height` px. */
 function nodeOf(height: number) {
   const node = document.createElement("div");
+  document.body.append(node);
   vi.spyOn(node, "getBoundingClientRect").mockReturnValue({
     x: 0,
     y: 0,
@@ -29,7 +30,10 @@ function reported(height: number, options: { minHeight?: number } = {}) {
 }
 
 describe("useSizeToContent's floor (R4)", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  });
 
   it("keeps the popover's 120 px floor when no other is given", () => {
     expect(reported(52)).toHaveBeenCalledWith({ width: 44, height: 120 });
@@ -48,6 +52,14 @@ describe("useSizeToContent's floor (R4)", () => {
   it("still holds the lower floor against a bad measurement", () => {
     expect(reported(0, { minHeight: 40 })).toHaveBeenCalledWith({ width: 44, height: 40 });
     expect(reported(12, { minHeight: 40 })).toHaveBeenCalledWith({ width: 44, height: 40 });
+  });
+
+  it("ignores a node that has left the page, which would measure as nothing", () => {
+    const onSize = vi.fn();
+    const gone = nodeOf(0);
+    gone.remove();
+    renderHook(() => useSizeToContent({ current: gone }, { width: 44, onSize }));
+    expect(onSize).not.toHaveBeenCalled();
   });
 
   it("rounds a fractional height up", () => {

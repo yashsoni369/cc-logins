@@ -139,8 +139,8 @@ function last<T>(items: readonly T[]): T | undefined {
 
 const root = () => document.querySelector(".notch") as HTMLElement;
 const mode = () => root().dataset.mode;
-const ringsButton = () => root().querySelector<HTMLElement>(".notch-hit");
-const grip = () => screen.getByRole("slider", { name: "Notch position" });
+const ringsButton = () => root().querySelector<HTMLElement>(".ntab");
+const grip = () => screen.getByRole("slider", { name: "Widget position" });
 
 function advance(ms: number) {
   act(() => {
@@ -477,7 +477,7 @@ describe("NotchPanel after review round 1", () => {
       fireEvent.click(ringsButton()!);
       moreButtonAt({ left: 300, bottom: 52 });
 
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
 
       expect(mocks.notchShowMenu).toHaveBeenLastCalledWith(300, 52);
     });
@@ -485,7 +485,7 @@ describe("NotchPanel after review round 1", () => {
     it("lets go of the hold when the menu closes, and folds an expanded notch that lost focus meanwhile", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
       fireEvent.blur(window);
       expect(mode()).toBe("expanded");
 
@@ -497,7 +497,7 @@ describe("NotchPanel after review round 1", () => {
     it("keeps an expanded notch open when the menu closes and focus never left", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
 
       act(() => mocks.menuClosed?.());
       expect(mode()).toBe("expanded");
@@ -511,7 +511,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
       fireEvent.pointerLeave(root());
       advance(2000);
       expect(mode()).toBe("peek");
@@ -526,7 +526,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
 
       act(() => mocks.menuClosed?.());
       advance(2000);
@@ -557,7 +557,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".notch-peek")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
       fireEvent.pointerLeave(root());
       advance(2000);
       expect(mode()).toBe("peek");
@@ -572,7 +572,7 @@ describe("NotchPanel after review round 1", () => {
       const menu = pendingMenu();
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
       fireEvent.blur(window);
       expect(mode()).toBe("expanded");
 
@@ -586,7 +586,7 @@ describe("NotchPanel after review round 1", () => {
       const menu = pendingMenu();
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
 
       await act(async () => menu.fail());
 
@@ -596,11 +596,11 @@ describe("NotchPanel after review round 1", () => {
     it("forgets a blur that happened during an earlier menu", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
       fireEvent.blur(window); // ignored while the first menu is held, but remembered
       fireEvent.pointerDown(root()); // ends the first hold without a close event
 
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
       act(() => mocks.menuClosed?.());
 
       // The blur belonged to the first menu: this one closed with focus in place.
@@ -611,9 +611,9 @@ describe("NotchPanel after review round 1", () => {
       const first = pendingMenu();
       await mount();
       fireEvent.click(ringsButton()!);
-      fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
       fireEvent.pointerDown(root());
-      fireEvent.click(screen.getByRole("button", { name: /^More/ })); // a second menu, held
+      fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 }); // a second menu, held
 
       await act(async () => first.fail());
       fireEvent.blur(window);
@@ -707,14 +707,14 @@ describe("NotchPanel after review round 1", () => {
       expect(who.querySelector(".mark.on")).not.toBeNull();
       expect(within(who).getByRole("button", { name: "Open the main window" })).toBeInTheDocument();
       expect(within(who).getByRole("button", { name: /^More/ })).toBeInTheDocument();
-      expect(within(who).getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+      expect(within(who).getByRole("button", { name: "Close" })).toBeInTheDocument();
     });
 
     it("has exactly one set of head buttons and no separate app-name bar while an account is active", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      expect(screen.getAllByRole("button", { name: "Collapse" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
       expect(within(root()).queryByText("CC Logins")).not.toBeInTheDocument();
     });
 
@@ -724,7 +724,7 @@ describe("NotchPanel after review round 1", () => {
       fireEvent.click(ringsButton()!);
 
       expect(within(root()).getByText("CC Logins")).toBeInTheDocument();
-      expect(screen.getAllByRole("button", { name: "Collapse" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
       expect(within(root()).getByText("Can't load accounts.")).toBeInTheDocument();
     });
 
@@ -946,7 +946,7 @@ describe("NotchPanel after review round 1", () => {
         const menu = pendingMenu();
         await mount();
         fireEvent.click(ringsButton()!);
-        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
 
         fireEvent.blur(window);
         fireEvent.pointerEnter(root());
@@ -963,7 +963,7 @@ describe("NotchPanel after review round 1", () => {
         pendingMenu();
         const view = await mount();
         fireEvent.click(ringsButton()!);
-        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
         fireEvent.keyDown(window, { key: "Escape" });
         expect(mode()).toBe("collapsed");
 
@@ -983,7 +983,7 @@ describe("NotchPanel after review round 1", () => {
         pendingMenu();
         await mount();
         fireEvent.click(ringsButton()!);
-        fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+        fireEvent.contextMenu(root(), { clientX: 5, clientY: 5 });
 
         fireEvent.keyDown(window, { key: "Escape" });
 

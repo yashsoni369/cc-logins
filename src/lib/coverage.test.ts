@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { coveragePlan, moveInOrder, predictTarget, weeklyPaceMark } from "@/lib/coverage";
-import type { Account, Sample } from "@/types";
+import { moveInOrder, predictTarget, weeklyPaceMark } from "@/lib/coverage";
+import type { Account } from "@/types";
 
 const NOW = Date.parse("2026-07-20T12:00:00Z");
 const H = 3_600_000;
@@ -15,17 +15,6 @@ function account(number: number, patch: Partial<Account> = {}): Account {
     usage: { fiveHour: { pct: 10 }, sevenDay: { pct: 10 } },
     ...patch,
   };
-}
-
-function samples(points: Array<[hoursAgo: number, pct: number]>): Sample[] {
-  return points.map(([hoursAgo, pct]) => ({
-    accountKey: "k",
-    timestamp: new Date(NOW - hoursAgo * H).toISOString(),
-    fiveHourPct: pct,
-    sevenDayPct: null,
-    bindingPct: pct,
-    scoped: [],
-  }));
 }
 
 describe("predictTarget (mirrors switcher::pick_target)", () => {
@@ -78,37 +67,6 @@ describe("moveInOrder", () => {
   });
 });
 
-describe("coveragePlan", () => {
-  const base = {
-    now: NOW,
-    horizonHours: 12,
-    threshold: 90,
-    strategy: "most-headroom" as const,
-  };
-  const fleet = [
-    account(1, { active: true, usage: { fiveHour: { pct: 60, resetsAt: new Date(NOW + 10 * H).toISOString() } } }),
-    account(2),
-    account(3, { usageStatus: "disabled" }),
-    account(4, { usage: undefined }),
-  ];
-  const burn = samples([[2, 40], [0, 60]]); // 10%/h
-
-  it("hands off at the threshold only when auto-switch is on", () => {
-    const on = coveragePlan({ ...base, accounts: fleet, activeSamples: burn, autoSwitch: true });
-    expect(on.handoff).toEqual({ from: 1, to: 2, at: 3 });
-    const off = coveragePlan({ ...base, accounts: fleet, activeSamples: burn, autoSwitch: false });
-    expect(off.handoff).toBeNull();
-    expect(off.lanes[0]!.limit).toBe(4);
-  });
-
-  it("draws unknown usage as unknown and held-out as unavailable", () => {
-    const plan = coveragePlan({ ...base, accounts: fleet, activeSamples: burn, autoSwitch: false });
-    expect(plan.lanes[3]!.unknown).toBe(true);
-    expect(plan.lanes[3]!.segments).toEqual([]);
-    expect(plan.lanes[2]!.unavailable).toBe(true);
-  });
-});
-
 describe("weeklyPaceMark", () => {
   it("prefers the server's expectation", () => {
     expect(weeklyPaceMark({ sevenDay: { pct: 30, expectedPct: 42 } }, NOW)).toBe(42);
@@ -158,21 +116,5 @@ describe("API-key accounts (pay as you go)", () => {
       },
     });
     expect(predictTarget([spent(1, { active: true }), broke], "most-headroom", NOW)).toBeNull();
-  });
-
-  it("draws as in use when active and never as unknown", () => {
-    const plan = coveragePlan({
-      accounts: [api({ active: true }), account(2)],
-      activeSamples: [],
-      now: NOW,
-      horizonHours: 12,
-      autoSwitch: true,
-      threshold: 95,
-      strategy: "most-headroom",
-    });
-    const lane = plan.lanes[0];
-    expect(lane?.payg).toBe(true);
-    expect(lane?.unknown).toBe(false);
-    expect(lane?.segments).toEqual([{ state: "inUse", from: 0, to: 12 }]);
   });
 });

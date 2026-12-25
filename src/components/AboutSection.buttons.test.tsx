@@ -1,22 +1,8 @@
-import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import AboutSection from "@/components/AboutSection";
 import type { UseUpdateResult } from "@/lib/useUpdate";
-
-// U2: About's Quit button was as wide as the whole value column; the v3.2
-// mockup (design/ux/about-quit-v3.2.html) draws it as wide as its label
-// (`width: fit-content`). The other About buttons, "Check for updates" and
-// "Download and install", were stretched the same way and now match.
-
-interface NodeFs {
-  readFileSync(path: URL, encoding: "utf8"): string;
-}
-const nodeFs = (globalThis as unknown as { process: { getBuiltinModule(id: "node:fs"): NodeFs } }).process.getBuiltinModule(
-  "node:fs",
-);
-const read = (relative: string) => nodeFs.readFileSync(new URL(relative, import.meta.url), "utf8");
-const appCss = read("../styles/app.css");
 
 const idle: UseUpdateResult = {
   status: null,
@@ -27,46 +13,56 @@ const idle: UseUpdateResult = {
   check: async () => {},
   startInstall: async () => {},
 };
-
 const available: UseUpdateResult = {
   ...idle,
-  status: { kind: "available", version: "0.5.0", highlights: [] } as unknown as UseUpdateResult["status"],
+  status: { kind: "available", version: "0.5.0", highlights: ["One", "Two"] } as unknown as UseUpdateResult["status"],
   available: true,
 };
 
 async function mount(update: UseUpdateResult) {
-  render(<AboutSection update={update} binaryStatus={null} />);
+  render(<AboutSection update={update} />);
   await act(async () => {});
 }
 
-describe("About's buttons are as wide as their label (U2)", () => {
-  it("has a rule that sizes them to their label, only inside a field's value column", () => {
-    const rule = /\n\.field \.v > \.about-btn \{([^}]*)\}/.exec(appCss)?.[1] ?? "";
+describe("About: updates", () => {
+  it("checks only when asked", async () => {
+    const check = vi.fn(async () => {});
+    await mount({ ...idle, check });
+    expect(check).not.toHaveBeenCalled();
 
-    expect(rule).toMatch(/width:\s*fit-content/);
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(check).toHaveBeenCalledTimes(1);
   });
 
-  it("gives the Quit button that rule", async () => {
-    await mount(idle);
+  it("shows what is new and installs only on a click", async () => {
+    const startInstall = vi.fn(async () => {});
+    await mount({ ...available, startInstall });
+    expect(screen.getByText("Two")).toBeInTheDocument();
+    expect(startInstall).not.toHaveBeenCalled();
 
-    expect(screen.getByRole("button", { name: "Quit CC Logins" })).toHaveClass("btn", "about-btn");
+    fireEvent.click(screen.getByRole("button", { name: "Install 0.5.0" }));
+
+    expect(startInstall).toHaveBeenCalledTimes(1);
   });
 
-  it("gives 'Check for updates' the same", async () => {
-    await mount(idle);
+  it("offers no install while a switch would be cut off, and says why", async () => {
+    await mount({ ...available, blocked: "A switch is going on. Update when it is done." });
 
-    expect(screen.getByRole("button", { name: "Check for updates" })).toHaveClass("btn", "about-btn");
+    expect(screen.queryByRole("button", { name: /^Install/ })).not.toBeInTheDocument();
+    expect(screen.getByText("A switch is going on. Update when it is done.")).toBeInTheDocument();
   });
 
-  it("gives 'Download and install' the same", async () => {
-    await mount(available);
+  it("shows how far the install is, with nothing left to press", async () => {
+    await mount({ ...available, install: { kind: "installing", progress: { downloaded: 25, total: 100 } } });
 
-    expect(screen.getByRole("button", { name: /^Download and install/ })).toHaveClass("btn", "about-btn");
+    expect(screen.getByRole("status")).toHaveTextContent("Installing, 25%");
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
   });
 
-  it("leaves the button's own look alone: no width on .btn itself", () => {
-    const btn = /\n\.btn \{([^}]*)\}/.exec(appCss)?.[1] ?? "";
+  it("says why an install failed and where to download it instead", async () => {
+    await mount({ ...available, install: { kind: "failed", message: "no network" } });
 
-    expect(btn).not.toMatch(/width/);
+    expect(screen.getByText(/Couldn't install: no network\. You can download it/)).toBeInTheDocument();
   });
 });

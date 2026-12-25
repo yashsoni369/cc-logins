@@ -113,7 +113,7 @@ const FOUR = () => [account(1, "naim", 61), account(2, "personal", 31), account(
 
 const root = () => document.querySelector(".notch") as HTMLElement;
 const mode = () => root().dataset.mode;
-const ringsButton = () => root().querySelector<HTMLElement>(".notch-hit");
+const ringsButton = () => root().querySelector<HTMLElement>(".ntab");
 
 /** The notch is as tall as what it shows: the grip, plus a row per ring, peek row and list item. */
 function heightFollowsContent() {
@@ -215,7 +215,7 @@ describe("the notch going from loading to data", () => {
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
       expect(mode()).toBe("peek");
-      fireEvent.click(root().querySelector(".notch-peek")!);
+      fireEvent.click(root().querySelector(".nlook")!);
 
       expect(mode()).toBe("expanded");
     });
@@ -276,7 +276,7 @@ describe("the notch going from loading to data", () => {
       // The active account is the card above the list: the other three are its rows.
       expect(root().querySelectorAll(".pop-item")).toHaveLength(3);
       expect(root().querySelector(".pop-head")).not.toBeNull();
-      expect(screen.getAllByRole("button", { name: "Collapse" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
     });
 
     it("reports the expanded height for the rows that arrived", async () => {

@@ -26,7 +26,7 @@ const noUpdate: UseUpdateResult = {
 };
 
 async function mount() {
-  render(<AboutSection update={noUpdate} binaryStatus={null} />);
+  render(<AboutSection update={noUpdate} />);
   await act(async () => {});
 }
 
@@ -43,7 +43,7 @@ describe("About: Quit failing", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("puts the message in the Quit row, first sentence unchanged, with a next step", async () => {
+  it("puts the message right under the Quit button, with a next step", async () => {
     mocks.quitApp.mockRejectedValue(new Error("no"));
     await mount();
 
@@ -53,10 +53,8 @@ describe("About: Quit failing", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toMatch(/^Couldn't quit CC Logins\. /);
     expect(alert.textContent).toMatch(/Try again/);
-    // The same field as the button, so the two are on screen together.
-    expect(alert.closest(".field")).toBe(quitButton().closest(".field"));
-    // And no longer in the banner at the top of the page.
-    expect(document.querySelector(".banner.danger")).toBeNull();
+    // Directly after the button's row, so the two are on screen together.
+    expect(alert.previousElementSibling).toContainElement(quitButton());
   });
 
   it("clears the message when Quit is pressed again", async () => {

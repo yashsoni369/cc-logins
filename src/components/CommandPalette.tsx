@@ -18,6 +18,12 @@ export interface PaletteCommand {
 
 const GROUPS: PaletteCommand["group"][] = ["Switch to", "Go to", "Actions"];
 
+/** Every typed word has to start a word of the command. Scattered letters would let "paste" switch accounts. */
+function matches(value: string, search: string, keywords: string[] = []): number {
+  const words = [value, ...keywords].join(" ").toLowerCase().split(/\s+/);
+  return search.toLowerCase().trim().split(/\s+/).every((typed) => words.some((word) => word.startsWith(typed))) ? 1 : 0;
+}
+
 /**
  * ⌘K / Ctrl+K: switch accounts, move between screens and run the common
  * actions without the mouse — the audience lives on the keyboard.
@@ -39,7 +45,7 @@ export default function CommandPalette({ open, commands, onClose }: { open: bool
 
   return (
     <Dialog open={open} onClose={onClose} label="Search" className="cmd">
-      <Command label="Search or do something" loop>
+      <Command label="Search or do something" loop filter={matches}>
         <Command.Input ref={input} placeholder="Search or do something" />
         <Command.List>
           <Command.Empty>Nothing matches. Try an account name.</Command.Empty>

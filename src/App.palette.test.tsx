@@ -46,7 +46,7 @@ const noAccounts: Snapshot = {
   environments: mockSnapshot.environments.map((e) => ({ ...e, accounts: [] })),
 };
 
-const AUTO_SWITCH_AND_REFRESH = ["Refresh usage now", "Hold auto-switch for 1 hour", "Turn auto-switch off"];
+const AUTO_SWITCH_AND_REFRESH = ["Check the numbers again", "Stay on this account for 1 hour", "Turn off auto-switch"];
 
 async function openPalette() {
   render(<App />);
@@ -84,8 +84,8 @@ describe("the palette's actions without accounts (U3)", () => {
 
       fireEvent.change(input, { target: { value: "Quit" } });
       expect(screen.getByText("Quit CC Logins")).toBeInTheDocument();
-      fireEvent.change(input, { target: { value: "Sign in" } });
-      expect(screen.getByText("Sign in to another account")).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "Add an" } });
+      expect(screen.getByText("Add an account")).toBeInTheDocument();
     });
   }
 });
