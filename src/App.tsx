@@ -82,7 +82,7 @@ export function daemonPhaseLabel(phase: DaemonPhase | undefined, strategy: strin
     case "recoveryRequired":
       return "Needs a restart";
     case "monitoring":
-      return `On. ${strategy === "next-available" ? "Picks the next in your order" : strategy === "consume-first" ? "Picks the one that resets soonest" : "Picks the one with the most left"}.`;
+      return `On. ${strategy === "next-available" ? "Picks the next one in your list" : strategy === "consume-first" ? "Picks the one that resets soonest" : "Picks your least used account"}.`;
     default:
       return "Starting up";
   }

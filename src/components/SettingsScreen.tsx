@@ -102,14 +102,14 @@ const TIME: Array<SegOption<ClockFormat>> = [
 ];
 
 const STRATEGIES: Array<{ id: Settings["strategy"]; title: string; text: string; rule: string; bars: number[]; pick: number }> = [
-  { id: "most-headroom", title: "Most left", text: "Best for long work", rule: "the one with the most left", bars: [35, 90, 55], pick: 1 },
-  { id: "next-available", title: "My order", text: "Top of your list first", rule: "the next one in my order", bars: [70, 60, 80], pick: 0 },
-  { id: "consume-first", title: "Resets soonest", text: "Uses up what would expire", rule: "the one that resets soonest", bars: [60, 75, 30], pick: 2 },
+  { id: "most-headroom", title: "Least used", text: "Best for long work", rule: "your least used account", bars: [65, 12, 45], pick: 1 },
+  { id: "next-available", title: "My order", text: "The next one in your list", rule: "the next account in your list", bars: [30, 45, 20], pick: 0 },
+  { id: "consume-first", title: "Resets soonest", text: "Uses up what would expire", rule: "the account that resets soonest", bars: [40, 25, 70], pick: 2 },
 ];
 
-/** The backend keeps the line between 50% and 99% used; the screen speaks in what is left. */
-const LEFT_MIN = 1;
-const LEFT_MAX = 50;
+/** The backend keeps the line between these, in percent used. */
+const LINE_MIN = 50;
+const LINE_MAX = 99;
 /** Wait this long, in ms, after a drag before saving. */
 const SLIDER_COMMIT_MS = 400;
 
@@ -337,12 +337,11 @@ export default function SettingsScreen({
   if (loading || !settings) return <LoadingPane label="Reading your settings" />;
 
   const threshold = draftThreshold ?? settings.threshold;
-  const keep = 100 - threshold;
   const active = accounts.find((a) => a.active) ?? null;
   const reading = active ? readingOf(active, settings.countFable ?? false) : null;
   // On paid credits the plan itself is empty, and that is what auto-switch goes by.
   const left = reading?.kind === "credits" ? 0 : reading ? leftPct(reading) : null;
-  const leftNow = left === null ? "" : `${left > 0 ? Math.max(1, Math.round(left)) : 0}% left`;
+  const used = left === null ? null : shownPct(100 - left, "used");
   const name = active ? displayName(active) : "The account in use";
   const strategy = STRATEGIES.find((s) => s.id === settings.strategy) ?? STRATEGIES[0]!;
   // A backend that predates the setting does not send it; that means on.
@@ -352,14 +351,14 @@ export default function SettingsScreen({
   const minutes = Math.round(settings.graceSeconds / 60);
   const warning = settings.graceSeconds <= 0 ? "" : `, with a ${Math.max(1, minutes)}-minute warning`;
   const rule = settings.autoSwitchEnabled
-    ? `When ${active ? name : "an account"} has ${keep}% left, switch to ${strategy.rule}${warning}.`
+    ? `When ${active && used !== null ? name : "an account"} reaches ${threshold}%, switch to ${strategy.rule}${warning}.`
     : "CC Logins only shows your numbers, and you choose when to switch.";
 
   const pace = (() => {
     if (!active || !outlook.ready) return null;
     if (reading?.kind === "none") return `There is no usage data for ${name} yet.`;
     if (left === null) return `${name} has no limit to run into, so this starts with the next account.`;
-    if (left <= keep) return `${name} is already below that, so you would switch right away.`;
+    if (100 - left >= threshold) return `${name} is already past that, so you would switch right away.`;
     const { segments } = outlook.forecastWith({ threshold, autoSwitchEnabled: true });
     const first = segments[0];
     if (!first?.sure) return "There isn't enough recent use to say when that would be.";
@@ -390,8 +389,6 @@ export default function SettingsScreen({
     commitField("strategy", STRATEGIES[to]!.id);
   };
 
-  // Beside the bar when it is too short to hold the words, and clear of the handle.
-  const inside = left !== null && (left - keep) * 4.8 > name.length * 8 + 110;
 
   return (
     <div className="sets">
@@ -421,27 +418,33 @@ export default function SettingsScreen({
             <>
               {pace && <p className="m">{pace}</p>}
               <div className={`tank ${active ? colourClass(active) : "k5"}`}>
-                {left !== null && <div className="f" style={{ width: `${left}%` }} />}
-                <div className="z" style={{ width: `${keep}%` }} />
-                <span
-                  className="now"
-                  style={inside ? { right: `calc(${100 - (left ?? 0)}% + 16px)`, color: "#fff" } : { left: `calc(${Math.max(left ?? 0, keep)}% + 16px)` }}
-                >
-                  {left === null ? `${name}: no percent to show` : `${name} now, ${settings.displayMode === "left" ? leftNow : `${shownPct(100 - left, "used")}% used, ${leftNow}`}`}
-                </span>
+                {used !== null && <div className="f" style={{ width: `${used}%` }} />}
+                <div className="z" style={{ width: `${100 - threshold}%` }} />
+                {used !== null && (
+                  // Beside the filled part when that is too short to hold the words, and clear of the handle.
+                  <span className="now" style={used > 30 ? { right: `calc(${100 - Math.min(used, threshold)}% + 16px)`, color: "#fff" } : { left: `calc(${used}% + 14px)` }}>
+                    Now, {used}% used
+                  </span>
+                )}
                 <input
                   type="range"
-                  min={LEFT_MIN}
-                  max={LEFT_MAX * 2}
+                  min={0}
+                  max={100}
                   step={1}
-                  value={keep}
-                  aria-valuemax={LEFT_MAX}
-                  aria-label="Switch when this much is left"
-                  aria-valuetext={`${keep}% left`}
-                  onChange={(e) => commitThreshold(100 - Math.min(LEFT_MAX, Number(e.target.value)))}
+                  value={threshold}
+                  aria-valuemin={LINE_MIN}
+                  aria-valuemax={LINE_MAX}
+                  aria-label="Switch when this much is used"
+                  aria-valuetext={`${threshold}% used`}
+                  onChange={(e) => commitThreshold(Math.min(LINE_MAX, Math.max(LINE_MIN, Number(e.target.value))))}
                 />
-                <div className="hd" style={{ left: `${keep}%` }}>
-                  <b>Switch at {keep}% left</b>
+                <div className="hd" style={{ left: `${threshold}%` }}>
+                  <b>Switch at {threshold}%</b>
+                </div>
+                <div className="tk" aria-hidden="true">
+                  {[0, 50, 60, 70, 80, 90, 100].map((p) => (
+                    <span key={p} style={{ left: `${p}%` }}>{p}%</span>
+                  ))}
                 </div>
               </div>
 

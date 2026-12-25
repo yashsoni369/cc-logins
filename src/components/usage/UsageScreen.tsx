@@ -177,7 +177,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
     said.push({
       key: "full",
       bold: `An account hit its limit on ${fullDays === 1 ? "1 day" : `${fullDays} days`} in the last 30.`,
-      rest: `Switching earlier than ${100 - threshold}% left gives you fewer of those.`,
+      rest: `Switching before ${threshold}% gives you fewer of those.`,
     });
   }
   const refills = accounts

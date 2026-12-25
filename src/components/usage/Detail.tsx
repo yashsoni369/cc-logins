@@ -90,7 +90,7 @@ export default function Detail({
         {peak === null
           ? "No usage recorded in this time."
           : `${average}% used on average, ${peak}% at most. ${short ? `${inRange.length} checks.` : `Measured on ${seen} ${seen === 1 ? "day" : "days"}.`}`}{" "}
-        The dotted line is {100 - threshold}% left, where auto-switch moves on.
+        The dotted line is {threshold}%, where auto-switch moves on.
       </p>
       {other && chart("both", `Beside ${displayName(other.account)}`, slots, other.slots)}
       {other && <p className="s m" style={{ marginBottom: 12 }}>The dashed line is {displayName(other.account)}.</p>}
