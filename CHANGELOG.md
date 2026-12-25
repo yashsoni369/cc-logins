@@ -68,6 +68,8 @@ A redesign for people who aren't developers, and sign-ins that last.
 - A slow renewal of one account no longer holds up the window.
 - An API-key account in use no longer reads as unknown, so auto-switch doesn't move away from it.
 - A switch keeps the order of everything in Claude Code's `~/.claude.json`.
+- Search matches whole words from their start. Typing "paste" and pressing Enter could switch accounts
+  instead of opening the form to paste a key.
 
 ### Notes
 
