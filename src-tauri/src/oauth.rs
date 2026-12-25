@@ -2184,6 +2184,8 @@ mod tests {
                 clock: None,
             }),
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![],
         };
         assert_eq!(account_headroom(Some(&usage), &[]), Some(20.0));
@@ -2200,6 +2202,8 @@ mod tests {
             five_hour: None,
             seven_day: None,
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![],
         };
         assert_eq!(account_headroom(Some(&usage), &[]), None);
@@ -2216,6 +2220,8 @@ mod tests {
             }),
             seven_day: None,
             spend: None,
+            open_spend: None,
+            unread: vec![],
             scoped: vec![ScopedWindow {
                 name: "Fable".to_string(),
                 pct: 95.0,

@@ -831,6 +831,8 @@ mod tests {
                     usage_status: UsageStatus::Ok,
                     usage: Some(Usage {
                         spend: None,
+                        open_spend: None,
+                        unread: None,
                         five_hour: Some(UsageWindow {
                             pct: five_hour_pct,
                             ..Default::default()

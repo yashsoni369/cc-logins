@@ -4332,6 +4332,8 @@ mod tests {
     fn switchable_account(number: u32, pct: Option<f64>) -> Account {
         let usage = pct.map(|p| Usage {
             spend: None,
+            open_spend: None,
+            unread: None,
             five_hour: None,
             seven_day: Some(UsageWindow {
                 pct: p,

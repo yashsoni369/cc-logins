@@ -590,6 +590,8 @@ mod tests {
             email: "alpha@example.com".into(),
             usage: Some(Usage {
                 spend: None,
+                open_spend: None,
+                unread: None,
                 five_hour: Some(win(pcts.0)),
                 seven_day: Some(win(pcts.1)),
                 scoped: Some(

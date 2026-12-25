@@ -1728,6 +1728,8 @@ mod tests {
     ) -> Account {
         let usage = seven_day_pct.map(|p| Usage {
             spend: None,
+            open_spend: None,
+            unread: None,
             five_hour: None,
             seven_day: Some(window(p, resets_at)),
             scoped: None,
