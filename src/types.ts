@@ -58,6 +58,14 @@ export interface SpendWindow extends UsageWindow {
   severity?: string;
 }
 
+/** Dollars spent on an account with no limit. Never a percentage. */
+export interface OpenSpend {
+  /** Major currency units spent this month, e.g. 3.08. */
+  used: number;
+  currency: string;
+  resetsAt?: string;
+}
+
 export interface Usage {
   fiveHour?: UsageWindow;
   sevenDay?: SevenDayWindow;
@@ -65,6 +73,10 @@ export interface Usage {
   scoped?: ScopedWindow[];
   /** Present on enterprise accounts, which have no rate-limit windows at all. */
   spend?: SpendWindow;
+  /** Spend with no limit set. Present instead of `spend`, never beside it. */
+  openSpend?: OpenSpend;
+  /** Windows the account has but the server sent no number for. Show a dash, never 0. */
+  unread?: Array<"fiveHour" | "sevenDay">;
 }
 
 /**
@@ -122,6 +134,10 @@ export interface Account {
   kind?: AccountKind;
   /** Dollar figures, on API-key accounts only. */
   billing?: Billing;
+  /** ISO instant the sign-in itself ends. Absent means unknown, never "expired". */
+  loginExpiresAt?: string;
+  /** The account's colour, 1..5, when the user picked one. See `accountColour`. */
+  colour?: number;
 }
 
 /** A Claude subscription (quota windows) or a Console API key (pay as you go). */
@@ -516,6 +532,8 @@ export interface Settings {
    * a missing value as on. Mirrors `Settings::skip_account_dialog`.
    */
   skipAccountDialog?: boolean;
+  /** "I mostly use Fable": count the Fable weekly limit when switching. Default off. */
+  countFable?: boolean;
 }
 
 export interface SettingsSnapshot {

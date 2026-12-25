@@ -1,95 +1,61 @@
-import type { UseUpdateResult } from "../lib/useUpdate";
-import type { DownloadProgress } from "../lib/updater";
+import type { DownloadProgress } from "@/lib/updater";
+import type { UseUpdateResult } from "@/lib/useUpdate";
 
-function percent({ downloaded, total }: DownloadProgress): string {
-  if (!total) return "…";
-  return `${Math.min(100, Math.round((downloaded / total) * 100))}%`;
-}
-
-/**
- * Entries shown before the list is summarised. A release like 0.2.0 carries
- * twenty-odd bullets, and the install button belongs on screen rather than
- * below a wall of them.
- */
+/** The install button belongs on screen, not below a wall of notes. */
 const NOTE_LIMIT = 5;
 
-/**
- * The update row in About. Holds no state of its own — `useUpdate` is mounted
- * once in `App`, so what is shown here is the same check the background
- * scheduler ran, not a second opinion.
- */
-export default function UpdateCheck({ update }: { update: UseUpdateResult }) {
+const percent = ({ downloaded, total }: DownloadProgress) => (total ? Math.min(100, Math.round((downloaded / total) * 100)) : null);
+
+/** The version, and whatever there is to know about a newer one. The check itself is owned by `App`. */
+export default function UpdateCheck({ update, version }: { update: UseUpdateResult; version: string | null | undefined }) {
   const { status, checking, install, blocked } = update;
-  const busy = checking || install.kind === "installing";
+  const available = status?.kind === "available" ? status : null;
+  const installing = install.kind === "installing" ? percent(install.progress) : undefined;
 
   return (
-    <div className="field">
-      <div className="k">
-        Updates
-        <i>Verified against this build&apos;s signing key before installing.</i>
-      </div>
-      <div className="v">
-        <button className="btn about-btn" onClick={() => void update.check()} disabled={busy}>
-          {checking ? "Checking…" : "Check for updates"}
-        </button>
-
-        {status?.kind === "current" && (
-          <span className="about-note">You are on the latest version.</span>
+    <div className="st">
+      <div>
+        <b>CC Logins {version ?? (version === null ? "" : "…")}</b>
+        <p>Your sign-ins stay on this computer. They are only handed to the official Claude Code app.</p>
+        <div role="status">
+          {status?.kind === "current" && <p>You have the latest version.</p>}
+          {status?.kind === "unsupported" && <p>Only the desktop app can check for updates.</p>}
+          {status?.kind === "failed" && <p className="err">Couldn't check: {status.message}</p>}
+          {available && installing === undefined && <p>Version {available.version} is ready. CC Logins restarts once it is installed.</p>}
+          {installing !== undefined && (
+            <p>Installing{installing === null ? "" : `, ${installing}%`}. CC Logins restarts by itself.</p>
+          )}
+          {install.kind === "failed" && <p className="err">Couldn't install: {install.message}. You can download it from the "What's new" page instead.</p>}
+        </div>
+        {typeof installing === "number" && (
+          <div className="bar" aria-hidden="true">
+            <i style={{ width: `${installing}%` }} />
+          </div>
         )}
-
-        {status?.kind === "unsupported" && (
-          <span className="about-note">
-            Only the desktop app can check for updates — this is the browser preview.
-          </span>
-        )}
-
-        {status?.kind === "failed" && (
-          <span className="about-note">Couldn&apos;t check: {status.message}</span>
-        )}
-
-        {status?.kind === "available" && install.kind !== "installing" && (
+        {available && installing === undefined && (
           <>
-            <span className="about-note">
-              Version <span className="num">{status.version}</span> is available. The app will
-              restart once it installs.
-            </span>
-            {status.highlights.length > 0 && (
-              <ul className="about-note update-notes">
-                {status.highlights.slice(0, NOTE_LIMIT).map((line) => (
+            {available.highlights.length > 0 && (
+              <ul className="news">
+                {available.highlights.slice(0, NOTE_LIMIT).map((line) => (
                   <li key={line}>{line}</li>
                 ))}
-                {status.highlights.length > NOTE_LIMIT && (
-                  <li className="update-notes-more">
-                    …and {status.highlights.length - NOTE_LIMIT} more, in the release notes.
-                  </li>
-                )}
+                {available.highlights.length > NOTE_LIMIT && <li>And {available.highlights.length - NOTE_LIMIT} more, under "What's new".</li>}
               </ul>
             )}
-
-            {/* Restarting mid-switch would interrupt a credential rotation. */}
-            {blocked ? (
-              <span className="about-note">{blocked}</span>
-            ) : (
-              <button className="btn about-btn" onClick={() => void update.startInstall()}>
-                Download and install {status.version}
-              </button>
-            )}
+            {/* Restarting in the middle of a switch would cut it off. */}
+            {blocked && <p>{blocked}</p>}
           </>
         )}
-
-        {install.kind === "installing" && (
-          <span className="about-note">
-            Installing — {percent(install.progress)}. The app will restart on its own.
-          </span>
-        )}
-
-        {install.kind === "failed" && (
-          <span className="about-note">
-            Couldn&apos;t install: {install.message} — download it manually from the releases page
-            instead.
-          </span>
-        )}
       </div>
+      {available && !blocked && installing === undefined ? (
+        <button type="button" className="btn p" onClick={() => void update.startInstall()}>
+          Install {available.version}
+        </button>
+      ) : (
+        <button type="button" className="btn" disabled={checking || installing !== undefined} onClick={() => void update.check()}>
+          {checking ? "Checking…" : "Check for updates"}
+        </button>
+      )}
     </div>
   );
 }
