@@ -2,6 +2,7 @@
  * One person works at one pace, so it moves with them. Thin data gives `sure: false`, never a time. */
 
 import { counts, isFable, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
+import { averagePace } from "@/lib/runway";
 import { isApiAccount, isOutOfCredit, type Account, type Sample, type Settings } from "@/types";
 
 const HOUR = 3_600_000;
@@ -29,6 +30,8 @@ export interface Forecast {
   gapAt: number | null;
   /** Why the first unsure segment is unsure. */
   unsure: Unsure;
+  /** The pace is the average since the last refill, not one measured in the last hours. */
+  average: boolean;
 }
 
 export interface ForecastInput {
@@ -47,6 +50,7 @@ interface Pace {
   week: number | null;
   fable: number | null;
   money: number | null;
+  average: boolean;
 }
 
 type Field = (s: Sample) => number | null | undefined;
@@ -90,19 +94,26 @@ function weekPerFiveHour(samples: Sample[]): number | null {
 
 function measurePace(active: Account, others: Account[], samplesOf: ForecastInput["samplesOf"], now: number): Pace {
   const own = samplesOf(active);
-  const rate = (pick: Field): number | null => {
+  const limits = planLimits(active);
+  let average = false;
+  const rate = (pick: Field, isIt: (l: PlanLimit) => boolean): number | null => {
     const mine = slope(own, pick, now);
-    if (mine !== null) return mine;
+    if (mine !== null && mine > 0) return mine;
+    const limit = limits.find(isIt);
+    const usual = limit?.used == null ? null : averagePace(limit.used, limit.resetsAt, limit.kind === "fiveHour" ? FIVE_HOURS : 7 * 24 * HOUR, now);
     // Just switched: the same person was working somewhere else until now.
     const borrowed = others.map((a) => slope(samplesOf(a), pick, now, true)).filter((v): v is number => v !== null && v > 0);
-    return borrowed.length ? Math.max(...borrowed) : null;
+    if (mine === null && borrowed.length) return Math.max(...borrowed);
+    if (usual !== null && usual > 0) average = true;
+    return usual ?? mine;
   };
-  const fiveHour = rate((s) => s.fiveHourPct);
-  let week = rate((s) => s.sevenDayPct);
+  const fiveHour = rate((s) => s.fiveHourPct, (l) => l.kind === "fiveHour");
+  let week = rate((s) => s.sevenDayPct, (l) => l.kind === "week");
   // The week often arrives in whole points, so a slow climb can look flat.
   const ratio = weekPerFiveHour(own) ?? others.map((a) => weekPerFiveHour(samplesOf(a))).find((r) => r !== null) ?? null;
   if (fiveHour !== null && ratio !== null) week = Math.max(week ?? 0, fiveHour * ratio);
-  return { fiveHour, week, fable: rate(fableOf), money: slope(own, (s) => s.bindingPct, now) };
+  const fable = rate(fableOf, isFable);
+  return { fiveHour, week, fable, money: slope(own, (s) => s.bindingPct, now), average };
 }
 
 /** Other models' limits have no measured pace. */
@@ -200,7 +211,7 @@ function hoursTo(s: Sim, cap: number): number | null {
 export function forecast({ accounts, samplesOf, now, hours, auto, autoFrom = now, settings }: ForecastInput): Forecast {
   const active = accounts.find((a) => a.active);
   const end = now + hours * HOUR;
-  if (!active) return { segments: [], gapAt: null, unsure: null };
+  if (!active) return { segments: [], gapAt: null, unsure: null, average: false };
 
   const countFable = settings.countFable ?? false;
   const pace = measurePace(active, accounts.filter((a) => a !== active), samplesOf, now);
@@ -302,7 +313,7 @@ export function forecast({ accounts, samplesOf, now, hours, auto, autoFrom = now
     }
   }
 
-  return { segments, gapAt: segments.find((s) => s.account === null)?.from ?? null, unsure };
+  return { segments, gapAt: segments.find((s) => s.account === null)?.from ?? null, unsure, average: pace.average };
 }
 
 /** The first stretch carried by anyone but the account in use, or null when it never moves. */

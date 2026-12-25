@@ -42,6 +42,17 @@ export function dayOrTime(iso: string | undefined, fmt: ClockFormat, now: number
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(at);
 }
 
+/** Exactly when a limit refills: "4:40 PM" today, "Dec 26, 1:30 PM" after that. Null once past. Never splits across lines. */
+export function refillTime(iso: string | undefined, fmt: ClockFormat, now: number): string | null {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(ms) || ms <= now) return null;
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const time = clockAt(ms, fmt);
+  if (ms < midnight.getTime()) return time;
+  return `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms)}, ${time}`.replace(/ /g, "\u00a0");
+}
+
 /** A month's restart, which is a UTC date: "Jan 1". */
 export function monthDay(iso: string | undefined): string | null {
   const ms = iso ? Date.parse(iso) : Number.NaN;

@@ -6,6 +6,7 @@
  */
 
 import { formatClock, formatDayClock, type ClockFormat } from "@/lib/time";
+import { refillTime } from "@/lib/words";
 import { displayName, isApiAccount, type Account, type UsageWindow } from "@/types";
 
 export type Tone = "ok" | "warn" | "bad";
@@ -193,7 +194,7 @@ export function bigLabel(face: Face, mode: DisplayMode): string {
 /** "Refills 4:40 PM", "Refills Monday", "Refills Jan 1", or null when unknown. */
 export function refillText(window: UsageWindow | null, clock: ClockFormat, now: number): string | null {
   if (!window) return null;
-  const when = instantText(window.resetsAt, clock, now);
+  const when = refillTime(window.resetsAt, clock, now);
   if (when) return `Refills ${when}`;
   if (window.resetsAt) return "Refills any minute";
   if (window.clock) return `Refills ${window.clock}`;

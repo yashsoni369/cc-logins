@@ -194,11 +194,12 @@ export function headline(input: HeadlineInput): Headline {
   }
 
   const { gapAt } = forecast;
+  const how = forecast.average ? " This goes by your average since the last refill." : "";
   if (auto) {
     if (gapAt !== null) {
       return {
         title: `You're covered until about ${aboutClock(gapAt, clock)}`,
-        text: `Add an account or resume a paused one to close the gap.${onHold}`,
+        text: `Add an account or resume a paused one to close the gap.${how}${onHold}`,
         actions: [ADD, ...hold],
       };
     }
@@ -215,14 +216,14 @@ export function headline(input: HeadlineInput): Headline {
     return {
       title:
         unsureFrom === null ? "You're covered for the next 12 hours" : `You're covered until at least ${aboutClock(unsureFrom, clock)}`,
-      text: `${text}${onHold}`,
+      text: `${text}${how}${onHold}`,
       actions: [ADD, ...hold],
     };
   }
 
   return {
     title: gapAt !== null ? `${name} runs out about ${aboutClock(gapAt, clock)}` : `${name} lasts the next 12 hours`,
-    text: `You're switching by hand.${next ? ` ${displayName(next)} is the best one to move to.` : ""}`,
+    text: `You're switching by hand.${next ? ` ${displayName(next)} is the best one to move to.` : ""}${how}`,
     actions: [ADD, { do: "autoOn", label: "Switch for me", main: true }],
   };
 }

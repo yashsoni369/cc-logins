@@ -1,8 +1,8 @@
 import { useClockFormat } from "@/lib/clockFormat";
-import { useDisplayMode } from "@/lib/displayMode";
-import { canSwitchTo, isCompanyPlan, isPaused, leftPct, readingOf, signInOf, type Reading, type SignIn } from "@/lib/limits";
+import { useDisplayMode, type DisplayMode } from "@/lib/displayMode";
+import { canSwitchTo, isCompanyPlan, isPaused, leftPct, planLimits, readingOf, signInOf, type Reading, type SignIn } from "@/lib/limits";
 import type { ClockFormat } from "@/lib/time";
-import { dayOrTime, dollars, endsIn, shownPct } from "@/lib/words";
+import { dollars, endsIn, refillTime, shownPct } from "@/lib/words";
 import { displayName, isApiAccount, type Account } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 
@@ -27,12 +27,23 @@ function subline(account: Account, reading: Reading, signIn: SignIn, now: number
     return `Left of ${dollars(money.of ?? 0, money.currency)}, company plan`;
   }
   const { limit } = reading;
-  const refill = dayOrTime(limit.resetsAt, clock, now);
+  const refill = refillTime(limit.resetsAt, clock, now);
   if (limit.used >= 100) return refill ? `Refills ${refill}` : "Waiting for its refill";
   if (limit.used === 0) return "Full";
   if (limit.kind === "fiveHour") return refill ? `Refills ${refill}` : "5-hour limit";
   const name = limit.kind === "week" ? "This week" : limit.name;
   return refill ? `${name}, refills ${refill}` : name;
+}
+
+/** The limits the big number is not about: "5-hour 2%, refills 3:50 PM". */
+function otherLimits(account: Account, reading: Reading, mode: DisplayMode, now: number, clock: ClockFormat): string[] {
+  const main = reading.kind === "plan" || reading.kind === "credits" ? reading.limit.id : null;
+  return planLimits(account)
+    .filter((l) => l.id !== main)
+    .map((l) => {
+      const refill = refillTime(l.resetsAt, clock, now);
+      return `${l.name} ${l.used === null ? "–" : `${shownPct(l.used, mode)}%`}${refill ? `, refills ${refill}` : ""}`;
+    });
 }
 
 function Tag({ account, reading, signIn, next }: { account: Account; reading: Reading; signIn: SignIn; next: boolean }) {
@@ -79,6 +90,8 @@ export default function AccountRow({
   const name = displayName(account);
   const ended = signIn.kind === "ended";
 
+  const others = ended ? [] : otherLimits(account, reading, mode, now, clock);
+
   let amount = "–";
   let fill = 0;
   if (reading.kind === "plan" || reading.kind === "credits") {
@@ -100,6 +113,7 @@ export default function AccountRow({
             <span>{name}</span> <Tag account={account} reading={reading} signIn={signIn} next={next} />
           </span>
           <span className="sub">{subline(account, reading, signIn, now, clock)}</span>
+          {others.map((text) => <span className="sub" key={text}>{text}</span>)}
         </span>
         {!ended && (
           <span className="pc">

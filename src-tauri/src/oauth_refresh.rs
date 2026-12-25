@@ -357,9 +357,11 @@ impl RefreshCoordinator {
             .await?;
         let first = self.current(identity).await?;
         let token = access_token(&first.credentials)?;
-        match self.network.fetch_usage(&token).await {
+        match oauth::fetch_usage_for(self.network.as_ref(), &first.credentials).await {
             Ok(data) => normalize_usage(data),
-            Err(UsageFetchError::Http { status: 401, .. }) => {
+            Err(UsageFetchError::Http { status: 401, .. })
+                if !oauth::is_setup_token(&first.credentials) =>
+            {
                 let refreshed = self.freshen(identity, Some(token)).await?;
                 let token = access_token(&refreshed.credentials)?;
                 let data = self

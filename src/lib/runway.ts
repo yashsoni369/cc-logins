@@ -107,6 +107,17 @@ function recentReadings(samples: Sample[], now: number): Reading[] {
 }
 
 /**
+ * Points per hour since the window last refilled, for when there are too few
+ * readings to measure a pace. Null too early in the window to mean anything.
+ */
+export function averagePace(used: number, resetsAt: string | undefined, windowMs: number, now: number): number | null {
+  const reset = parseTimestamp(resetsAt);
+  if (reset === null || reset <= now) return null;
+  const elapsed = windowMs - (reset - now);
+  return elapsed < windowMs / 14 ? null : used / (elapsed / 3_600_000);
+}
+
+/**
  * Slope of `bindingPct` across the recent window, and the runway it implies.
  *
  * Measured endpoint-to-endpoint rather than by a fitted line: a window that

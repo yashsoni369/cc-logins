@@ -57,7 +57,9 @@ function rowState(account: Account, face: Face, isNext: boolean, data: NotchData
       ? main.left !== null && main.left >= 100
         ? "Full"
         : (refill ?? (empty ? "Empty" : "In its 5-hour window"))
-      : `${main.key === "sevenDay" ? "This week" : main.label}${refill ? `, ${refill.toLowerCase().startsWith("refills") ? refill.replace("Refills", "refills") : refill}` : ""}`;
+      : main.key === "sevenDay"
+        ? (refill ?? "This week")
+        : `${main.label}${refill ? `, ${refill.toLowerCase().startsWith("refills") ? refill.replace("Refills", "refills") : refill}` : ""}`;
   const age = isStale(account) ? ageText(account) : null;
   const ending = signInEndText(account, now);
   const sub = ending ?? (isPaused(account) ? "Skipped when switching for you" : age ? `Reading is ${age} old` : (moneySub(face) ?? limitSub));

@@ -41,6 +41,9 @@ pub const OAUTH_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub const OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub const PROFILE_URL: &str = "https://api.anthropic.com/api/oauth/profile";
+const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+/// The cheapest current model, asked for one word; see [`fetch_usage_for`].
+const PROBE_MODEL: &str = "claude-haiku-5-5";
 
 /// Identifies this app to Anthropic on every OAuth, usage and profile call.
 /// Tracks the crate version so a request can be traced to the build that made it.
@@ -840,6 +843,37 @@ pub trait OAuthNetwork: Send + Sync {
         &'a self,
         access_token: &'a str,
     ) -> OAuthFuture<'a, Result<Value, UsageFetchError>>;
+
+    /// The same numbers for a setup token, which the usage endpoint refuses.
+    fn probe_usage<'a>(
+        &'a self,
+        _access_token: &'a str,
+    ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
+        Box::pin(async { Err(UsageFetchError::BadResponse) })
+    }
+}
+
+/// Whether this is a `claude setup-token` login. Console keys are stored the
+/// same way but are billed per request, so they never count as one.
+pub fn is_setup_token(credentials: &str) -> bool {
+    let Some(oauth) = extract_oauth_data(credentials) else {
+        return false;
+    };
+    let text = |field| oauth.get(field).and_then(Value::as_str).unwrap_or_default();
+    text("refreshToken").is_empty() && text("accessToken").starts_with("sk-ant-oat")
+}
+
+/// Ask for a login's usage the way that login allows.
+pub async fn fetch_usage_for(
+    network: &dyn OAuthNetwork,
+    credentials: &str,
+) -> Result<Value, UsageFetchError> {
+    let token = extract_access_token(credentials).ok_or(UsageFetchError::BadResponse)?;
+    if is_setup_token(credentials) {
+        network.probe_usage(&token).await
+    } else {
+        network.fetch_usage(&token).await
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -872,6 +906,13 @@ impl OAuthNetwork for ReqwestOAuthNetwork {
         access_token: &'a str,
     ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
         Box::pin(request_usage_data_direct(access_token))
+    }
+
+    fn probe_usage<'a>(
+        &'a self,
+        access_token: &'a str,
+    ) -> OAuthFuture<'a, Result<Value, UsageFetchError>> {
+        Box::pin(request_usage_via_probe(access_token))
     }
 }
 
@@ -1292,6 +1333,98 @@ async fn request_usage_data_direct(access_token: &str) -> Result<Value, UsageFet
     resp.json::<Value>()
         .await
         .map_err(|_| UsageFetchError::BadResponse)
+}
+
+/// cswap's header probe: every model reply carries the 5-hour and weekly use
+/// in its headers, so ask for a single token and read those.
+async fn request_usage_via_probe(access_token: &str) -> Result<Value, UsageFetchError> {
+    let client = login_client(Duration::from_secs(5)).map_err(|_| UsageFetchError::Network)?;
+    let resp = client
+        .post(endpoint(MESSAGES_URL))
+        .bearer_auth(access_token)
+        .header("anthropic-beta", OAUTH_BETA_HEADER)
+        .header("anthropic-version", "2023-06-01")
+        .header("User-Agent", USER_AGENT)
+        .json(&serde_json::json!({
+            "model": PROBE_MODEL,
+            "max_tokens": 1,
+            "system": "You are Claude Code, Anthropic's official CLI for Claude.",
+            "messages": [{"role": "user", "content": "hi"}],
+        }))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                UsageFetchError::Timeout
+            } else {
+                UsageFetchError::Network
+            }
+        })?;
+    let status = resp.status();
+    let retry_after_s = parse_retry_after(resp.headers());
+    let refused = status.as_u16() == 429
+        && unified_header(resp.headers(), "status").as_deref() == Some("rejected");
+    if !status.is_success() && !refused {
+        return Err(UsageFetchError::Http {
+            status: status.as_u16(),
+            retry_after_s,
+        });
+    }
+    Ok(usage_from_headers(resp.headers(), refused, retry_after_s))
+}
+
+fn unified_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    let value = headers.get(format!("anthropic-ratelimit-unified-{name}"))?;
+    Some(value.to_str().ok()?.trim().to_string())
+}
+
+/// The rate-limit headers in the usage endpoint's own shape. A refused
+/// request means the limit it names is spent, whatever its percent says.
+fn usage_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    refused: bool,
+    retry_after_s: Option<f64>,
+) -> Value {
+    let reset = |name: &str| {
+        let at = unified_header(headers, name)?.parse::<f64>().ok()?;
+        (at > 0.0)
+            .then(|| chrono::DateTime::from_timestamp(at as i64, 0))
+            .flatten()
+    };
+    let claim = unified_header(headers, "representative-claim");
+    let mut data = Map::new();
+    for (prefix, key) in [("5h", "five_hour"), ("7d", "seven_day")] {
+        let used = unified_header(headers, &format!("{prefix}-utilization"));
+        let spent = refused
+            && match claim.as_deref() {
+                Some("seven_day") => key == "seven_day",
+                _ => key == "five_hour",
+            };
+        if used.is_none() && !spent {
+            continue;
+        }
+        let pct = used
+            .and_then(|used| used.parse::<f64>().ok())
+            .filter(|used| used.is_finite() && *used >= 0.0)
+            .map(|used| (used * 10_000.0).round() / 100.0);
+        let pct = if spent {
+            Some(pct.unwrap_or_default().max(100.0))
+        } else {
+            pct
+        };
+        let at = reset(&format!("{prefix}-reset")).or_else(|| {
+            let wait = chrono::Duration::seconds(retry_after_s? as i64);
+            spent.then(|| Utc::now() + wait)
+        });
+        data.insert(
+            key.to_string(),
+            serde_json::json!({
+                "utilization": pct,
+                "resets_at": at.map(|at| at.to_rfc3339()),
+            }),
+        );
+    }
+    Value::Object(data)
 }
 
 /// Outcome classification for a usage-API fetch attempt.

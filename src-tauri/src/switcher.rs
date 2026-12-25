@@ -750,9 +750,7 @@ async fn fetch_normalized_usage(
     network: &dyn oauth::OAuthNetwork,
     credentials: &str,
 ) -> Result<oauth::UsageResult, oauth::UsageFetchError> {
-    let access =
-        oauth::extract_access_token(credentials).ok_or(oauth::UsageFetchError::BadResponse)?;
-    let value = network.fetch_usage(&access).await?;
+    let value = oauth::fetch_usage_for(network, credentials).await?;
     oauth::normalize_usage_response(&value)
         .ok()
         .flatten()
@@ -892,6 +890,17 @@ async fn fetch_active_usage_with_network(
     network: &dyn oauth::OAuthNetwork,
     lock_timeout: Duration,
 ) -> Result<oauth::UsageResult, ActiveUsageError> {
+    if oauth::is_setup_token(observed_live) {
+        // Nothing to renew and no profile to ask: it is ours when it is the one we saved.
+        if oauth::extract_access_token(observed_live)
+            != oauth::extract_access_token(observed_backup)
+        {
+            return Err(ActiveUsageError::Missing);
+        }
+        return fetch_normalized_usage(network, observed_live)
+            .await
+            .map_err(|_| ActiveUsageError::Unavailable);
+    }
     let observed_is_recoverable_wipe = observed_live.is_empty()
         || (oauth::extract_oauth_data(observed_live).is_some() && !complete_oauth(observed_live));
     if !complete_oauth(observed_live)
@@ -1597,6 +1606,7 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
         }
         measured.push(account);
     }
+    let mut measured = onto_current_accounts(measured, read_accounts()?);
     crate::billing::attach(&mut measured);
 
     let environment = Environment {
@@ -1620,6 +1630,31 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
         snapshot: Snapshot::new(vec![environment]),
         rate_limited,
     })
+}
+
+/// Put finished readings on the accounts as they are now: a switch, rename or
+/// removal made while the requests were out must not be shown undone.
+fn onto_current_accounts(mut measured: Vec<Account>, current: Vec<Account>) -> Vec<Account> {
+    current
+        .into_iter()
+        .map(|mut account| {
+            let key = account.refresh_key();
+            let Some(at) = measured.iter().position(|m| m.refresh_key() == key) else {
+                return account;
+            };
+            let read = measured.swap_remove(at);
+            account.usage = read.usage;
+            account.usage_fetched_at = read.usage_fetched_at;
+            account.usage_age_seconds = read.usage_age_seconds;
+            account.login_expires_at = read.login_expires_at;
+            if account.usage_status != UsageStatus::Disabled
+                && read.usage_status != UsageStatus::Disabled
+            {
+                account.usage_status = read.usage_status;
+            }
+            account
+        })
+        .collect()
 }
 
 fn to_usage_window(w: &oauth::Window) -> UsageWindow {

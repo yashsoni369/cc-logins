@@ -1,7 +1,8 @@
 /** The one thing to know right now, in plain words, with the one thing to do about it. */
 
 import type { NotchData } from "@/components/notch/useNotchData";
-import { ageText, clockText, instantText, isMismatched, isSignedOut, isStale, signInEndText } from "@/lib/notchFace";
+import { ageText, clockText, isMismatched, isSignedOut, isStale, signInEndText } from "@/lib/notchFace";
+import { refillTime } from "@/lib/words";
 import { displayName } from "@/types";
 
 export interface Notice {
@@ -42,7 +43,7 @@ export function noticeFor(data: NotchData, now: number): Notice | null {
     };
   }
   if (phase?.kind === "exhausted") {
-    const at = instantText(phase.earliestReset ?? undefined, clock, now);
+    const at = refillTime(phase.earliestReset ?? undefined, clock, now);
     return at
       ? { title: `Empty until ${at}`, text: `Every account is empty. The first one refills ${at}.` }
       : { title: "Everything is empty", text: "No refill time is known yet." };

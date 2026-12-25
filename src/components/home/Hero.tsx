@@ -5,15 +5,15 @@ import { useDisplayMode } from "@/lib/displayMode";
 import { glideData } from "@/lib/glideData";
 import { isStale, planLimits, readingOf, type PlanLimit, type Reading } from "@/lib/limits";
 import { useAccountHistory } from "@/lib/useAccountHistory";
-import { ageSeconds, dayOrTime, dollars, duration, shownPct } from "@/lib/words";
+import { ageSeconds, dollars, duration, refillTime, shownPct } from "@/lib/words";
 import { displayName, type Account, type Sample } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
 import Glide from "./Glide";
 
 /** When a limit fills up again, in the account's own words. */
-export function refillText(limit: PlanLimit, clock: Parameters<typeof dayOrTime>[1], now: number): string {
-  const when = dayOrTime(limit.resetsAt, clock, now);
+export function refillText(limit: PlanLimit, clock: Parameters<typeof refillTime>[1], now: number): string {
+  const when = refillTime(limit.resetsAt, clock, now);
   if (when) return `Refills ${when}`;
   return limit.kind === "fiveHour" && limit.used === 0 ? "Starts when you use it" : "";
 }

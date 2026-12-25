@@ -1,6 +1,6 @@
 import { useClockFormat } from "@/lib/clockFormat";
 import type { Forecast, ForecastSegment } from "@/lib/forecast";
-import { clockAt } from "@/lib/words";
+import { aboutClock, clockAt } from "@/lib/words";
 import { FORECAST_HOURS } from "@/lib/useForecast";
 import { displayName, type Account } from "@/types";
 import { colourClass } from "../Avatar";
@@ -31,12 +31,14 @@ export default function Relay({
     const until = s.credits
       ? "on paid credits"
       : !s.sure
-        ? "how long isn't known yet"
+        ? forecast.unsure === "noReading"
+          ? "waiting for its first reading"
+          : "how long isn't known yet"
         : beyond
           ? account
-            ? "and beyond"
+            ? `lasts past ${clockAt(end, clock)}`
             : "for now"
-          : `until ${clockAt(s.to, clock)}`;
+          : `until about ${aboutClock(s.to, clock)}`;
     const sliver = s.to - s.from < SLIVER;
     const tip = `${name}\n${s.sure || s.credits ? `${clockAt(s.from, clock)} to ${clockAt(s.to, clock)}` : until}`;
     const className = `bl ${account ? colourClass(account) : "gap"}${s.sure ? "" : " maybe"}${sliver ? " sl" : ""}`;

@@ -4,8 +4,8 @@ import type { GlideData, GlidePoint } from "@/components/home/Glide";
 import type { DisplayMode } from "@/lib/displayMode";
 import { runsOutAt } from "@/lib/forecast";
 import { leftPct, type Money, type PlanLimit, type Reading } from "@/lib/limits";
-import type { ClockFormat } from "@/lib/time";
-import { aboutClock, clockAt, dayOrTime, dollars, monthDay, shownPct } from "@/lib/words";
+import { formatCountdown, type ClockFormat } from "@/lib/time";
+import { aboutClock, clockAt, dayOrTime, dollars, monthDay, refillTime, shownPct } from "@/lib/words";
 import type { Account, DayStat, Sample } from "@/types";
 
 const HOUR = 3_600_000;
@@ -83,7 +83,7 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
     current: height(limit.used),
     ahead,
     outcome,
-    refill: known ? `Refills ${dayOrTime(limit.resetsAt, clock, now)}` : null,
+    refill: known ? `Refills ${refillTime(limit.resetsAt, clock, now)}, in ${formatCountdown(limit.resetsAt, now)}` : null,
     tip: (p) => {
       const used = mode === "left" ? 100 - p.h : p.h;
       return `${shownPct(used, mode)}% ${mode}\n${five ? clockAt(p.t, clock) : `${new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(p.t)} ${clockAt(p.t, clock)}`}`;

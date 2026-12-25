@@ -5,7 +5,7 @@ import { useClockFormat } from "@/lib/clockFormat";
 import { weeklyPaceMark } from "@/lib/coverage";
 import { useDisplayMode } from "@/lib/displayMode";
 import { canSwitchTo, isCompanyPlan, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
-import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, monthDay, shownPct } from "@/lib/words";
+import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, monthDay, refillTime, shownPct } from "@/lib/words";
 import { displayName, isApiAccount, maskEmail, type Account } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
@@ -76,7 +76,7 @@ function Limits({ account, now }: { account: Account; now: number }) {
   const mark = weeklyPaceMark(account.usage, now);
   const foot = (l: PlanLimit): string => {
     if (l.used === null) return "Claude sent no number for this one yet.";
-    const when = dayOrTime(l.resetsAt, clock, now);
+    const when = refillTime(l.resetsAt, clock, now);
     const wait = l.resetsAt ? Date.parse(l.resetsAt) - now : 0;
     if (l.kind === "fiveHour") {
       if (l.used === 0 && !when) return "Full. The 5 hours start when you use it.";

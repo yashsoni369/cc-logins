@@ -8,8 +8,9 @@ import { useEffect, useState } from "react";
 
 import { historySamples } from "@/lib/api";
 import { dayText, instantText, clockText, moneyText, type DisplayMode, type Face, type Limit } from "@/lib/notchFace";
+import { refillTime } from "@/lib/words";
 import { sampleHistory } from "@/lib/notchScenarios";
-import { accountBurn } from "@/lib/runway";
+import { accountBurn, averagePace } from "@/lib/runway";
 import type { ClockFormat } from "@/lib/time";
 import { stableKey, type Account, type Sample } from "@/types";
 
@@ -89,8 +90,9 @@ export function reachesAt(samples: readonly Sample[], face: Face, floor: number,
     }),
   );
   const { pctPerHour } = accountBurn(own, now);
-  if (pctPerHour === null || !(pctPerHour > 0)) return null;
-  return now + ((face.left - floor) / pctPerHour) * HOUR_MS;
+  const pace = pctPerHour ?? averagePace(100 - face.left, window?.resetsAt, windowLength(key), now);
+  if (pace === null || !(pace > 0)) return null;
+  return now + ((face.left - floor) / pace) * HOUR_MS;
 }
 
 /** "Until about 3:35 PM, then Personal": how long the account in use lasts, or that nobody knows. */
@@ -112,7 +114,7 @@ export function lastsText(options: {
   if (face.by.kind === "money") {
     if (face.by.money.source === "credits") {
       const plan = face.limits.find((l) => l.left !== null && l.left <= 0);
-      const refill = instantText(plan?.window?.resetsAt, clock, now);
+      const refill = refillTime(plan?.window?.resetsAt, clock, now);
       return `Your plan is empty${refill ? ` until ${refill}` : ""}. You are paying with credits now.`;
     }
     if (face.by.money.of === null) return "No limit set, so it never runs out.";
@@ -121,7 +123,7 @@ export function lastsText(options: {
   const left = face.left ?? 0;
   const { resetsAt } = face.by.limit.window ?? {};
   if (left <= 0) {
-    const refill = instantText(resetsAt, clock, now);
+    const refill = refillTime(resetsAt, clock, now);
     return `Empty${refill ? ` until ${refill}` : ""}.${byHand}`;
   }
   const at = reachesAt(samples, face, auto ? floor : 0, now);
@@ -225,7 +227,7 @@ function limitGlide(face: Face, samples: readonly Sample[], mode: DisplayMode, c
     const to = Math.min(emptyAt, end);
     ahead = [x(to), height(Math.max(0, left * (1 - (to - now) / Math.max(1, emptyAt - now))))];
   }
-  const when = instantText(window?.resetsAt, clock, now);
+  const when = refillTime(window?.resetsAt, clock, now);
   return {
     line,
     now: [x(now), height(left)],

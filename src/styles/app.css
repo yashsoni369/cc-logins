@@ -155,12 +155,12 @@ button.bl:hover { filter: brightness(1.12); }
 .wl { width: 52px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk .mt { flex: 1; height: 9px; border-radius: 9px; background: #ffffff42; overflow: hidden; }
 .mt i { display: block; height: 100%; background: #fff; border-radius: 9px; }
-.wk .wr { width: 128px; text-align: right; white-space: nowrap; }
+.wk .wr { width: 172px; text-align: right; white-space: nowrap; }
 
 .oh { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; min-height: 38px; }
 .grid.wide { grid-template-columns: minmax(0, 1fr); }
-.list { flex: 1; display: grid; gap: 8px; grid-auto-rows: minmax(72px, 1fr); }
-.list > .ac { max-height: 104px; }
+.list { flex: 1; display: grid; gap: 8px; grid-auto-rows: minmax(auto, 1fr); }
+.list > .ac { max-height: 112px; }
 .ac { position: relative; border-radius: 16px; background: var(--panel); overflow: hidden; display: flex; align-items: center; flex-wrap: wrap; min-height: 72px; isolation: isolate; }
 .ac > i { position: absolute; inset: 0 auto 0 0; background: var(--soft); background: color-mix(in oklab, var(--a) var(--tint), var(--panel)); z-index: -1; border-bottom: 4px solid var(--fg); transition: width 0.5s var(--ease); }
 .ac.off > i { opacity: 0.5; }
