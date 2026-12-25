@@ -5,6 +5,7 @@
  */
 
 import Avatar from "@/components/notch/Avatar";
+import WaterLoader from "@/components/WaterLoader";
 import { Arc, ringColour } from "@/components/notch/Rings";
 import type { NotchActions } from "@/components/notch/useNotchActions";
 import type { NotchData } from "@/components/notch/useNotchData";
@@ -103,6 +104,7 @@ export default function QuickLook({ data, actions, secondsLeft, now, onExpand, o
             : ["No account is in use", "Pick one to switch to.", "See all accounts", onExpand];
     return (
       <div className="nlook" role={data.state === "loading" ? "status" : undefined}>
+        {data.state === "loading" && <WaterLoader />}
         <b className="nhead">{title}</b>
         <p className="sub">{text}</p>
         {label && (

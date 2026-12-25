@@ -18,6 +18,7 @@ import { Drain } from "@/components/notch/QuickLook";
 import { useNotchActions, type NotchActions } from "@/components/notch/useNotchActions";
 import { secondsUntil, useNotchData, type NotchData } from "@/components/notch/useNotchData";
 import WeekPace from "@/components/notch/WeekPace";
+import WaterLoader from "@/components/WaterLoader";
 import { openMain, quitApp } from "@/lib/api";
 import { isMismatched, isSignedOut } from "@/lib/notchFace";
 import { useNow } from "@/lib/time";
@@ -273,6 +274,7 @@ export function QuotaView({
         </>
       ) : (
         <div className="nplain" role={data.state === "loading" ? "status" : undefined}>
+          {data.state === "loading" && <WaterLoader />}
           <p className="sub">{plain[data.state as keyof typeof plain].text}</p>
           {plain[data.state as keyof typeof plain].label && (
             <button type="button" className="nbtn p" onClick={plain[data.state as keyof typeof plain].act}>

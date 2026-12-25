@@ -1,5 +1,6 @@
 @import "./font.css";
 @import "./tokens.css";
+@import "./water.css";
 
 /* The main window. Colours and account hues come from tokens.css.
    Amber and red only ever mean trouble. */
@@ -43,7 +44,7 @@ code, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
 .win { height: 100%; display: flex; flex-direction: column; container: win / inline-size; background: var(--ground); }
 .sample { flex: none; padding: 6px 26px; font-size: 13px; background: var(--soft); color: var(--mute); text-align: center; }
 .nav { display: flex; align-items: center; gap: 4px; padding: 10px 22px; flex: none; }
-.tab { padding: 9px 13px; border-radius: 10px; display: flex; gap: 8px; align-items: center; color: var(--mute); font-weight: 560; white-space: nowrap; }
+.tab { padding: 9px 13px; border-radius: 10px; display: flex; gap: 8px; align-items: center; color: var(--mute); font-weight: 560; white-space: nowrap; transition: background 0.2s, color 0.2s; }
 .tab:hover { color: var(--ink); }
 .tab[aria-current] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px #0f1c2c1f; }
 .nav-auto { display: flex; align-items: center; gap: 10px; margin-left: 8px; }
@@ -80,12 +81,15 @@ a.btn { color: inherit; text-decoration: none; }
 .toggle[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .toggle.is-pending { opacity: 0.6; }
 .sw { width: 46px; height: 27px; border-radius: 99px; background: #8b91a0; background: color-mix(in oklab, var(--mute) 65%, var(--ground)); position: relative; flex: none; transition: background 0.2s; }
-.sw::after { content: ""; position: absolute; width: 21px; height: 21px; border-radius: 50%; background: #fff; left: 3px; top: 3px; transition: transform 0.22s var(--ease); box-shadow: 0 1px 3px #0004; }
+.sw::after { content: ""; position: absolute; width: 21px; height: 21px; border-radius: 50%; background: #fff; left: 3px; top: 3px; transition: transform 0.3s var(--ease), width 0.2s var(--ease); box-shadow: 0 1px 3px #0004; }
+/* Pressed, the knob stretches towards where it is going. */
+.toggle:active:not([aria-disabled="true"]) .sw::after { width: 26px; }
+.toggle:active:not([aria-disabled="true"]) .sw.on::after { transform: translateX(14px); }
 .sw.on { background: var(--on); }
 .sw.on::after { transform: translateX(19px); }
 
 .seg { display: inline-flex; background: var(--soft); border-radius: 11px; padding: 3px; flex-wrap: wrap; }
-.seg > [role="radio"] { padding: 7px 13px; border-radius: 8px; font-weight: 580; color: var(--mute); cursor: pointer; white-space: nowrap; }
+.seg > [role="radio"] { padding: 7px 13px; border-radius: 8px; font-weight: 580; color: var(--mute); cursor: pointer; white-space: nowrap; transition: background 0.2s, color 0.2s; }
 .seg > [role="radio"]:hover { color: var(--ink); }
 .seg > .on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px #0f1c2c26; }
 .seg[aria-disabled="true"] { opacity: 0.45; }
@@ -96,11 +100,8 @@ input:disabled { opacity: 0.6; }
 label.field, .field > label { font-weight: 650; }
 .field { display: grid; gap: 6px; }
 
-.dots i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); margin-right: 5px; animation: blink 1.2s infinite; }
-.dots i:nth-child(2) { animation-delay: 0.2s; }
-.dots i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes blink { 50% { opacity: 0.2; } }
-.loading-pane { flex: 1; display: grid; place-items: center; min-height: 160px; }
+.loading-pane { flex: 1; display: grid; place-content: center; justify-items: center; gap: 12px; min-height: 160px; animation: fade 0.3s 0.15s backwards; }
 .loading { color: var(--mute); animation: blink 1.6s infinite; }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -342,6 +343,23 @@ dialog.cmd { width: min(560px, 94%); margin: 70px auto auto; border-radius: 16px
 /* ── motion ────────────────────────────────────────────────────────────── */
 ::view-transition-group(*) { animation-duration: 0.52s; animation-timing-function: var(--ease); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.2s; }
+/* A page settles in, its bars fill and its graph runs up to now, where it gives one ripple. */
+.main > * { animation: settle 0.32s var(--ease) backwards; }
+.band { animation: reveal 0.6s var(--ease) backwards; }
+.ac > i, .mt i, .tank .f { animation: fill 0.7s var(--ease) backwards; }
+.ac:nth-child(2) > i { animation-delay: 0.05s; }
+.ac:nth-child(3) > i { animation-delay: 0.1s; }
+.ac:nth-child(n + 4) > i { animation-delay: 0.15s; }
+.gl svg, .ur svg { animation: reveal 0.7s var(--ease) backwards; }
+.gl .dot { animation: pop 0.35s 0.3s var(--ease) backwards; }
+.gl .dot::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid #fff; opacity: 0; animation: ripple 0.8s 0.5s ease-out; }
+.gl .now { animation: fade 0.3s 0.4s backwards; }
+.tank .f, .mt i { transition: width 0.5s var(--ease); }
+@keyframes settle { from { opacity: 0; transform: translateY(8px); } }
+@keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes fill { from { width: 0; } }
+@keyframes pop { from { transform: translate(-50%, -50%) scale(0); } }
+@keyframes ripple { from { opacity: 0.8; transform: scale(0.5); } to { opacity: 0; transform: scale(2.4); } }
 
 @container win (max-width: 940px) { .ac .sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; } }
 @container win (max-width: 780px) {

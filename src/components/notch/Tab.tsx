@@ -1,6 +1,7 @@
 /** The notch at rest, 58 px wide: the account in use as rings, the others as small meters. */
 
 import Rings from "@/components/notch/Rings";
+import WaterLoader from "@/components/WaterLoader";
 import { accountColour } from "@/lib/accountColour";
 import {
   accountFace,
@@ -61,9 +62,9 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
     return (
       <button type="button" className="ntab k1" aria-label={`CC Logins. ${words}. Open`} title={words} onClick={onExpand}>
         {state === "loading" && <span role="status" className="sr-only">Loading</span>}
-        <Rings face={NO_READING} mode={mode} />
-        <b>{state === "failed" ? "!" : DASH}</b>
-        <small>{state === "loading" ? "waiting" : state === "failed" ? "retry" : "none"}</small>
+        {state === "loading" ? <WaterLoader size={48} /> : <Rings face={NO_READING} mode={mode} />}
+        {state !== "loading" && <b>{state === "failed" ? "!" : DASH}</b>}
+        <small>{state === "loading" ? "loading" : state === "failed" ? "retry" : "none"}</small>
       </button>
     );
   }

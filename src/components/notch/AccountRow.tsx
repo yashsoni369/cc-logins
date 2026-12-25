@@ -39,7 +39,7 @@ interface RowState {
 function moneySub(face: Face): string | null {
   if (face.by?.kind !== "money") return null;
   const { of, amount, currency, source, prepaid, estimated } = face.by.money;
-  if (of === null) return source === "credits" ? "Credits spent, plan is empty" : `Spent so far${estimated ? ", estimated" : ", no limit set"}`;
+  if (of === null) return source === "credits" ? "Credits spent, plan is empty" : `Spent${estimated ? ", estimated" : ", no limit"}`;
   if (amount <= 0) return "No credit left";
   if (source === "credits") return `Credits left, plan is empty`;
   return `Left of ${moneyText(of, currency)}${prepaid ? " prepaid" : ""}`;

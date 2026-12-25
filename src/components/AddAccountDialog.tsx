@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 
 import Icon, { type IconName } from "./Icon";
 import Dialog from "./ui/Dialog";
+import WaterLoader from "./WaterLoader";
 
 /** What the dialog shows. `wait` is a sign-in going on in its own window. */
 export type AddStep = "pick" | "key" | "wait";
@@ -62,11 +63,9 @@ export default function AddAccountDialog(props: AddAccountDialogProps) {
         {step === "wait" ? (
           <>
             <p>Finish signing in in the window that just opened. This closes by itself when you're done.</p>
-            <p className="dots" role="status" aria-label="Waiting for the sign-in">
-              <i />
-              <i />
-              <i />
-            </p>
+            <div role="status" aria-label="Waiting for the sign-in">
+              <WaterLoader />
+            </div>
             <p className="s m">Changed your mind? Close that window. Nothing is added and nothing is lost.</p>
             <div className="row">
               <button type="button" className="btn" onClick={onClose}>

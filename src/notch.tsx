@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import NotchPanel from "./components/notch/NotchPanel";
 import "./styles/font.css";
 import "./styles/notch.css";
+import "./styles/water.css";
 
 const container = document.getElementById("root");
 if (!container) {

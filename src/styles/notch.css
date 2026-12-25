@@ -820,7 +820,14 @@ b.bad {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.27);
-  transition: transform 0.22s var(--ease);
+  transition: transform 0.3s var(--ease), width 0.2s var(--ease);
+}
+/* Pressed, the knob stretches towards where it is going. */
+.nsw:active:not(:disabled)::after {
+  width: 26px;
+}
+.nsw[aria-checked="true"]:active:not(:disabled)::after {
+  transform: translateX(14px);
 }
 .nsw[aria-checked="true"] {
   background: #18794e;
@@ -889,28 +896,64 @@ b.bad {
 /* ─────────── motion ─────────── */
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Opens from the exact place and size of the one before it. */
-  .notch:not([data-mode="collapsed"]):not(.is-waiting) {
-    animation: notch-open 0.26s var(--ease);
+  /* The outline swells and draws back in water.ts; what is inside floats up after it. */
+  .notch:not(.is-waiting) .ntab {
+    animation: nfade 0.2s;
   }
-  .notch:not(.is-waiting) .ntab,
-  .notch:not(.is-waiting) .nlook,
-  .notch:not(.is-waiting) .nfull {
-    animation: notch-in 0.26s var(--ease);
+  .notch:not(.is-waiting) .nlook > *,
+  .notch:not(.is-waiting) .npanel > *,
+  .notch:not(.is-waiting) .nacc {
+    animation: nfloat 0.36s calc(var(--n, 0) * 35ms) var(--ease) backwards;
   }
-  @keyframes notch-open {
-    from {
-      clip-path: inset(var(--from-top, 0px) 0 var(--from-bottom, 0px) var(--from-left, 0px) round 22px 0 0 22px);
-    }
-    to {
-      clip-path: inset(0 0 0 0 round 22px 0 0 22px);
-    }
+  .nlook > :nth-child(2), .npanel > :nth-child(2), .nacc:nth-child(1) { --n: 1; }
+  .nlook > :nth-child(3), .npanel > :nth-child(3), .nacc:nth-child(2) { --n: 2; }
+  .nlook > :nth-child(4), .npanel > :nth-child(4), .nacc:nth-child(3) { --n: 3; }
+  .nlook > :nth-child(n + 5), .npanel > :nth-child(n + 5), .nacc:nth-child(n + 4) { --n: 4; }
+  /* Rings and bars fill, the graph runs up to now, and now gives one ripple. */
+  .notch:not(.is-waiting) .nlook .narc {
+    animation: npour 0.7s 0.1s var(--ease) backwards;
   }
-  @keyframes notch-in {
-    from {
-      opacity: 0.3;
-      transform: translateX(14px);
-    }
+  .nfill {
+    animation: nfill 0.7s 0.1s var(--ease) backwards;
+  }
+  .nchart svg {
+    animation: nreveal 0.7s 0.1s var(--ease) backwards;
+  }
+  .ndot::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    opacity: 0;
+    animation: nripple 0.8s 0.5s ease-out;
+  }
+  /* The rings answer the pointer before the widget opens. */
+  .ntab > svg {
+    transition: transform 0.25s var(--ease);
+  }
+  .ntab:hover > svg {
+    transform: scale(1.06);
+  }
+  @keyframes nfade {
+    from { opacity: 0; }
+  }
+  @keyframes nfloat {
+    from { opacity: 0; transform: translate(12px, 6px); }
+  }
+  @keyframes npour {
+    from { stroke-dasharray: 0 100; }
+  }
+  @keyframes nfill {
+    from { width: 0; }
+  }
+  @keyframes nreveal {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0); }
+  }
+  @keyframes nripple {
+    from { opacity: 0.8; transform: scale(0.5); }
+    to { opacity: 0; transform: scale(2.4); }
   }
   .narc {
     transition: stroke-dasharray 0.5s var(--ease);

@@ -13,8 +13,9 @@
  *
  * Growing is done in two steps so no frame is blank or cut off. The new size is
  * laid out unseen and measured while the old one stays on screen; once the
- * window has its new size the content is swapped and opens from where the old
- * one was. The window itself never animates.
+ * window has its new size the content is swapped and swells out from where the
+ * old one was (`water.ts`). Folding is the reverse: the old size draws back
+ * first, then the window follows. The window itself never animates.
  *
  * What it deliberately does not do: poll (the backend's poller pushes
  * snapshots), check for updates or send notifications (the main window owns
@@ -52,6 +53,7 @@ import {
   openMain,
 } from "@/lib/api";
 import { NOTCH_WIDTH, useNotchMaxHeight } from "@/lib/notchLayout";
+import { canFlow, drain, pour, type Outline } from "@/lib/water";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import { useSettings } from "@/lib/useSettings";
@@ -169,6 +171,9 @@ export default function NotchPanel() {
   // Set when the user folded the notch with the pointer still on it: no new peek until it leaves.
   const noPeekUntilLeaveRef = useRef(false);
   const sizeCalls = useRef(0);
+  // While the notch draws back in, the window keeps the size it had.
+  const foldingRef = useRef(false);
+  const pourFrom = useRef<Outline | null>(null);
   const peekTimer = useRef<Timer | null>(null);
   const collapseTimer = useRef<Timer | null>(null);
 
@@ -433,7 +438,7 @@ export default function NotchPanel() {
         setStatus(next);
         setOffset(next.offset);
         // A reply to our own resize is not news; anything else is.
-        if (sizeCalls.current === 0 && next.mode !== modeRef.current) setMode(next.mode);
+        if (sizeCalls.current === 0 && !foldingRef.current && next.mode !== modeRef.current) setMode(next.mode);
       }),
     );
     // macOS only: a window of an inactive app gets no hover events of its own.
@@ -485,9 +490,16 @@ export default function NotchPanel() {
 
   // ── size ──
 
+  // Growing waits for the window. Folding draws back first, and the window follows.
+  const growing = NOTCH_WIDTH[mode] > NOTCH_WIDTH[shown];
+  const folding = NOTCH_WIDTH[mode] < NOTCH_WIDTH[shown] && shape === "curved" && canFlow();
+  const visible = growing || folding ? shown : mode;
+  const place = offset ?? 0.5;
+  foldingRef.current = folding;
+
   const reportSize = useCallback(
     ({ height }: { width: number; height: number }) => {
-      if (holdLayoutRef.current || menuHoldRef.current) {
+      if (holdLayoutRef.current || menuHoldRef.current || foldingRef.current) {
         pendingHeightRef.current = height;
         return;
       }
@@ -502,14 +514,24 @@ export default function NotchPanel() {
     minHeight: NOTCH_MIN_HEIGHT,
   });
 
-  // Shrinking shows the small size at once and lets the window follow. Growing waits for the window.
-  const growing = NOTCH_WIDTH[mode] > NOTCH_WIDTH[shown];
-  const visible = growing ? shown : mode;
-  const place = offset ?? 0.5;
+  useLayoutEffect(() => {
+    const big = shownRef.current;
+    const small = rootRef.current;
+    if (!folding || !big || !small) return;
+    const top = Math.max(0, big.offsetHeight - small.offsetHeight) * place;
+    const flow = drain(big, { top, bottom: top + small.offsetHeight, width: small.offsetWidth }, () => flushSync(() => setShown(mode)));
+    // Opened again before it was closed: the same movement, backwards.
+    return () => (modeRef.current === shown ? flow.undo() : flow.stop());
+  }, [folding, mode, shown, place]);
+
+  // The size put off while it was drawing back.
+  useLayoutEffect(() => {
+    if (!folding) flushLayout();
+  }, [folding, flushLayout]);
 
   useLayoutEffect(() => {
     if (!growing) {
-      if (shown !== mode) setShown(mode);
+      if (shown !== mode && !folding) setShown(mode);
       return;
     }
     const swap = () => {
@@ -518,10 +540,8 @@ export default function NotchPanel() {
       const height = node?.offsetHeight ?? 0;
       if (node && before) {
         // The new size opens from exactly where the old one stood.
-        const extra = Math.max(0, height - before.height);
-        node.style.setProperty("--from-top", `${extra * place}px`);
-        node.style.setProperty("--from-bottom", `${extra * (1 - place)}px`);
-        node.style.setProperty("--from-left", `${Math.max(0, NOTCH_WIDTH[mode] - before.width)}px`);
+        const top = Math.max(0, height - before.height) * place;
+        pourFrom.current = { top, bottom: top + before.height, width: before.width };
       }
       setShown(mode);
     };
@@ -545,7 +565,13 @@ export default function NotchPanel() {
       window.removeEventListener("resize", onResize);
       clearTimeout(late);
     };
-  }, [growing, mode, shown, place]);
+  }, [growing, folding, mode, shown, place]);
+
+  useLayoutEffect(() => {
+    const from = pourFrom.current;
+    pourFrom.current = null;
+    if (from && rootRef.current && shape === "curved" && canFlow()) pour(rootRef.current, from);
+  }, [shown, shape]);
 
   /** The backend has ended the drag and saved the position: let the held layout through. */
   const settleLayout = useCallback(() => {
@@ -671,7 +697,7 @@ export default function NotchPanel() {
       {/* The spacers keep the notch at its own height on screen while the window is still the other size. */}
       <div className="ndock" style={maxStyle}>
         <span style={{ flexGrow: place }} />
-        {(growing ? [shown, mode] : [mode]).map((size) => (
+        {(growing || folding ? [shown, mode] : [mode]).map((size) => (
           <div
             key={size}
             className={`notch${dragging ? " is-dragging" : ""}${size !== visible ? " is-waiting" : ""}`}

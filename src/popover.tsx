@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import PopoverPanel from "./components/PopoverPanel";
 import "./styles/font.css";
 import "./styles/notch.css";
+import "./styles/water.css";
 
 const container = document.getElementById("root");
 if (!container) {

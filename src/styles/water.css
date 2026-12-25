@@ -1,0 +1,9 @@
+/* The loader, shared by every window. Still, it is a half-full glass. */
+.water { display: block; flex: none; overflow: visible; }
+@media (prefers-reduced-motion: no-preference) {
+  .water-level { animation: water-level 2.6s ease-in-out infinite alternate; }
+  .water-wave { animation: water-wave 1.5s linear infinite; }
+  .water-wave.is-back { animation-duration: 2.3s; animation-direction: reverse; }
+}
+@keyframes water-level { from { transform: translateY(12px); } to { transform: translateY(-9px); } }
+@keyframes water-wave { to { transform: translateX(44px); } }
