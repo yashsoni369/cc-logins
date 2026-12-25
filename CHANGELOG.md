@@ -11,78 +11,66 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+A redesign for people who aren't developers, and sign-ins that last.
+
 ### Added
 
-- **API-key accounts in dollars.** An account added with a Console key (`sk-ant-usr-…`, or a
-  classic `sk-ant-api-…` API key) now shows spend instead of empty 5-hour and weekly cards: this month (with its reset), today, the last 7 days, daily
-  bars, and the top models. Figures are exact from your organisation's cost report when you add
-  an Admin key to the account, and otherwise estimated from Claude Code's logs on this machine.
-  You can set a monthly limit and enter your credit balance; spend is taken off it from then on.
-- Auto-switch treats an API-key account as a fallback. It moves there only when every subscription
-  is known to be at its limit, never on an unknown reading. It moves back as soon as a subscription
-  has quota again, and stops using the account once a limit you set is reached.
-- **The notch**: a dock on the right edge of the primary screen, now the primary surface. Collapsed
-  it is a column of usage rings (up to five accounts as five rings; with more, four rings and "+N",
-  so it never grows past five rows; accounts held out of rotation are dropped first, then the
-  active and high-usage ones are kept); resting the pointer on it opens a
-  read-only peek, and a click expands it to what the tray popover shows. Esc, the collapse button
-  or clicking elsewhere fold it back; it never hides itself. While an automatic switch is armed the
-  peek opens by itself with the countdown, **Switch now** (which switches) and **Hold 1h**.
-- A **drag grip** along the bottom of the notch moves it up and down the right edge, by pointer or
-  keyboard; the position is saved once per move.
-- A **notch menu** (right-click, or the **⋯** button): Open CC Logins, Settings, Hide notch, Quit.
-- **Settings → Display → Show the notch**, with a note when it can't be shown.
-- **Quit CC Logins** in Settings → About and in the command palette.
-- **Settings → Privacy & data → Skip Claude Code's "session belongs to another account" prompt**, on by
-  default. Since Claude Code 2.1.333 a running session stops with that prompt when a switch changes the
-  login. With this on, the app adds `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's
-  `settings.json` (`~/.claude`, or `CLAUDE_CONFIG_DIR`) and sets it on the `claude` commands it starts, so
-  running sessions carry on. It needs Claude Code 2.1.337 or later, and says so when yours is older (or
-  that it can't tell). The file is edited in place, never written out again: every other byte stays,
-  including key order, line endings, indent, number spellings and duplicate entries. A value you set
-  yourself (even `"0"`) is never changed; a file that isn't valid JSON, or has a shape the app doesn't edit
-  (an `env` that isn't an object, a repeated key), is left alone and reported. Turning it off removes only
-  what the app added, found through a record it keeps (`account-dialog.json`), in every file the record
-  names, and says so, with a **Retry**, if that couldn't finish. Continuing a session under another
-  account shares its conversation history with that account. The settings file gains one more additive
-  field, `skipAccountDialog` (default `true`, including for an existing install).
+- **A widget on the right edge of the screen.** A small tab with rings for the account in use: the
+  5-hour limit, the week, and Fable if your plan has it. Rest the pointer on it for a quick look, or
+  click it for every account with a **Switch** button. Drag it up or down. Right-click it to open the
+  app, open Settings, use the icon near the clock instead, or quit.
+- **Sign-ins that last.** The sign-in handling now follows
+  [claude-swap](https://github.com/realiti4/claude-swap) 1.8, rewritten in Rust. Sign-ins are renewed
+  before they run out. A renewed sign-in is saved first, and kept aside if its account can't take it
+  yet, so it can't be lost. An older sign-in never replaces a newer one.
+- **Sign-in reminders.** A week before a sign-in ends and on its last day, with a button to renew it.
+- **API-key accounts in dollars.** An account added with a Console key (`sk-ant-usr-…` or a classic
+  `sk-ant-api-…` key) shows what it spent this month, today and in the last 7 days, and on which models.
+  The figures are exact if you add an Admin key, and otherwise estimated from Claude Code's logs on this
+  computer. You can set a monthly limit and enter your credit balance.
+- **Token accounts show what's left.** The usage endpoint refuses accounts added with
+  `claude setup-token`, so for those accounts each check sends a one-word message to the smallest Claude
+  model and reads the limits from the reply. It uses a tiny part of the account's allowance. Accounts you
+  signed in to normally are never checked this way. See the README for all the calls the app makes.
+- **Keep open chats going after a switch** (Settings → This computer, on by default). Since Claude Code
+  2.1.333 an open chat stops to ask when the account changes. With this on, the app adds
+  `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"` to Claude Code's `settings.json`. Nothing else in the file
+  changes, a value you set yourself is left alone, and turning it off removes only what the app added. It
+  needs Claude Code 2.1.337 or later. The chat's history is then shared with the account you move to.
+- **I mostly use Fable** (Settings → Auto-switch): an account also counts as low when its Fable limit is.
+- **Water-like motion**: the widget swells out of the screen edge and settles, and loaders, bars and
+  graphs move the same way. Nothing moves when your computer is set to reduce motion.
+- **Quit CC Logins** in Settings → About and in Search.
 
 ### Changed
 
-- The tray icon is hidden while the notch is on, and only then: when the notch is off, unsupported
-  (Linux on a Wayland session) or not confirmed on screen with its page ready, the tray icon and
-  popover work as before. The app re-checks every 30 seconds and restores the tray after two failed checks in a row.
-- On macOS, while the notch is showing, the Dock icon is shown only while the main window is open.
-- On Linux the notch is an opaque rectangle instead of a curved, transparent window.
-- The settings file gains two additive fields, `notchEnabled` (default `true`, including for an
-  existing install) and `notchOffset`. Saving the notch's position does not cancel an armed
-  auto-switch.
-- Settings: the open-at-login description no longer mentions the tray.
-- The notch: a notch shown again after a long hide keeps the tray icon until its page reports in
-  again; a page reload while it is up gets its five seconds at once; the macOS grip zone follows the
-  drawn grip of a short notch (one ring, or the first-run "+"), which now reports its real height; the
-  menu's end is matched to the menu it belongs to (an additive `x-notch-menu-request` header and a
-  `notch://menu-closed` payload of the request's number, `null` as before when none was sent); numbers
-  of held-out accounts keep 4.5:1 contrast in the danger and caution colours; a list of rings that
-  scrolls on a short screen shows a fade at the edge it continues past, with "+N" kept whole; About's
-  buttons are as wide as their label; the palette hides *Refresh usage now* and the auto-switch hold
-  and off actions while there is no account.
+- **Home, Usage and Settings are redrawn** in plain words. Every limit shows what is left and the exact
+  time it resets.
+- **Auto-switch is set by percent used**: "Switch at 90%", on a bar that fills as you use the account.
+  Your earlier setting is kept.
+- **An API-key account is a last resort for auto-switch.** It moves there only when every subscription
+  is known to be at its limit, and back as soon as one resets.
+- **The icon near the clock is drawn as rings** instead of a number. It is hidden while the widget is
+  showing and comes back by itself if the widget can't be shown, for example on Linux with Wayland.
+  The number is in its hover text.
+- When Claude refuses a check, the last numbers stay on screen with their age. They are never used to
+  decide a switch once they are too old.
+- On macOS, while the widget is showing, the Dock icon is shown only while the main window is open.
+- Libraries are up to date, with the Rust and JavaScript halves of each Tauri plugin matched.
 
 ### Fixed
 
-- An active API-key account no longer reads as "usage unknown". Before, after a few polls,
-  auto-switch would move away from it, and the coverage headline was marked stale.
-  Console keys are still stored and used exactly as before; accounts already added with one are
-  recognised on the next launch.
-- The spend estimate updates on every poll instead of every 30 minutes. It counts each reply at
-  its final size (it was missing part of the output), and keeps counting while cc-logins is
-  closed, as long as the same account is still the one in use.
+- A usage check that began before a switch no longer shows the old account's numbers on the new one.
+- A slow renewal of one account no longer holds up the window.
+- An API-key account in use no longer reads as unknown, so auto-switch doesn't move away from it.
+- A switch keeps the order of everything in Claude Code's `~/.claude.json`.
 
 ### Notes
 
-- Rolling back to 0.3.0 is safe: 0.3.0 ignores the two new fields and drops them the next time it
-  saves its settings, and the tray icon is the surface again.
-- `"notchEnabled": false` in `settings.json` turns the notch off if the app can't be used to do it.
+- **On disk**: the account folder keeps its layout and gains hidden `.unclaimed-*` files for sign-ins kept
+  aside, plus files for API-key spend. `settings.json` gains `notchEnabled`, `notchOffset`,
+  `skipAccountDialog` and `countFable`. `account-dialog.json` is new.
+- `"notchEnabled": false` in `settings.json` turns the widget off if the app can't be used to do it.
 
 ## [0.3.0] - 2026-10-09
 

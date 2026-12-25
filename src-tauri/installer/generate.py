@@ -120,12 +120,12 @@ def sidebar():
         d.text(((164 - w) / 2, y), text, font=f, fill=fill)
 
     centred(168, "CC Logins", font("segoeuib.ttf", 19), CLOUD)
-    centred(194, "Quota visibility and", font("segoeui.ttf", 10), MUTED)
-    centred(208, "account switching", font("segoeui.ttf", 10), MUTED)
+    centred(194, "See what's left on every", font("segoeui.ttf", 10), MUTED)
+    centred(208, "Claude account,", font("segoeui.ttf", 10), MUTED)
+    centred(222, "and switch in time", font("segoeui.ttf", 10), MUTED)
 
     # A steel rule echoing the inner arc, well clear of the NSIS button row.
-    d.line([(46, 232), (118, 232)], fill=STEEL, width=1)
-    centred(244, "for Claude Code", font("segoeui.ttf", 10), STEEL)
+    d.line([(46, 248), (118, 248)], fill=STEEL, width=1)
     save_bmp(img, "sidebar.bmp")
 
 
@@ -141,7 +141,7 @@ def dmg():
     mark = draw_mark(44)
     img.paste(mark, (24, 22), mark)
     d.text((78, 28), "CC Logins", font=font("segoeuib.ttf", 21), fill=CLOUD)
-    d.text((80, 55), "Quota visibility and account switching for Claude Code",
+    d.text((80, 55), "See what's left on every Claude account, and switch in time",
            font=font("segoeui.ttf", 11), fill=MUTED)
 
     # Arrow between the two icons, at their shared centre height.

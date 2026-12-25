@@ -2,7 +2,7 @@
   "name": "cc-logins",
   "private": true,
   "version": "0.3.0",
-  "description": "Quota visibility and account switching for Claude Code",
+  "description": "See what's left on every Claude account, and switch in time",
   "type": "module",
   "packageManager": "pnpm@10.14.0",
   "author": "Yash Soni",
@@ -19,7 +19,7 @@
     "claude",
     "claude-code",
     "account-switcher",
-    "quota",
+    "usage",
     "tauri",
     "tray",
     "desktop"
