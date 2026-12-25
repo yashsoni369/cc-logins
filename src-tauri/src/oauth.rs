@@ -2156,7 +2156,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_usage_missing_utilization_skips_only_spend() {
+    fn extra_usage_missing_utilization_is_worked_out_from_the_money() {
         let data = json!({
             "extra_usage": {
                 "is_enabled": true,
@@ -2164,8 +2164,10 @@ mod tests {
                 "monthly_limit": 5000
             }
         });
-        let result = normalize_usage_response(&data).unwrap();
-        assert!(result.is_none());
+        let result = normalize_usage_response(&data).unwrap().unwrap();
+        // $1 of a $50 limit.
+        assert_eq!(result.spend.unwrap().pct, 2.0);
+        assert!(result.open_spend.is_none());
     }
 
     // -- headroom math (requirement 7) ---------------------------------------
