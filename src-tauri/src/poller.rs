@@ -431,6 +431,15 @@ fn hysteresis_ok(account: &Account, state: &LegacyDaemonState, config: &PollerCo
     matches!(account.headroom(), Some(h) if (100.0 - h) <= floor)
 }
 
+/// cswap's landing rule: move to an account below the switch line or, when
+/// there is none, to one with clearly more left than the active account.
+fn worth_moving_to(account: &Account, active_headroom: Option<f64>, config: &PollerConfig) -> bool {
+    let (Some(active), Some(left)) = (active_headroom, account.headroom()) else {
+        return true;
+    };
+    active <= 0.0 || 100.0 - left < config.threshold || left - active >= config.hysteresis_pct
+}
+
 /// `(pct, resets_at)` for every window that limits `account`, for the
 /// exhaustion/recovery math below: the same windows as
 /// [`crate::model::Account::binding_windows`].
@@ -582,6 +591,7 @@ pub fn decide(
     let candidates: Vec<Account> = all_accounts
         .iter()
         .filter(|a| hysteresis_ok(a, state, config))
+        .filter(|a| a.active || worth_moving_to(a, active_headroom, config))
         .cloned()
         .collect();
 
@@ -810,7 +820,7 @@ impl PollerLoopState {
         // An API account is never "unknown": it has no quota to measure.
         let active_known = snapshot
             .active_account()
-            .is_some_and(|a| a.is_pay_as_you_go() || a.headroom().is_some());
+            .is_some_and(|a| a.is_pay_as_you_go() || a.has_no_limit() || a.headroom().is_some());
         self.daemon.unhealthy_ticks =
             next_unhealthy_ticks(self.daemon.unhealthy_ticks, active_known);
 

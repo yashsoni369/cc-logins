@@ -108,6 +108,14 @@ export function headline(input: HeadlineInput): Headline {
     };
   }
 
+  if (signIn.kind === "mismatch") {
+    return {
+      title: "Claude Code is signed in as someone else",
+      text: `It should be on ${name}, but its sign-in belongs to a different account. Switch to the account you want and it is put right.`,
+      actions: next ? [ADD, { do: "switch", account: next.number, label: `Switch to ${displayName(next)}`, main: true }] : [ADD],
+    };
+  }
+
   const first = segments[0];
   if (first && first.account === null) {
     const until = first.to < horizon ? clockAt(first.to, clock) : null;

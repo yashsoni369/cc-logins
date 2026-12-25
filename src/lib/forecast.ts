@@ -1,7 +1,7 @@
 /** Who carries the next hours, from readings, refill times and pace. Pure: `now` is passed in.
  * One person works at one pace, so it moves with them. Thin data gives `sure: false`, never a time. */
 
-import { counts, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
+import { counts, isFable, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
 import { isApiAccount, isOutOfCredit, type Account, type Sample, type Settings } from "@/types";
 
 const HOUR = 3_600_000;
@@ -105,6 +105,13 @@ function measurePace(active: Account, others: Account[], samplesOf: ForecastInpu
   return { fiveHour, week, fable: rate(fableOf), money: slope(own, (s) => s.bindingPct, now) };
 }
 
+/** Other models' limits have no measured pace. */
+function paceOf(limit: PlanLimit, pace: Pace): number | null {
+  if (limit.kind === "fiveHour") return pace.fiveHour;
+  if (limit.kind === "week") return pace.week;
+  return isFable(limit) ? pace.fable : null;
+}
+
 interface SimLimit {
   used: number;
   resetAt: number | null;
@@ -156,7 +163,7 @@ function toSim(account: Account, pace: Pace, countFable: boolean, now: number): 
   }
   const limits = read.map((l): SimLimit => {
     const span = l.kind === "fiveHour" ? FIVE_HOURS : 7 * 24 * HOUR;
-    const rate = l.kind === "fiveHour" ? pace.fiveHour : l.kind === "week" ? pace.week : pace.fable;
+    const rate = paceOf(l, pace);
     const at = resetMs(l.resetsAt);
     // A refill that has passed but was not read yet: it is full again.
     return at !== null && at <= now ? { used: 0, resetAt: null, span, rate } : { used: l.used, resetAt: at, span, rate };
@@ -213,13 +220,15 @@ export function forecast({ accounts, samplesOf, now, hours, auto, autoFrom = now
   const weekReset = (s: Sim) => s.limits.find((l) => l.span > FIVE_HOURS)?.resetAt ?? Number.POSITIVE_INFINITY;
   let lastFrom: number | null = null;
 
-  /** The same choice the switcher makes: see `pick_target` in switcher.rs. */
+  /** The same choice the switcher makes: `pick_target` in switcher.rs, `worth_moving_to` in poller.rs. */
   const pickNext = (current: Sim): Sim | null => {
     // Dollars with no limit are never spent without asking, so they have no `limits` and are skipped.
     const plans = sims.filter((s) => s !== current && s.usable && s.known && !s.api && s.limits.length > 0 && !full(s));
     const allowed = plans.filter((s) => s.number !== lastFrom || worst(s) <= threshold - settings.hysteresisPct);
-    // Moving only helps when the next one is below the line, or this one is empty.
-    const useful = allowed.filter((s) => worst(s) < threshold || full(current) || current.api);
+    // Moving only helps when the next one is below the line or has clearly more left, or this one is empty.
+    const useful = allowed.filter(
+      (s) => worst(s) < threshold || worst(current) - worst(s) >= settings.hysteresisPct || full(current) || current.api,
+    );
     if (useful.length > 0) {
       if (strategy === "next-available") return useful[0] ?? null;
       return [...useful].sort((a, b) =>
@@ -306,6 +315,6 @@ export function runsOutAt(accounts: Account[], limit: PlanLimit & { used: number
   const active = accounts.find((a) => a.active);
   if (!active) return null;
   const pace = measurePace(active, accounts.filter((a) => a !== active), samplesOf, now);
-  const rate = limit.kind === "fiveHour" ? pace.fiveHour : limit.kind === "week" ? pace.week : pace.fable;
+  const rate = paceOf(limit, pace);
   return rate !== null && rate > 0 ? now + ((100 - limit.used) / rate) * HOUR : null;
 }

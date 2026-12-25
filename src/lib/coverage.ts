@@ -1,7 +1,7 @@
 /**
  * Forward-looking readouts for Home, Settings and the popover: which account
  * auto-switch would pick next, when the account in use is projected to hit a
- * limit, and the per-account lanes of the coverage timeline.
+ * limit, and where the week should be by now.
  *
  * Everything here is a *prediction* and every caller labels it as one. The
  * backend's daemon phase stays the authority on what auto-switch is actually
@@ -132,132 +132,6 @@ export function projectLimit(account: Account, samples: Sample[], now: number, a
   if (pctPerHour === null || !(pctPerHour > 0)) return unknown;
   const at = now + ((atPct - util) / pctPerHour) * 3_600_000;
   return { at, resetsAt, beforeReset: resetsAt === null || at < resetsAt };
-}
-
-export type LaneState = "free" | "inUse" | "limited";
-
-export interface LaneSegment {
-  state: LaneState;
-  /** Hours from now. */
-  from: number;
-  to: number;
-}
-
-export interface Lane {
-  account: Account;
-  segments: LaneSegment[];
-  /** Hours from now of the limiting window's reset, when inside the horizon. */
-  reset: number | null;
-  /** Hours from now of the projected limit, for the account in use. */
-  limit: number | null;
-  /** Held out, needing sign-in, or mismatched — drawn but dimmed. */
-  unavailable: boolean;
-  /** Usage unknown — drawn as unknown, never as free. */
-  unknown: boolean;
-  /** A Console API key: billed per request, so there is no quota to draw. */
-  payg?: boolean;
-}
-
-export interface Handoff {
-  from: number;
-  to: number;
-  /** Hours from now. */
-  at: number;
-}
-
-export interface CoveragePlan {
-  lanes: Lane[];
-  handoff: Handoff | null;
-}
-
-const UNAVAILABLE = new Set(["disabled", "reloginrequired", "foreigncredential"]);
-
-/**
- * The next `horizonHours` for every account, as simple segments.
- *
- * Deliberately modest: only the account in use is projected, from its own
- * burn. Every other account is drawn as it stands now until its reset,
- * because there is no honest way to predict usage nobody is generating yet.
- * A handoff is drawn only when auto-switch is on, to the account
- * `predictTarget` names — the rule the daemon itself applies.
- */
-export function coveragePlan(options: {
-  accounts: Account[];
-  activeSamples: Sample[];
-  now: number;
-  horizonHours: number;
-  autoSwitch: boolean;
-  threshold: number;
-  strategy: Strategy;
-}): CoveragePlan {
-  const { accounts, activeSamples, now, horizonHours, autoSwitch, threshold, strategy } = options;
-  const toHours = (ms: number) => (ms - now) / 3_600_000;
-  const clamp = (h: number) => Math.max(0, Math.min(horizonHours, h));
-  const active = accounts.find((a) => a.active) ?? null;
-  const limitAt = active ? projectLimit(active, activeSamples, now, 100) : null;
-  const switchAt = active && autoSwitch ? projectLimit(active, activeSamples, now, threshold) : null;
-  const target = active && autoSwitch ? predictTarget(accounts, strategy, now) : null;
-
-  let handoff: Handoff | null = null;
-  if (active && target && switchAt?.at != null && switchAt.beforeReset && toHours(switchAt.at) <= horizonHours) {
-    handoff = { from: active.number, to: target.number, at: clamp(toHours(switchAt.at)) };
-  }
-
-  const lanes = accounts.map((account): Lane => {
-    // In use, or about to be: drawn as such. Otherwise an empty track, since
-    // there is no limit to run into, only money to spend.
-    if (isApiAccount(account)) {
-      const segments: LaneSegment[] = account.active
-        ? [{ state: "inUse", from: 0, to: horizonHours }]
-        : handoff?.to === account.number
-          ? [{ state: "inUse", from: handoff.at, to: horizonHours }]
-          : [];
-      return {
-        account,
-        segments,
-        reset: null,
-        limit: null,
-        unavailable: account.usageStatus === "disabled",
-        unknown: false,
-        payg: true,
-      };
-    }
-    const unavailable = UNAVAILABLE.has(account.usageStatus);
-    const util = bindingUtilisation(account.usage);
-    const resetIso = bindingWindow(account.usage)?.resetsAt;
-    const resetMs = resetIso ? Date.parse(resetIso) : Number.NaN;
-    const resetH = Number.isFinite(resetMs) ? toHours(resetMs) : null;
-    const reset = resetH !== null && resetH > 0 && resetH <= horizonHours ? resetH : null;
-    if (util === null) return { account, segments: [], reset, limit: null, unavailable, unknown: true };
-
-    const segments: LaneSegment[] = [];
-    const atLimitNow = util >= 100;
-    let limit: number | null = null;
-
-    if (atLimitNow) {
-      segments.push({ state: "limited", from: 0, to: reset ?? horizonHours });
-      if (reset !== null) segments.push({ state: "free", from: reset, to: horizonHours });
-    } else if (account.active) {
-      const limitH = limitAt?.at != null && limitAt.beforeReset ? clamp(toHours(limitAt.at)) : null;
-      if (handoff) {
-        segments.push({ state: "inUse", from: 0, to: handoff.at }, { state: "free", from: handoff.at, to: horizonHours });
-      } else if (limitH !== null) {
-        limit = limitH;
-        segments.push({ state: "inUse", from: 0, to: limitH }, { state: "limited", from: limitH, to: reset ?? horizonHours });
-        if (reset !== null && reset > limitH) segments.push({ state: "free", from: reset, to: horizonHours });
-      } else {
-        segments.push({ state: "inUse", from: 0, to: horizonHours });
-      }
-    } else if (handoff?.to === account.number) {
-      segments.push({ state: "free", from: 0, to: handoff.at }, { state: "inUse", from: handoff.at, to: horizonHours });
-    } else {
-      segments.push({ state: "free", from: 0, to: horizonHours });
-    }
-
-    return { account, segments: segments.filter((s) => s.to > s.from), reset, limit, unavailable, unknown: false };
-  });
-
-  return { lanes, handoff };
 }
 
 /**

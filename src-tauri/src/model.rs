@@ -417,6 +417,15 @@ impl Account {
             )
     }
 
+    /// Billed in dollars with no limit set: nothing to run out of, which is not
+    /// the same as an unknown reading.
+    pub fn has_no_limit(&self) -> bool {
+        self.headroom().is_none()
+            && self.usage.as_ref().is_some_and(|usage| {
+                usage.open_spend.is_some() && usage.unread.as_ref().is_none_or(Vec::is_empty)
+            })
+    }
+
     /// A Console API key, billed per request rather than against quota.
     pub fn is_pay_as_you_go(&self) -> bool {
         self.kind == AccountKind::ApiKey

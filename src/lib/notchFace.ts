@@ -77,7 +77,7 @@ export function accountLimits(account: Account): Limit[] {
 
 /** The limit that stops the account first. Fable counts only when asked. */
 export function mainLimit(limits: readonly Limit[], countFable: boolean): Limit | null {
-  const counted = limits.filter((l) => l.key !== "scoped" || (countFable && isFable(l.label)));
+  const counted = limits.filter((l) => l.key !== "scoped" || countFable || !isFable(l.label));
   const known = (counted.length ? counted : limits).filter((l) => l.left !== null);
   return known.reduce<Limit | null>((low, l) => (low === null || (l.left ?? 0) < (low.left ?? 0) ? l : low), null);
 }

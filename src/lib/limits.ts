@@ -52,8 +52,8 @@ export function planLimits(account: Account): PlanLimit[] {
 
 export const isFable = (limit: PlanLimit) => limit.kind === "model" && /fable/i.test(limit.name);
 
-/** Whether this limit decides when to move: Fable only when "I mostly use Fable" is on. */
-export const counts = (limit: PlanLimit, countFable: boolean) => limit.kind !== "model" || (countFable && isFable(limit));
+/** Whether this limit decides when to move: Fable only when "I mostly use Fable" is on. Mirrors `Usage::limiting_scoped`. */
+export const counts = (limit: PlanLimit, countFable: boolean) => countFable || !isFable(limit);
 
 /** The limit that stops you first, or null when none of them could be read. */
 export function mainLimit(account: Account, countFable: boolean): (PlanLimit & { used: number }) | null {
