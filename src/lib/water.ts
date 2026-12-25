@@ -9,6 +9,8 @@ export interface Outline {
   top: number;
   bottom: number;
   width: number;
+  /** Caught mid-movement: how far it really reaches, `y` pixels below `top`. */
+  drawn?: (y: number) => number;
 }
 
 const SHOULDER = 16;
@@ -26,12 +28,29 @@ export const canFlow = () =>
   typeof Element.prototype.animate === "function" && !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /** How far the outline reaches in from the screen edge at height `y`. */
-function reach(y: number, { top, bottom, width }: Outline): number {
+function reach(y: number, { top, bottom, width, drawn }: Outline): number {
   const edge = Math.min(y - top, bottom - y);
   if (edge <= 0) return 0;
+  if (drawn) return drawn(y - top);
   if (edge < SHOULDER) return SHOULDER - Math.sqrt(SHOULDER ** 2 - edge ** 2);
   const inner = edge - SHOULDER;
   return inner >= CORNER ? width : width - CORNER + Math.sqrt(CORNER ** 2 - (CORNER - inner) ** 2);
+}
+
+/** The widget as it is drawn this moment, `top` pixels down: its own outline, or wherever a movement has got to. */
+export function outlineNow(node: HTMLElement, top = 0): Outline {
+  const width = node.offsetWidth;
+  const outline = { top, bottom: top + node.offsetHeight, width };
+  const points = Array.from(getComputedStyle(node).clipPath.matchAll(/L\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/g), (m) => ({ y: Number(m[2]), x: width - Number(m[1]) }));
+  if (points.length < 2) return outline;
+  const drawn = (y: number) => {
+    const next = points.findIndex((p) => p.y >= y);
+    const b = points[next];
+    const a = points[next - 1];
+    if (!a || !b) return 0;
+    return b.y === a.y ? b.x : a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y);
+  };
+  return { ...outline, drawn };
 }
 
 /** The same outline with its corners melted away: what a drop looks like on the move. */
@@ -52,15 +71,14 @@ function heights(outlines: Outline[]): number[] {
   const ys = new Set<number>([0, bottom]);
   for (let y = 0; y < bottom; y += 5) ys.add(y);
   for (const o of outlines) {
-    for (let d = 0; d <= SHOULDER + CORNER; d += 1.5) ys.add(o.top + d).add(o.bottom - d);
+    for (let d = 0; d <= SHOULDER + CORNER; d++) ys.add(o.top + d).add(o.bottom - d);
     // Both sides of the step where the shoulder meets the corner.
     for (const d of [SHOULDER - 0.01, SHOULDER]) ys.add(o.top + d).add(o.bottom - d);
   }
   return [...ys].filter((y) => y >= 0 && y <= bottom).sort((a, b) => a - b);
 }
 
-function frames(node: HTMLElement, small: Outline, ms: number, at: (t: number, far: number, travel: number) => number, melt: (t: number) => number): Keyframe[] {
-  const full = { top: 0, bottom: node.offsetHeight, width: node.offsetWidth };
+function frames(full: Outline, small: Outline, ms: number, at: (t: number, far: number, travel: number) => number, melt: (t: number) => number): Keyframe[] {
   const middle = (small.top + small.bottom) / 2;
   const half = Math.max(middle, full.bottom - middle, 1);
   const points = heights([full, small]).map((y) => {
@@ -81,40 +99,35 @@ function frames(node: HTMLElement, small: Outline, ms: number, at: (t: number, f
 
 /** Swell from `small` to the widget's own size. */
 export function pour(node: HTMLElement, small: Outline): void {
-  const keyframes = frames(node, small, OPEN_MS, (t, far, travel) => {
+  const full = { top: 0, bottom: node.offsetHeight, width: node.offsetWidth };
+  const keyframes = frames(full, small, OPEN_MS, (t, far, travel) => {
     const since = Math.max(0, t - LAG_MS * far ** 1.5);
     const calm = Math.max(1, Math.log(Math.max(travel, 1) / RIPPLE_PX)) / (2 * ARRIVE_MS);
     return 1 - Math.exp(-calm * since) * Math.cos((Math.PI * since) / (2 * ARRIVE_MS)) ** 2;
-  }, (t) => t / 60);
+  }, (t) => t / 25);
   node.animate(keyframes, { duration: OPEN_MS });
 }
 
-/** Draw back into `small`. The caller swaps in the small size at `onDone`, or calls `undo` to open again. */
-export function drain(node: HTMLElement, small: Outline, onDone: () => void): { undo: () => void; stop: () => void } {
-  const keyframes = frames(node, small, FOLD_MS, (t, far) => {
+/** Draw back into `small`. The caller swaps in the small size at `onDone`, or calls `undo` to swell out again from there. */
+export function drain(node: HTMLElement, small: Outline, onDone: () => void): { undo: () => void } {
+  const keyframes = frames(outlineNow(node), small, FOLD_MS, (t, far) => {
     const lag = 60 * (1 - far ** 2);
     const u = Math.min(1, Math.max(0, (t - lag) / (FOLD_MS - 60)));
     return 1 - u * u * (3 - 2 * u);
-  }, (t) => (FOLD_MS - t) / 70);
+  }, (t) => (FOLD_MS - t) / 30);
   const shape = node.animate(keyframes, { duration: FOLD_MS, fill: "forwards" });
   const words = node.querySelector(".notch-shell")?.firstElementChild?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FOLD_MS / 2, fill: "forwards" });
   // A window that stops drawing never finishes an animation.
   const late = setTimeout(onDone, FOLD_MS + 150);
   shape.onfinish = onDone;
-  const end = () => {
-    clearTimeout(late);
-    shape.onfinish = null;
-  };
   return {
     undo: () => {
-      end();
-      shape.reverse();
-      words?.reverse();
-    },
-    stop: () => {
-      end();
+      clearTimeout(late);
+      shape.onfinish = null;
+      const from = outlineNow(node);
       shape.cancel();
-      words?.cancel();
+      words?.reverse();
+      pour(node, from);
     },
   };
 }

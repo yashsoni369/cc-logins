@@ -53,7 +53,7 @@ import {
   openMain,
 } from "@/lib/api";
 import { NOTCH_WIDTH, useNotchMaxHeight } from "@/lib/notchLayout";
-import { canFlow, drain, pour, type Outline } from "@/lib/water";
+import { canFlow, drain, outlineNow, pour, type Outline } from "@/lib/water";
 import { applyScenarioData, sampleShapeFromSearch, scenarioFromSearch } from "@/lib/notchScenarios";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import { useSettings } from "@/lib/useSettings";
@@ -520,8 +520,10 @@ export default function NotchPanel() {
     if (!folding || !big || !small) return;
     const top = Math.max(0, big.offsetHeight - small.offsetHeight) * place;
     const flow = drain(big, { top, bottom: top + small.offsetHeight, width: small.offsetWidth }, () => flushSync(() => setShown(mode)));
-    // Opened again before it was closed: the same movement, backwards.
-    return () => (modeRef.current === shown ? flow.undo() : flow.stop());
+    // Opened again before it was closed: it swells out from where it had got to.
+    return () => {
+      if (NOTCH_WIDTH[modeRef.current] >= NOTCH_WIDTH[shown]) flow.undo();
+    };
   }, [folding, mode, shown, place]);
 
   // The size put off while it was drawing back.
@@ -535,14 +537,10 @@ export default function NotchPanel() {
       return;
     }
     const swap = () => {
-      const before = shownRef.current?.getBoundingClientRect();
+      const before = shownRef.current;
       const node = rootRef.current;
-      const height = node?.offsetHeight ?? 0;
-      if (node && before) {
-        // The new size opens from exactly where the old one stood.
-        const top = Math.max(0, height - before.height) * place;
-        pourFrom.current = { top, bottom: top + before.height, width: before.width };
-      }
+      // The new size opens from exactly where the old one stood.
+      if (node && before) pourFrom.current = outlineNow(before, Math.max(0, node.offsetHeight - before.offsetHeight) * place);
       setShown(mode);
     };
     if (!hasBackend()) {
@@ -570,7 +568,13 @@ export default function NotchPanel() {
   useLayoutEffect(() => {
     const from = pourFrom.current;
     pourFrom.current = null;
-    if (from && rootRef.current && shape === "curved" && canFlow()) pour(rootRef.current, from);
+    const node = rootRef.current;
+    if (!from || !node || !canFlow()) return;
+    if (shape === "curved") pour(node, from);
+    // Only an opening lets the content float in, not a row or card replaced later.
+    node.dataset.opening = "";
+    const done = setTimeout(() => delete node.dataset.opening, 700);
+    return () => clearTimeout(done);
   }, [shown, shape]);
 
   /** The backend has ended the drag and saved the position: let the held layout through. */

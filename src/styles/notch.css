@@ -900,9 +900,9 @@ b.bad {
   .notch:not(.is-waiting) .ntab {
     animation: nfade 0.2s;
   }
-  .notch:not(.is-waiting) .nlook > *,
-  .notch:not(.is-waiting) .npanel > *,
-  .notch:not(.is-waiting) .nacc {
+  .notch[data-opening] .nlook > *,
+  .notch[data-opening] .npanel > *,
+  .notch[data-opening] .nacc {
     animation: nfloat 0.36s calc(var(--n, 0) * 35ms) var(--ease) backwards;
   }
   .nlook > :nth-child(2), .npanel > :nth-child(2), .nacc:nth-child(1) { --n: 1; }
@@ -918,6 +918,10 @@ b.bad {
   }
   .nchart svg {
     animation: nreveal 0.7s 0.1s var(--ease) backwards;
+  }
+  .ndot,
+  .nnow {
+    animation: nfade 0.25s 0.4s backwards;
   }
   .ndot::after {
     content: "";
@@ -939,7 +943,7 @@ b.bad {
     from { opacity: 0; }
   }
   @keyframes nfloat {
-    from { opacity: 0; transform: translate(12px, 6px); }
+    from { opacity: 0; transform: translateX(12px); }
   }
   @keyframes npour {
     from { stroke-dasharray: 0 100; }

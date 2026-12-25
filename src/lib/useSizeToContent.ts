@@ -63,7 +63,8 @@ export function useSizeToContent(
 
   const measure = useCallback(() => {
     const node = ref.current;
-    if (!hasBackend()) return;
+    // One that has just left the page has no height; the commit measures its successor.
+    if (!hasBackend() || (node && !node.isConnected)) return;
     // Late layout changes (fonts, images) with no React render behind them.
     if (observed.current?.node !== node) {
       observed.current?.observer.disconnect();
