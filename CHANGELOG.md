@@ -11,6 +11,8 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+## [0.4.0]
+
 A redesign for people who aren't developers, and sign-ins that last.
 
 ### Added
