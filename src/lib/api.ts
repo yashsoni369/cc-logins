@@ -721,7 +721,7 @@ export const DEFAULT_SETTINGS: Settings = {
   graceSeconds: 60,
   notifyOnSwitch: true,
   notifyOnExhausted: true,
-  notifyOnExpiry: false,
+  notifyOnExpiry: true,
   startAtLogin: false,
   autoCheckUpdates: true,
   historyRetentionDays: 14,

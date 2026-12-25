@@ -259,7 +259,7 @@ impl Default for Settings {
             grace_seconds: 60,
             notify_on_switch: true,
             notify_on_exhausted: true,
-            notify_on_expiry: false,
+            notify_on_expiry: true,
             start_at_login: false,
             auto_check_updates: true,
             theme: Theme::default(),

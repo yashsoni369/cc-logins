@@ -1437,6 +1437,9 @@ pub async fn read_snapshot() -> Result<Snapshot, SwitchError> {
     read_snapshot_inner().await.map(|f| f.snapshot)
 }
 
+/// How long one idle account may hold up everybody's numbers.
+const IDLE_READING_WAIT: Duration = Duration::from_secs(6);
+
 async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
     let mut rate_limited = false;
     // Last-good readings, so a failed fetch shows what was true a moment ago
@@ -1523,7 +1526,15 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
                 email: account.email.clone(),
                 stable_key: account.stable_key(),
             };
-            Some(coordinator.fetch_inactive_usage(&identity).await)
+            // A slow renewal carries on and saves by itself; the next poll reads it.
+            let reading = coordinator.fetch_inactive_usage(&identity);
+            Some(
+                tokio::time::timeout(IDLE_READING_WAIT, reading)
+                    .await
+                    .unwrap_or(Err(oauth_refresh::RefreshCoordinatorError::RefreshFailed(
+                        Some(oauth::RefreshError::Transient),
+                    ))),
+            )
         };
 
         match result {
