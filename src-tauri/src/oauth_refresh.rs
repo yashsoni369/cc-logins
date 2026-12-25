@@ -4,8 +4,9 @@
 //! reads and compare-and-store writes happen in short critical sections owned
 //! by the [`GenerationStore`] adapter.
 
+use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -22,7 +23,23 @@ pub struct AccountIdentity {
     pub stable_key: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl AccountIdentity {
+    pub fn refresh_key(&self) -> String {
+        refresh_key(&self.email, &self.stable_key)
+    }
+}
+
+/// Key for the refresh lock, the dead-login record and the usage cache. Email
+/// plus organisation, hashed: people in one organisation never share a record.
+pub fn refresh_key(email: &str, stable_key: &str) -> String {
+    let identity = format!("{}\n{stable_key}", email.trim().to_lowercase());
+    format!(
+        "acct:{}",
+        crate::hex::lower(&Sha256::digest(identity.as_bytes()))
+    )
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct StoredGeneration {
     pub credentials: String,
     pub generation: String,
@@ -38,19 +55,50 @@ impl StoredGeneration {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Never prints the login.
+impl fmt::Debug for StoredGeneration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredGeneration")
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct ValidatedCredential {
     pub identity: AccountIdentity,
     pub credentials: String,
     pub generation: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Never prints the login or the email.
+impl fmt::Debug for ValidatedCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ValidatedCredential")
+            .field("account", &self.identity.number)
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum CompareAndStore {
     Persisted(StoredGeneration),
     AlreadyCurrent(StoredGeneration),
     Superseded(StoredGeneration),
     Missing,
+}
+
+/// Never prints the login.
+impl fmt::Debug for CompareAndStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Persisted(_) => "Persisted",
+            Self::AlreadyCurrent(_) => "AlreadyCurrent",
+            Self::Superseded(_) => "Superseded",
+            Self::Missing => "Missing",
+        })
+    }
 }
 
 pub fn credential_generation(credentials: &str) -> String {
@@ -80,6 +128,109 @@ pub trait GenerationStore: Send + Sync {
         expected_generation: &str,
         credentials: &str,
     ) -> Result<bool, String>;
+
+    /// Put a kept replacement login back into its slot when the slot still
+    /// holds the login it replaces. An error means nobody knows: wait.
+    fn adopt_stashed(&self, _identity: &AccountIdentity) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Keep `successor` aside when it could not be saved over `spent`.
+    fn stash_successor(
+        &self,
+        _identity: &AccountIdentity,
+        _spent: &str,
+        _successor: &str,
+    ) -> Result<(), String> {
+        Err("this store keeps no replacement logins".to_string())
+    }
+
+    /// Whether Claude Code is using this same login right now. `None` when the
+    /// live login can't be read for certain.
+    fn live_login_holds(&self, _credentials: &str) -> Option<bool> {
+        Some(false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Renewals in progress. A login is used up the moment the request is sent, so
+// the app must not exit between that and saving the replacement.
+// ---------------------------------------------------------------------------
+
+struct Renewals {
+    running: usize,
+    closing: bool,
+}
+
+static RENEWALS: Mutex<Renewals> = Mutex::new(Renewals {
+    running: 0,
+    closing: false,
+});
+static RENEWAL_ENDED: Condvar = Condvar::new();
+
+/// Longest a quit waits: the request's own limit, plus time to save the reply.
+pub const RENEWAL_WAIT: Duration = Duration::from_secs(35);
+
+/// Held from just before the request until its reply is saved or kept aside.
+pub(crate) struct RenewalPermit(());
+
+impl RenewalPermit {
+    /// `None` once the app is quitting: no new renewal may start.
+    pub(crate) fn begin() -> Option<Self> {
+        let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+        if renewals.closing {
+            return None;
+        }
+        renewals.running += 1;
+        Some(Self(()))
+    }
+}
+
+impl Drop for RenewalPermit {
+    fn drop(&mut self) {
+        let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+        renewals.running -= 1;
+        RENEWAL_ENDED.notify_all();
+    }
+}
+
+/// The app is quitting: start no new renewal. Returns whether one is running.
+pub fn stop_new_renewals() -> bool {
+    let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    renewals.closing = true;
+    renewals.running > 0
+}
+
+/// The app is staying open after all (an update failed): allow renewals again.
+pub fn allow_renewals() {
+    let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    renewals.closing = false;
+}
+
+/// Whether the app is on its way out, so nothing should be shown again.
+pub fn is_quitting() -> bool {
+    let renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    renewals.closing
+}
+
+/// Block until no renewal is running, or `timeout` passes. Returns whether
+/// they all ended.
+pub fn wait_for_renewals(timeout: Duration) -> bool {
+    let renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_renewals, result) = RENEWAL_ENDED
+        .wait_timeout_while(renewals, timeout, |renewals| renewals.running > 0)
+        .unwrap_or_else(PoisonError::into_inner);
+    !result.timed_out()
+}
+
+/// Run `work` in its own task, so it finishes (and keeps its locks) even when
+/// the caller is dropped. A panic comes back as an error, never as success.
+pub(crate) async fn run_to_completion<T: Send + 'static>(
+    work: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work)
+        .await
+        .map_err(|_| "the refresh task ended unexpectedly".to_string())
 }
 
 pub trait LeaseGuard: Send {}
@@ -161,6 +312,7 @@ pub enum RefreshCoordinatorError {
     InvalidCredential,
 }
 
+#[derive(Clone)]
 pub struct RefreshCoordinator {
     network: Arc<dyn OAuthNetwork>,
     store: Arc<dyn GenerationStore>,
@@ -187,7 +339,7 @@ impl RefreshCoordinator {
         &self,
         identity: &AccountIdentity,
     ) -> Result<ValidatedCredential, RefreshCoordinatorError> {
-        let stored = self.freshen(identity, false).await?;
+        let stored = self.freshen(identity, None).await?;
         Ok(ValidatedCredential {
             identity: identity.clone(),
             credentials: stored.credentials,
@@ -199,12 +351,16 @@ impl RefreshCoordinator {
         &self,
         identity: &AccountIdentity,
     ) -> Result<UsageResult, RefreshCoordinatorError> {
-        let first = self.freshen(identity, false).await?;
+        // Ask first and renew only when refused: a login that merely looks
+        // expired here may still work, and a renewal always uses it up.
+        self.on_store(identity, |store, identity| store.adopt_stashed(identity))
+            .await?;
+        let first = self.current(identity).await?;
         let token = access_token(&first.credentials)?;
         match self.network.fetch_usage(&token).await {
             Ok(data) => normalize_usage(data),
             Err(UsageFetchError::Http { status: 401, .. }) => {
-                let refreshed = self.freshen(identity, true).await?;
+                let refreshed = self.freshen(identity, Some(token)).await?;
                 let token = access_token(&refreshed.credentials)?;
                 let data = self
                     .network
@@ -217,42 +373,138 @@ impl RefreshCoordinator {
         }
     }
 
+    /// A login ready to use. `refused` is the access token the server just
+    /// turned down; `None` means "before a switch".
     async fn freshen(
         &self,
         identity: &AccountIdentity,
-        force_refresh: bool,
+        refused: Option<String>,
+    ) -> Result<StoredGeneration, RefreshCoordinatorError> {
+        let this = self.clone();
+        let identity = identity.clone();
+        run_to_completion(async move { this.freshen_in_task(&identity, refused).await })
+            .await
+            .map_err(RefreshCoordinatorError::PersistenceFailed)?
+    }
+
+    /// Run one store call on a blocking thread: it can wait for a file lock.
+    async fn on_store<T: Send + 'static>(
+        &self,
+        identity: &AccountIdentity,
+        call: impl FnOnce(&dyn GenerationStore, &AccountIdentity) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, RefreshCoordinatorError> {
+        let store = Arc::clone(&self.store);
+        let identity = identity.clone();
+        tokio::task::spawn_blocking(move || call(store.as_ref(), &identity))
+            .await
+            .unwrap_or_else(|_| Err("the store task ended unexpectedly".to_string()))
+            .map_err(RefreshCoordinatorError::PersistenceFailed)
+    }
+
+    /// The slot's stored login, unless it is missing or known to be dead.
+    async fn current(
+        &self,
+        identity: &AccountIdentity,
+    ) -> Result<StoredGeneration, RefreshCoordinatorError> {
+        self.on_store(identity, |store, identity| {
+            let Some(current) = store.read(identity)? else {
+                return Ok(Err(RefreshCoordinatorError::Missing));
+            };
+            if store.is_rejected(identity, &current.credentials)? {
+                return Ok(Err(RefreshCoordinatorError::ReloginRequired));
+            }
+            Ok(Ok(current))
+        })
+        .await?
+    }
+
+    /// Save the replacement for `spent` in its slot, or keep it aside. The old
+    /// login is used up, so this is the only copy.
+    async fn save_successor(
+        &self,
+        identity: &AccountIdentity,
+        spent: &StoredGeneration,
+        successor: String,
+    ) -> Result<StoredGeneration, RefreshCoordinatorError> {
+        let successor: Arc<str> = successor.into();
+        let (spent_login, kept) = (spent.credentials.clone(), Arc::clone(&successor));
+        let (spent, store) = (spent.clone(), Arc::clone(&self.store));
+        let owner = identity.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            save_or_stash(store.as_ref(), &owner, &spent, &successor)
+        })
+        .await;
+        // The blocking pool may be gone or the save may have panicked; keeping
+        // the login aside needs neither a lock nor the pool.
+        saved.unwrap_or_else(|_| {
+            stash(self.store.as_ref(), identity, &spent_login, &kept);
+            Err(RefreshCoordinatorError::PersistenceFailed(
+                "the store task ended unexpectedly".to_string(),
+            ))
+        })
+    }
+
+    async fn freshen_in_task(
+        &self,
+        identity: &AccountIdentity,
+        refused: Option<String>,
     ) -> Result<StoredGeneration, RefreshCoordinatorError> {
         let _lease = self
             .leases
-            .acquire(&identity.stable_key)
+            .acquire(&identity.refresh_key())
             .await
             .map_err(RefreshCoordinatorError::Lease)?;
 
         for _ in 0..3 {
-            let current = self
-                .store
-                .read(identity)
-                .map_err(RefreshCoordinatorError::PersistenceFailed)?
-                .ok_or(RefreshCoordinatorError::Missing)?;
-            if self
-                .store
-                .is_rejected(identity, &current.credentials)
-                .map_err(RefreshCoordinatorError::PersistenceFailed)?
-            {
-                return Err(RefreshCoordinatorError::ReloginRequired);
-            }
-            if !force_refresh && !credential_is_expired(&current.credentials, self.clock.now_ms())?
-            {
+            let adopted = self
+                .on_store(identity, |store, identity| store.adopt_stashed(identity))
+                .await;
+            let current = self.current(identity).await?;
+            let expired = credential_is_expired(&current.credentials, self.clock.now_ms())?;
+            let refused_this =
+                refused.is_some() && refused == oauth::extract_access_token(&current.credentials);
+            if !expired && !refused_this {
                 return Ok(current);
             }
+            // Whether this login is already used up is unknown: don't spend it.
+            adopted?;
 
+            let login = current.credentials.clone();
+            let live_holds = self
+                .on_store(identity, move |store, _| Ok(store.live_login_holds(&login)))
+                .await?;
+            if live_holds != Some(false) {
+                // Claude Code owns this login (or might), so it does the
+                // renewing. A switch can still go ahead with it as it is.
+                return match refused {
+                    None => Ok(current),
+                    Some(_) => Err(RefreshCoordinatorError::RefreshFailed(Some(
+                        RefreshError::Transient,
+                    ))),
+                };
+            }
+
+            let Some(_permit) = RenewalPermit::begin() else {
+                return Err(RefreshCoordinatorError::RefreshFailed(Some(
+                    RefreshError::Transient,
+                )));
+            };
+            let number = &identity.number;
+            let login = oauth::short_fingerprint(&current.credentials);
+            log::info!("Refresh starting for account {number} (login {login})");
             let outcome = self.network.refresh(&current.credentials).await;
             let Some(successor) = outcome.credentials else {
+                log::info!(
+                    "Refresh ended for account {number} (login {login}): no new login, {:?}",
+                    outcome.error
+                );
                 if outcome.error == Some(RefreshError::InvalidGrant) {
+                    let dead = current.clone();
                     let rejected = self
-                        .store
-                        .reject_if_current(identity, &current.generation, &current.credentials)
-                        .map_err(RefreshCoordinatorError::PersistenceFailed)?;
+                        .on_store(identity, move |store, identity| {
+                            store.reject_if_current(identity, &dead.generation, &dead.credentials)
+                        })
+                        .await?;
                     if rejected {
                         return Err(RefreshCoordinatorError::ReloginRequired);
                     }
@@ -261,20 +513,63 @@ impl RefreshCoordinator {
                 return Err(RefreshCoordinatorError::RefreshFailed(outcome.error));
             };
 
-            match self
-                .store
-                .compare_and_store(identity, &current.generation, &successor)
-                .map_err(RefreshCoordinatorError::PersistenceFailed)?
-            {
-                CompareAndStore::Persisted(stored)
-                | CompareAndStore::AlreadyCurrent(stored)
-                | CompareAndStore::Superseded(stored) => return Ok(stored),
-                CompareAndStore::Missing => return Err(RefreshCoordinatorError::Missing),
-            }
+            log::info!(
+                "Refresh ended for account {number} (login {login}): new login {}",
+                oauth::short_fingerprint(&successor)
+            );
+            return self.save_successor(identity, &current, successor).await;
         }
         Err(RefreshCoordinatorError::PersistenceFailed(
             "credential generation changed repeatedly".to_string(),
         ))
+    }
+}
+
+fn save_or_stash(
+    store: &dyn GenerationStore,
+    identity: &AccountIdentity,
+    spent: &StoredGeneration,
+    successor: &str,
+) -> Result<StoredGeneration, RefreshCoordinatorError> {
+    let mut expected = spent.generation.clone();
+    let mut saved = store.compare_and_store(identity, &expected, successor);
+    for _ in 0..2 {
+        // Same login, other bytes changed: it is still the one just used up.
+        match &saved {
+            Ok(CompareAndStore::Superseded(stored))
+                if oauth::credential_fingerprint(&stored.credentials)
+                    == oauth::credential_fingerprint(&spent.credentials) =>
+            {
+                expected = stored.generation.clone();
+                saved = store.compare_and_store(identity, &expected, successor);
+            }
+            _ => break,
+        }
+    }
+    match saved {
+        Ok(CompareAndStore::Persisted(stored) | CompareAndStore::AlreadyCurrent(stored)) => {
+            Ok(stored)
+        }
+        Ok(CompareAndStore::Superseded(stored)) => {
+            stash(store, identity, &spent.credentials, successor);
+            Ok(stored)
+        }
+        Ok(CompareAndStore::Missing) => {
+            stash(store, identity, &spent.credentials, successor);
+            Err(RefreshCoordinatorError::Missing)
+        }
+        Err(error) => {
+            stash(store, identity, &spent.credentials, successor);
+            Err(RefreshCoordinatorError::PersistenceFailed(error))
+        }
+    }
+}
+
+fn stash(store: &dyn GenerationStore, identity: &AccountIdentity, spent: &str, successor: &str) {
+    let number = &identity.number;
+    match store.stash_successor(identity, spent, successor) {
+        Ok(()) => log::warn!("Account {number}: new login kept aside, its slot could not take it"),
+        Err(_) => log::error!("Account {number}: new login could not be saved anywhere"),
     }
 }
 

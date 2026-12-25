@@ -12,7 +12,17 @@
 //! Forward-compatibility rule inherited from that contract: unknown fields are
 //! ignored, never rejected, so a newer producer cannot break an older consumer.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
+
+/// The "I mostly use Fable" setting, kept in step by `SettingsStore`. Here
+/// because every limit decision starts from [`Account::binding_windows`].
+static COUNT_FABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_count_fable(on: bool) {
+    COUNT_FABLE.store(on, Ordering::Relaxed);
+}
 
 /// One rate-limit window.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -72,6 +82,17 @@ pub struct SpendWindow {
     pub clock: Option<String>,
 }
 
+/// Dollars spent on an account with no limit. Never a percentage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenSpend {
+    /// Major currency units spent this month, e.g. 3.08.
+    pub used: f64,
+    pub currency: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub resets_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -85,6 +106,34 @@ pub struct Usage {
     /// Present on enterprise accounts, which have no rate-limit windows at all.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub spend: Option<SpendWindow>,
+    /// Spend with no limit set. Sent instead of `spend`, never beside it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub open_spend: Option<OpenSpend>,
+    /// `"fiveHour"` / `"sevenDay"` when the server sent that window without a
+    /// number. Unknown, never zero.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub unread: Option<Vec<String>>,
+}
+
+impl Usage {
+    /// Per-model windows that count as a limit. Fable's counts only with the
+    /// "I mostly use Fable" setting; it is still sent and shown either way.
+    pub fn limiting_scoped(&self) -> impl Iterator<Item = &UsageWindow> {
+        let count_fable = COUNT_FABLE.load(Ordering::Relaxed);
+        self.scoped.iter().flatten().filter(move |window| {
+            let name = window.name.as_deref().unwrap_or_default();
+            count_fable || !name.to_lowercase().contains("fable")
+        })
+    }
+
+    /// The money cap, when it is what limits the account: only without plan
+    /// limits. Used-up credits on a plan leave the plan's own room untouched.
+    pub fn limiting_spend(&self) -> Option<&SpendWindow> {
+        let has_plan = self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.unread.as_ref().is_some_and(|names| !names.is_empty());
+        self.spend.as_ref().filter(|_| !has_plan)
+    }
 }
 
 /// Why an account cannot currently be used or measured.
@@ -262,6 +311,13 @@ pub struct Account {
     /// Backend-only: read from the registry, surfaced through `billing`.
     #[serde(skip)]
     pub billing_limits: BillingLimits,
+    /// When the sign-in itself ends, ISO time. Absent means unknown, never
+    /// expired.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub login_expires_at: Option<String>,
+    /// The colour the user picked, 1..=5.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub colour: Option<u8>,
 }
 
 impl Account {
@@ -292,6 +348,12 @@ impl Account {
         }
     }
 
+    /// Key for this account's refresh lock, dead-login record and cached usage.
+    /// Unlike [`Self::stable_key`], two people in one organisation differ.
+    pub fn refresh_key(&self) -> String {
+        crate::oauth_refresh::refresh_key(&self.email, &self.stable_key())
+    }
+
     /// Preferred display name. People screenshot this app, so an alias always
     /// wins over an email.
     pub fn display_name(&self) -> String {
@@ -313,14 +375,14 @@ impl Account {
         if let Some(w) = &u.seven_day {
             out.push(("7d".to_string(), w.pct));
         }
-        for s in u.scoped.iter().flatten() {
+        for s in u.limiting_scoped() {
             out.push((s.name.clone().unwrap_or_else(|| "model".into()), s.pct));
         }
         // An enterprise account has no rate-limit windows, so without this it
         // has no binding utilisation at all: unmeasurable, never switched away
         // from however much of the cap is gone, and contributing nothing to
         // pooled capacity. The cap is the limit on those accounts.
-        if let Some(s) = &u.spend {
+        if let Some(s) = u.limiting_spend() {
             out.push(("spend".to_string(), s.pct));
         }
         out

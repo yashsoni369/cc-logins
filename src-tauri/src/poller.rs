@@ -431,11 +431,9 @@ fn hysteresis_ok(account: &Account, state: &LegacyDaemonState, config: &PollerCo
     matches!(account.headroom(), Some(h) if (100.0 - h) <= floor)
 }
 
-/// `(pct, resets_at)` for every window on `account` — five-hour, seven-day,
-/// and scoped — mirroring `oauth::relevant_windows` closely enough for the
-/// exhaustion/recovery math below, without the model-name filter (this port
-/// has no per-model configuration; see [`crate::model::Account::headroom`],
-/// which already folds every window in unconditionally).
+/// `(pct, resets_at)` for every window that limits `account`, for the
+/// exhaustion/recovery math below: the same windows as
+/// [`crate::model::Account::binding_windows`].
 fn account_reset_windows(account: &Account) -> Vec<(f64, Option<&str>)> {
     let mut out = Vec::new();
     if let Some(usage) = &account.usage {
@@ -445,13 +443,13 @@ fn account_reset_windows(account: &Account) -> Vec<(f64, Option<&str>)> {
         if let Some(w) = &usage.seven_day {
             out.push((w.pct, w.resets_at.as_deref()));
         }
-        for w in usage.scoped.iter().flatten() {
+        for w in usage.limiting_scoped() {
             out.push((w.pct, w.resets_at.as_deref()));
         }
         // Enterprise accounts are gated by the spend cap and nothing else, so
         // omitting it made them look permanently unblocked — never exhausted,
         // and never recovering, because they never appeared to hit anything.
-        if let Some(sp) = &usage.spend {
+        if let Some(sp) = usage.limiting_spend() {
             out.push((sp.pct, sp.resets_at.as_deref()));
         }
     }

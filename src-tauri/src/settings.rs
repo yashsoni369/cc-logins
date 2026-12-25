@@ -240,6 +240,10 @@ pub struct Settings {
     /// continuing a session under another account shares its conversation
     /// history with that account.
     pub skip_account_dialog: bool,
+
+    /// "I mostly use Fable": count Fable's weekly limit when deciding which
+    /// account is full. Off by default; the reading is shown either way.
+    pub count_fable: bool,
 }
 
 impl Default for Settings {
@@ -266,6 +270,7 @@ impl Default for Settings {
             notch_enabled: true,
             notch_offset: None,
             skip_account_dialog: true,
+            count_fable: false,
         }
     }
 }
@@ -340,6 +345,7 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "deserialize_present_nullable")]
     pub notch_offset: Option<Option<f64>>,
     pub skip_account_dialog: Option<bool>,
+    pub count_fable: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -373,6 +379,7 @@ impl SettingsPatch {
             notch_enabled,
             notch_offset,
             skip_account_dialog,
+            count_fable,
         } = self;
         (notch_enabled.is_some() || notch_offset.is_some())
             && auto_switch_enabled.is_none()
@@ -394,6 +401,7 @@ impl SettingsPatch {
             && history_retention_days.is_none()
             && claude_binary_path.is_none()
             && skip_account_dialog.is_none()
+            && count_fable.is_none()
     }
 }
 
@@ -439,6 +447,7 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn new(data_dir: PathBuf, now: DateTime<Utc>) -> Self {
         let settings = load(&data_dir);
+        crate::model::set_count_fable(settings.count_fable);
         let revision = 0;
         let (policy_tx, _) = watch::channel(RuntimePolicy::from_settings(revision, &settings, now));
         Self {
@@ -563,6 +572,7 @@ impl SettingsStore {
 
         state.revision = revision;
         state.settings = settings.clone();
+        crate::model::set_count_fable(settings.count_fable);
         // A notch-only change is saved and revisioned but never reaches the
         // daemon: a published policy cancels an armed auto-switch.
         if !notch_only {
@@ -637,6 +647,9 @@ fn apply_patch(settings: &mut Settings, patch: SettingsPatch) {
     }
     if let Some(value) = patch.skip_account_dialog {
         settings.skip_account_dialog = value;
+    }
+    if let Some(value) = patch.count_fable {
+        settings.count_fable = value;
     }
 }
 

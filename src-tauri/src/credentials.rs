@@ -211,10 +211,49 @@ impl Backend {
 /// failed (locked / denied / timeout) and nothing else covered it, letting
 /// callers distinguish a transiently unreadable Keychain from a genuinely
 /// empty slot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ActiveCredentials {
     pub value: Option<String>,
     pub keychain_unavailable: bool,
+}
+
+/// Never prints the login.
+impl std::fmt::Debug for ActiveCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = match self.value.as_deref() {
+            None => "unreadable",
+            Some("") => "empty",
+            Some(_) => "present",
+        };
+        f.debug_struct("ActiveCredentials")
+            .field("value", &state)
+            .field("keychain_unavailable", &self.keychain_unavailable)
+            .finish()
+    }
+}
+
+/// One kept replacement login (see [`CredentialStore::stash_successor`]). Says
+/// which used-up login it replaces; the login itself stays in the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashedSuccessor {
+    pub entry_id: String,
+    pub replaces: String,
+}
+
+impl StashedSuccessor {
+    /// Whether this login replaces `spent`.
+    pub fn is_for(&self, spent: &str) -> bool {
+        !spent.is_empty() && self.replaces == fingerprint_hash(spent)
+    }
+}
+
+fn fingerprint_hash(credentials: &str) -> String {
+    let fingerprint = crate::oauth::credential_fingerprint(credentials).unwrap_or_default();
+    fingerprint
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1220,6 +1259,27 @@ impl<H: StoreHost> CredentialStore<H> {
     /// (Keychain empty) is never misread as an API key. Non-mutating aside
     /// from the Keychain-capability cache.
     pub fn read_active_credentials(&mut self) -> ActiveCredentials {
+        self.read_active_credentials_inner().0
+    }
+
+    /// The live login, or `None` when it can't be read for certain: a file or
+    /// Keychain error, a fallback standing in for the Keychain, or half a file.
+    pub fn read_active_credentials_certain(&mut self) -> Option<String> {
+        if crate::paths::credentials_path().try_exists().is_err() {
+            return None;
+        }
+        let (active, degraded) = self.read_active_credentials_inner();
+        if degraded || active.keychain_unavailable {
+            return None;
+        }
+        active
+            .value
+            .filter(|value| value.is_empty() || looks_like_active_credential(value))
+    }
+
+    /// Also returns whether the Keychain could not be read, even when a file
+    /// covered for it.
+    fn read_active_credentials_inner(&mut self) -> (ActiveCredentials, bool) {
         let mut keychain_failed = false;
 
         // 1. OAuth Keychain (macOS, when usable), with a bounded retry.
@@ -1229,10 +1289,11 @@ impl<H: StoreHost> CredentialStore<H> {
             if let Some(v) = val {
                 if !v.is_empty() {
                     if looks_like_active_credential(&v) {
-                        return ActiveCredentials {
+                        let active = ActiveCredentials {
                             value: Some(v),
                             keychain_unavailable: false,
                         };
+                        return (active, false);
                     }
                     // Neither JSON nor an API key: likely a truncated or
                     // corrupted read. Fall through to the file tier below
@@ -1257,18 +1318,20 @@ impl<H: StoreHost> CredentialStore<H> {
             match std::fs::read_to_string(&cred_file) {
                 Ok(text) => {
                     if !text.trim().is_empty() {
-                        return ActiveCredentials {
+                        let active = ActiveCredentials {
                             value: Some(text),
                             keychain_unavailable: false,
                         };
+                        return (active, keychain_failed);
                     }
                 }
                 Err(e) => {
                     log::error!("Failed to read credentials file: {e}");
-                    return ActiveCredentials {
+                    let active = ActiveCredentials {
                         value: None,
                         keychain_unavailable: false,
                     };
+                    return (active, keychain_failed);
                 }
             }
         }
@@ -1276,17 +1339,19 @@ impl<H: StoreHost> CredentialStore<H> {
         // 3. Managed API key (Keychain on macOS, then primaryApiKey).
         let key = self.read_managed_key();
         if !key.is_empty() {
-            return ActiveCredentials {
+            let active = ActiveCredentials {
                 value: Some(key),
                 keychain_unavailable: false,
             };
+            return (active, keychain_failed);
         }
         // Nothing anywhere. Flag a failed-and-uncovered OAuth Keychain read
         // so the UI distinguishes it from a real empty slot.
-        ActiveCredentials {
+        let active = ActiveCredentials {
             value: Some(String::new()),
             keychain_unavailable: keychain_failed,
-        }
+        };
+        (active, keychain_failed)
     }
 
     /// Snapshot exact presence and bytes for every active credential backend.
@@ -1821,11 +1886,33 @@ impl<H: StoreHost> CredentialStore<H> {
     /// copy); only an absent or corrupt `.enc` falls through to the
     /// Keychain. Linux/WSL/Windows read the `.enc` only.
     pub fn read_account_credentials(&mut self, account_num: &str, email: &str) -> String {
+        self.read_account_credentials_inner(account_num, email).0
+    }
+
+    /// Like [`Self::read_account_credentials`], but a backup that is there and
+    /// can't be read is an error instead of looking like a missing one.
+    pub fn read_account_credentials_checked(
+        &mut self,
+        account_num: &str,
+        email: &str,
+    ) -> Result<String, CredentialError> {
+        match self.read_account_credentials_inner(account_num, email) {
+            (credentials, true) if credentials.is_empty() => Err(CredentialError::Snapshot(
+                format!("the saved login of account {account_num} could not be read"),
+            )),
+            (credentials, _) => Ok(credentials),
+        }
+    }
+
+    /// The backup (`""` when none was found) and whether any read failed.
+    fn read_account_credentials_inner(&mut self, account_num: &str, email: &str) -> (String, bool) {
+        let mut failed = false;
         let enc_file = self.backup_enc_path(account_num, email);
         let enc_present = match enc_file.try_exists() {
             Ok(present) => present,
             Err(e) => {
                 log::warn!("Failed to read credentials file: {e}");
+                failed = true;
                 false
             }
         };
@@ -1833,23 +1920,32 @@ impl<H: StoreHost> CredentialStore<H> {
         if enc_present {
             match std::fs::read_to_string(&enc_file) {
                 Ok(raw) => match unwrap_credential(&raw) {
-                    Ok(decoded) if !decoded.is_empty() => return decoded,
+                    Ok(decoded) if !decoded.is_empty() => return (decoded, false),
                     Ok(_) => {} // empty/whitespace .enc is not a real backup
-                    Err(e) => log::warn!(
-                        "Failed to read credentials file (leaving stored bytes untouched): {e}"
-                    ),
+                    Err(e) => {
+                        log::warn!(
+                            "Failed to read credentials file (leaving stored bytes untouched): {e}"
+                        );
+                        failed = true;
+                    }
                 },
-                Err(e) => log::warn!("Failed to read credentials file: {e}"),
+                Err(e) => {
+                    log::warn!("Failed to read credentials file: {e}");
+                    failed = true;
+                }
             }
         }
 
         if self.host.platform() == Platform::Macos {
             match self.kc_read_backup(account_num, email) {
-                Ok(v) => return v,
-                Err(e) => log::warn!("Failed to read credentials from Keychain: {e}"),
+                Ok(v) => return (v, failed),
+                Err(e) => {
+                    log::warn!("Failed to read credentials from Keychain: {e}");
+                    failed = true;
+                }
             }
         }
-        String::new()
+        (String::new(), failed)
     }
 
     /// Write account credentials to backup (pure I/O — no session
@@ -1879,7 +1975,7 @@ impl<H: StoreHost> CredentialStore<H> {
                         .map_err(|e| {
                             CredentialError::Write(format!(
                                 "failed to reconcile .enc backup after Keychain write for \
-                                 slot {account_num} ({email}): {e}"
+                                 slot {account_num}: {e}"
                             ))
                         });
                 }
@@ -1892,9 +1988,12 @@ impl<H: StoreHost> CredentialStore<H> {
         // File mode: write the .enc atomically, then (macOS) best-effort
         // drop the stale Keychain copy.
         if let Err(e) = self.write_backup_enc(account_num, email, credentials) {
-            log::warn!("Failed to write credentials file: {e}");
+            // The full error names the file, and the file name holds the email.
+            let inner = e.get_ref().and_then(|inner| inner.source());
+            let cause = inner.map_or_else(|| e.kind().to_string(), ToString::to_string);
+            log::warn!("Failed to write credentials file: {cause}");
             return Err(CredentialError::Write(format!(
-                "failed to write credentials file: {e}"
+                "failed to write credentials file: {cause}"
             )));
         }
         if self.host.platform() == Platform::Macos {
@@ -2265,6 +2364,98 @@ impl<H: StoreHost> CredentialStore<H> {
             }
         }
         entries
+    }
+
+    // -- replacement logins that could not be saved --------------------------
+    //
+    // Renewing a login uses the old one up, so a replacement that can't go to
+    // its slot is kept here until it can. The file name carries the slot and
+    // the login it replaces, so no separate record can get out of step.
+
+    fn successor_prefix(account_num: &str) -> String {
+        format!("successor-{account_num}-")
+    }
+
+    /// Keep `successor`, the replacement for `spent` in slot `account_num`.
+    pub fn stash_successor(
+        &mut self,
+        account_num: &str,
+        spent: &str,
+        successor: &str,
+    ) -> Result<(), CredentialError> {
+        let entry_id = format!(
+            "{}{}-{}",
+            Self::successor_prefix(account_num),
+            fingerprint_hash(spent),
+            random_hex_suffix(3)
+        );
+        self.atomic_envelope_write(&self.stash_entry_path(&entry_id), successor)?;
+        Ok(())
+    }
+
+    /// The replacements kept for slot `account_num`. An error means the list
+    /// can't be read, so nobody knows whether the slot's login is used up.
+    pub fn stashed_successors(
+        &self,
+        account_num: &str,
+    ) -> Result<Vec<StashedSuccessor>, CredentialError> {
+        let not_found = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+        if let Err(e) = std::fs::read(self.stash_manifest_path()) {
+            if !not_found(&e) {
+                return Err(e.into());
+            }
+        }
+        let files = match std::fs::read_dir(self.host.credentials_dir()) {
+            Ok(files) => files,
+            Err(e) if not_found(&e) => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let prefix = Self::successor_prefix(account_num);
+        let mut found = Vec::new();
+        for file in files {
+            let name = file?.file_name();
+            let Some(entry_id) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(".unclaimed-"))
+                .and_then(|name| name.strip_suffix(".enc"))
+            else {
+                continue;
+            };
+            let Some((replaces, _)) = entry_id
+                .strip_prefix(&prefix)
+                .and_then(|rest| rest.split_once('-'))
+            else {
+                continue;
+            };
+            found.push(StashedSuccessor {
+                entry_id: entry_id.to_string(),
+                replaces: replaces.to_string(),
+            });
+        }
+        Ok(found)
+    }
+
+    /// The kept login that replaces `spent` in slot `account_num`, if any.
+    pub fn stashed_successor_of(
+        &self,
+        account_num: &str,
+        spent: &str,
+    ) -> Result<Option<(StashedSuccessor, String)>, CredentialError> {
+        let entries = self.stashed_successors(account_num)?;
+        let Some(entry) = entries.into_iter().find(|entry| entry.is_for(spent)) else {
+            return Ok(None);
+        };
+        let raw = std::fs::read_to_string(self.stash_entry_path(&entry.entry_id))?;
+        let login = unwrap_credential(&raw).map_err(CredentialError::Snapshot)?;
+        Ok(Some((entry, login)))
+    }
+
+    /// Drop a kept login that has been used or is out of date.
+    pub fn remove_stashed_successor(&self, entry: &StashedSuccessor) -> io::Result<()> {
+        match std::fs::remove_file(self.stash_entry_path(&entry.entry_id)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 }
 

@@ -58,6 +58,14 @@ export interface SpendWindow extends UsageWindow {
   severity?: string;
 }
 
+/** Dollars spent on an account with no limit. Never a percentage. */
+export interface OpenSpend {
+  /** Major currency units spent this month, e.g. 3.08. */
+  used: number;
+  currency: string;
+  resetsAt?: string;
+}
+
 export interface Usage {
   fiveHour?: UsageWindow;
   sevenDay?: SevenDayWindow;
@@ -65,6 +73,10 @@ export interface Usage {
   scoped?: ScopedWindow[];
   /** Present on enterprise accounts, which have no rate-limit windows at all. */
   spend?: SpendWindow;
+  /** Spend with no limit set. Present instead of `spend`, never beside it. */
+  openSpend?: OpenSpend;
+  /** Windows the account has but the server sent no number for. Show a dash, never 0. */
+  unread?: Array<"fiveHour" | "sevenDay">;
 }
 
 /**
@@ -122,6 +134,10 @@ export interface Account {
   kind?: AccountKind;
   /** Dollar figures, on API-key accounts only. */
   billing?: Billing;
+  /** ISO instant the sign-in itself ends. Absent means unknown, never "expired". */
+  loginExpiresAt?: string;
+  /** The account's colour, 1..5, when the user picked one. See `accountColour`. */
+  colour?: number;
 }
 
 /** A Claude subscription (quota windows) or a Console API key (pay as you go). */
@@ -200,17 +216,35 @@ export interface Snapshot {
 
 // ── derived helpers ──────────────────────────────────────────────────────────
 
+let countFable = false;
+
+/** The "I mostly use Fable" setting, kept in step by `useSettings`. Off until the settings are read. */
+export function setCountFable(on: boolean): void {
+  countFable = on;
+}
+
+/** Per-model windows that count as a limit. Mirrors `Usage::limiting_scoped`. */
+function limitingScoped(u: Usage): ScopedWindow[] {
+  return (u.scoped ?? []).filter((s) => countFable || !s.name.toLowerCase().includes("fable"));
+}
+
+/** The money cap, only when there are no plan limits. Mirrors `Usage::limiting_spend`. */
+function limitingSpend(u: Usage): SpendWindow | undefined {
+  return u.fiveHour || u.sevenDay || u.unread?.length ? undefined : u.spend;
+}
+
 /** Every window that gates this account, as `[label, pct]`. */
 export function bindingWindows(u: Usage | undefined): Array<[string, number]> {
   if (!u) return [];
   const out: Array<[string, number]> = [];
   if (u.fiveHour) out.push(["5h", u.fiveHour.pct]);
   if (u.sevenDay) out.push(["7d", u.sevenDay.pct]);
-  for (const s of u.scoped ?? []) out.push([s.name, s.pct]);
+  for (const s of limitingScoped(u)) out.push([s.name, s.pct]);
   // Mirrors Account::binding_windows in src-tauri/src/model.rs. An enterprise
   // account has nothing else, so omitting it made the account unmeasurable
   // rather than simply limited by something different.
-  if (u.spend) out.push(["spend", u.spend.pct]);
+  const spend = limitingSpend(u);
+  if (spend) out.push(["spend", spend.pct]);
   return out;
 }
 
@@ -226,8 +260,9 @@ export function bindingWindow(u: Usage | undefined): UsageWindow | null {
   const windows: UsageWindow[] = [];
   if (u.fiveHour) windows.push(u.fiveHour);
   if (u.sevenDay) windows.push(u.sevenDay);
-  for (const scoped of u.scoped ?? []) windows.push(scoped);
-  if (u.spend) windows.push(u.spend);
+  windows.push(...limitingScoped(u));
+  const spend = limitingSpend(u);
+  if (spend) windows.push(spend);
 
   let binding: UsageWindow | null = null;
   for (const candidate of windows) if (!binding || candidate.pct > binding.pct) binding = candidate;
@@ -332,7 +367,7 @@ export function windowHeadroom(u: Usage | undefined): number | null {
   const pcts: number[] = [];
   if (u.fiveHour) pcts.push(u.fiveHour.pct);
   if (u.sevenDay) pcts.push(u.sevenDay.pct);
-  for (const s of u.scoped ?? []) pcts.push(s.pct);
+  for (const s of limitingScoped(u)) pcts.push(s.pct);
   return pcts.length ? 100 - Math.max(...pcts) : null;
 }
 
@@ -347,7 +382,7 @@ export function windowHeadroom(u: Usage | undefined): number | null {
  */
 export function isEnterprise(usage: Usage | undefined): boolean {
   if (!usage?.spend) return false;
-  return !usage.fiveHour && !usage.sevenDay && (usage.scoped?.length ?? 0) === 0;
+  return !usage.fiveHour && !usage.sevenDay && !usage.unread?.length && (usage.scoped?.length ?? 0) === 0;
 }
 
 /** "$3.08 of $200.00" — the cap in the words the web UI uses. */
@@ -516,6 +551,8 @@ export interface Settings {
    * a missing value as on. Mirrors `Settings::skip_account_dialog`.
    */
   skipAccountDialog?: boolean;
+  /** "I mostly use Fable": count the Fable weekly limit when switching. Default off. */
+  countFable?: boolean;
 }
 
 export interface SettingsSnapshot {

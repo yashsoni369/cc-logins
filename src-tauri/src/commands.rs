@@ -621,6 +621,35 @@ pub async fn set_account_alias(
     Ok(snap)
 }
 
+/// Before an update is installed: the Windows installer ends the app without
+/// warning, so no login may be mid-renewal. `false` undoes it after a failure.
+#[tauri::command]
+pub async fn hold_renewals(hold: bool) -> IpcResult<()> {
+    if !hold {
+        crate::oauth_refresh::allow_renewals();
+    } else if crate::oauth_refresh::stop_new_renewals() {
+        let wait = crate::oauth_refresh::RENEWAL_WAIT;
+        off_runtime(move || crate::oauth_refresh::wait_for_renewals(wait)).await?;
+    }
+    Ok(())
+}
+
+/// Set (1 to 5) or, with `None`, clear an account's colour.
+#[tauri::command]
+pub async fn set_account_colour(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+    account_number: u32,
+    colour: Option<u8>,
+) -> IpcResult<Snapshot> {
+    refuse_if_recovery_required()?;
+    let task = move || switcher::set_account_colour(account_number, colour);
+    off_runtime(task).await??;
+    let snap = snapshot_uncached(&state).await?;
+    crate::poller::publish_snapshot(&app, &snap);
+    Ok(snap)
+}
+
 /// Set or clear an API account's monthly limit and prepaid balance.
 #[tauri::command]
 pub async fn set_billing_limits(
@@ -1169,6 +1198,7 @@ pub fn update_settings(
     input: UpdateSettingsInput,
 ) -> IpcResult<crate::settings::SettingsSnapshot> {
     let skip_account_dialog_changed = input.patch.skip_account_dialog.is_some();
+    let count_fable_changed = input.patch.count_fable.is_some();
     let updated = update_settings_at(&state, input, chrono::Utc::now(), |snapshot| {
         app.emit(SETTINGS_UPDATED_EVENT, snapshot)
     })?;
@@ -1187,7 +1217,12 @@ pub fn update_settings(
     // The tray menu's percentages follow the used/left display setting; the
     // last snapshot, of any age, is enough to relabel them.
     if let Some(snapshot) = state.cached_snapshot(std::time::Duration::MAX) {
-        crate::tray_menu::schedule_update(&app, &snapshot);
+        if count_fable_changed {
+            // Same readings, but which of them is the limit has changed.
+            crate::poller::publish_snapshot(&app, &snapshot);
+        } else {
+            crate::tray_menu::schedule_update(&app, &snapshot);
+        }
     }
     Ok(updated)
 }

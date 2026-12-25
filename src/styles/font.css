@@ -1,0 +1,7 @@
+@font-face {
+  font-family: "Mona Sans";
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  font-display: block;
+  src: url("../assets/mona-sans.woff2") format("woff2");
+}

@@ -99,8 +99,8 @@ use crate::credentials::{
     self, CredentialError, CredentialStore, Platform as CredPlatform, StoreHost,
 };
 use crate::model::{
-    Account, AccountKind, BillingLimits, EnvKind, EnvStatus, Environment, Snapshot, SpendWindow,
-    Usage, UsageStatus, UsageWindow,
+    Account, AccountKind, BillingLimits, EnvKind, EnvStatus, Environment, OpenSpend, Snapshot,
+    SpendWindow, Usage, UsageStatus, UsageWindow,
 };
 use crate::oauth;
 use crate::oauth_quarantine::OAuthQuarantine;
@@ -331,11 +331,79 @@ fn read_account_config_at(root: &Path, account_num: &str, email: &str) -> Option
 }
 
 /// Slot number of the live login, or `None` when there is none or it is
-/// unmanaged. Mirrors `_get_current_account` + `_find_account_slot`:
-/// identity is read from `~/.claude.json`'s `oauthAccount` block (never from
-/// the stored `activeAccountNumber`, which is just cswap's own memory of
-/// where it left things and can drift from what's actually live).
+/// unmanaged. Decided from the login itself, see [`live_account_number`]
+/// (never from the stored `activeAccountNumber`, which is just cswap's own
+/// memory of where it left things and can drift from what's actually live).
 fn current_account_number(data: &Map<String, Value>) -> Option<String> {
+    let mut store = CredentialStore::new(GuiStoreHost);
+    let live = store.read_active_credentials_certain();
+    live_account_number(&mut store, data, live.as_deref())
+}
+
+/// Which slot `live` belongs to, mirroring cswap's `_active_slot`: the ids
+/// inside the login, then a slot whose backup is the same login, then the name
+/// in `~/.claude.json`, which another program can change under the login.
+fn live_account_number(
+    store: &mut CredentialStore<GuiStoreHost>,
+    data: &Map<String, Value>,
+    live: Option<&str>,
+) -> Option<String> {
+    let labelled = labelled_account_number(data);
+    let Some(live) = live.filter(|live| !live.is_empty()) else {
+        return labelled;
+    };
+    let accounts = data.get("accounts").and_then(Value::as_object)?;
+    let text = |record: &Value, key: &str| {
+        let value = record.get(key).and_then(Value::as_str).unwrap_or_default();
+        value.trim().to_string()
+    };
+
+    let mut ruled_out: Vec<&String> = Vec::new();
+    if let (Some(account_id), org_id) = oauth::login_ids(live) {
+        let org_id = org_id.unwrap_or_default();
+        let mut fits: Vec<(&String, String)> = Vec::new();
+        for (num, record) in accounts {
+            let (uuid, org) = (text(record, "uuid"), text(record, "organizationUuid"));
+            if uuid.is_empty() {
+                continue;
+            }
+            if uuid == account_id && (org == org_id || org.is_empty() || org_id.is_empty()) {
+                fits.push((num, org));
+            } else {
+                ruled_out.push(num);
+            }
+        }
+        if fits.len() > 1 {
+            fits.retain(|(_, org)| *org == org_id);
+        }
+        if let [(num, _)] = fits.as_slice() {
+            return Some((*num).clone());
+        }
+    }
+
+    let mut holds_live = |num: &String| {
+        let email = accounts.get(num).map(|record| text(record, "email"));
+        email.is_some_and(|email| {
+            same_oauth_lineage(&store.read_account_credentials(num, &email), live)
+        })
+    };
+    let labelled = labelled.filter(|num| !ruled_out.contains(&num));
+    if labelled.as_ref().is_some_and(&mut holds_live) {
+        return labelled;
+    }
+    let holders: Vec<&String> = accounts
+        .keys()
+        .filter(|num| !ruled_out.contains(num) && labelled.as_ref() != Some(*num))
+        .filter(|num| holds_live(num))
+        .collect();
+    match holders.as_slice() {
+        [num] => Some((*num).clone()),
+        _ => labelled,
+    }
+}
+
+/// The slot named by `~/.claude.json`'s `oauthAccount` block.
+fn labelled_account_number(data: &Map<String, Value>) -> Option<String> {
     let text = std::fs::read_to_string(paths::global_config_path()).ok()?;
     let config: Value = serde_json::from_str(&text).ok()?;
     let oauth_account = config.get("oauthAccount")?.as_object()?;
@@ -379,6 +447,12 @@ pub fn read_accounts() -> Result<Vec<Account>, SwitchError> {
 }
 
 fn accounts_from_sequence(data: &Map<String, Value>) -> Vec<Account> {
+    accounts_with_active(data, current_account_number(data))
+}
+
+/// [`accounts_from_sequence`] with the account in use already decided. `None`
+/// marks none, for callers that don't look at `active`.
+fn accounts_with_active(data: &Map<String, Value>, active_num: Option<String>) -> Vec<Account> {
     let accounts_map = match data.get("accounts").and_then(Value::as_object) {
         Some(m) => m,
         None => return Vec::new(),
@@ -401,8 +475,6 @@ fn accounts_from_sequence(data: &Map<String, Value>) -> Vec<Account> {
             nums
         }
     };
-
-    let active_num = current_account_number(data);
 
     let mut out = Vec::with_capacity(order.len());
     for num_str in order {
@@ -442,6 +514,11 @@ fn accounts_from_sequence(data: &Map<String, Value>) -> Vec<Account> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        let colour = record
+            .get("colour")
+            .and_then(Value::as_u64)
+            .and_then(|colour| u8::try_from(colour).ok())
+            .filter(|colour| ACCOUNT_COLOURS.contains(colour));
         // Disabled ("held out of rotation") is a separate boolean field in
         // cswap's JSON; this model folds it into `UsageStatus::Disabled`,
         // which is exactly what that variant's doc comment describes and is
@@ -487,6 +564,8 @@ fn accounts_from_sequence(data: &Map<String, Value>) -> Vec<Account> {
             kind,
             billing: None,
             billing_limits,
+            login_expires_at: None,
+            colour,
         });
     }
     out
@@ -653,6 +732,20 @@ fn same_oauth_lineage(left: &str, right: &str) -> bool {
         && oauth::credential_fingerprint(left) == oauth::credential_fingerprint(right)
 }
 
+/// Whether `backup` is a later login than `live`. An old Claude window can
+/// write its older login back; that must not replace the newer backup.
+fn backup_is_newer(backup: &str, live: &str) -> bool {
+    let expiry = |credentials: &str| {
+        oauth::extract_oauth_data(credentials)?
+            .get("expiresAt")?
+            .as_f64()
+            .filter(|at| *at > 0.0)
+    };
+    complete_oauth(backup)
+        && !same_oauth_lineage(backup, live)
+        && matches!((expiry(backup), expiry(live)), (Some(backup), Some(live)) if backup > live)
+}
+
 async fn fetch_normalized_usage(
     network: &dyn oauth::OAuthNetwork,
     credentials: &str,
@@ -681,7 +774,7 @@ async fn resync_active_backup_if_current(
     if current_account_number(&sequence).as_deref() != Some(account.number.to_string().as_str()) {
         return Err(ActiveUsageError::Unavailable);
     }
-    let current = accounts_from_sequence(&sequence)
+    let current = accounts_with_active(&sequence, None)
         .into_iter()
         .find(|current| {
             current.number == account.number
@@ -694,12 +787,99 @@ async fn resync_active_backup_if_current(
         if store.read_active_credentials().value.as_deref() != Some(expected_live) {
             return Err(ActiveUsageError::Unavailable);
         }
+        let backup = store
+            .read_account_credentials_checked(&current.number.to_string(), &current.email)
+            .map_err(|_| ActiveUsageError::Unavailable)?;
+        if backup_is_newer(&backup, expected_live) {
+            return Ok(());
+        }
         store
             .write_account_credentials(&current.number.to_string(), &current.email, expected_live)
             .map_err(|_| ActiveUsageError::Unavailable)?;
     }
     drop(locks);
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiveWrite {
+    Written,
+    /// A different login is there now. It was left alone.
+    Changed,
+    /// The live login could not be read for certain, so nothing was written.
+    Unseen,
+    Failed,
+}
+
+/// Write `login` over the live login only while that is still `expected`: a new
+/// sign-in may have landed since it was read. `write_unseen` is for a login
+/// that could not be saved anywhere else.
+fn write_live_if_unchanged(
+    store: &mut CredentialStore<GuiStoreHost>,
+    expected: &str,
+    login: &str,
+    write_unseen: bool,
+) -> LiveWrite {
+    let now = store.read_active_credentials_certain();
+    let login = match now.as_deref() {
+        None if write_unseen => login.to_string(),
+        None => return LiveWrite::Unseen,
+        Some(now) if now == expected || same_oauth_lineage(now, expected) => {
+            match credentials::shared_credential_fields(Some(now)) {
+                Some(shared) => credentials::merge_shared_credential_fields(login, &shared),
+                None => login.to_string(),
+            }
+        }
+        Some(_) => return LiveWrite::Changed,
+    };
+    match store.write_refreshed_oauth_credentials(&login) {
+        Ok(()) => LiveWrite::Written,
+        Err(_) => LiveWrite::Failed,
+    }
+}
+
+/// Finish an earlier renewal of the account in use whose new login was kept
+/// aside. Returns the live login and backup as they are now.
+fn adopt_active_successor(
+    store: &mut CredentialStore<GuiStoreHost>,
+    account: &Account,
+    live: String,
+    backup: String,
+) -> Result<(String, String), ActiveUsageError> {
+    let number = account.number.to_string();
+    let live_is_login = complete_oauth(&live);
+    let spent = if live_is_login { &live } else { &backup };
+    if spent.is_empty() {
+        return Ok((live, backup));
+    }
+    let Some((entry, successor)) = store
+        .stashed_successor_of(&number, spent)
+        .map_err(|_| ActiveUsageError::Unavailable)?
+    else {
+        return Ok((live, backup));
+    };
+    if backup_is_newer(&backup, &successor) {
+        return Ok((live, backup));
+    }
+    store
+        .write_account_credentials(&number, &account.email, &successor)
+        .map_err(|_| ActiveUsageError::Unavailable)?;
+    if live_is_login {
+        if write_live_if_unchanged(store, &live, &successor, false) != LiveWrite::Written {
+            return Err(ActiveUsageError::Unavailable);
+        }
+        cache_active_usage_provenance(account, &successor, ProvenanceVerdict::Owned);
+    }
+    log::info!("Account {number}: put the new login kept aside earlier in place");
+    if store.remove_stashed_successor(&entry).is_err() {
+        log::warn!("Account {number}: could not remove a used kept login");
+    }
+    let live = if live_is_login {
+        successor.clone()
+    } else {
+        live
+    };
+    Ok((live, successor))
 }
 
 /// Fetch active usage while preserving cswap/Claude refresh-token ownership.
@@ -724,7 +904,7 @@ async fn fetch_active_usage_with_network(
         let observed_fingerprint = oauth::credential_fingerprint(observed_live)
             .unwrap_or_else(|| oauth_refresh::credential_generation(observed_live));
         if OAuthQuarantine::new(paths::backup_root())
-            .is_rejected(&account.stable_key(), &observed_fingerprint)
+            .is_rejected(&account.refresh_key(), &observed_fingerprint)
         {
             return Err(ActiveUsageError::ReloginRequired);
         }
@@ -774,9 +954,9 @@ async fn fetch_active_usage_with_network(
     // as inactive can therefore finish and persist its successor before the
     // active path re-reads live state, preventing duplicate grant use.
     let refresh_leases = oauth_refresh::FileRefreshLeases::new(paths::backup_root(), lock_timeout);
-    let stable_key = account.stable_key();
+    let refresh_key = account.refresh_key();
     let refresh_lease = refresh_leases
-        .acquire(&stable_key)
+        .acquire(&refresh_key)
         .await
         .map_err(|_| ActiveUsageError::Unavailable)?;
 
@@ -792,7 +972,7 @@ async fn fetch_active_usage_with_network(
     if current_account_number(&sequence).as_deref() != Some(account.number.to_string().as_str()) {
         return Err(ActiveUsageError::Unavailable);
     }
-    let current_account = accounts_from_sequence(&sequence)
+    let current_account = accounts_with_active(&sequence, None)
         .into_iter()
         .find(|current| {
             current.number == account.number
@@ -802,22 +982,21 @@ async fn fetch_active_usage_with_network(
         .ok_or(ActiveUsageError::Unavailable)?;
     let (live, backup) = {
         let mut store = CredentialStore::new(GuiStoreHost);
-        let active = store.read_active_credentials();
-        if active.keychain_unavailable && active.value.as_deref().unwrap_or_default().is_empty() {
-            return Err(ActiveUsageError::Unavailable);
-        }
-        let live = active.value.ok_or(ActiveUsageError::Unavailable)?;
-        (
-            live,
-            store.read_account_credentials(
+        let live = store
+            .read_active_credentials_certain()
+            .ok_or(ActiveUsageError::Unavailable)?;
+        let backup = store
+            .read_account_credentials_checked(
                 &current_account.number.to_string(),
                 &current_account.email,
-            ),
-        )
+            )
+            .map_err(|_| ActiveUsageError::Unavailable)?;
+        adopt_active_successor(&mut store, &current_account, live, backup)?
     };
 
     let live_changed = live != observed_live;
-    if live_changed && complete_oauth(&live) && !oauth_expired(&live) {
+    let live_is_older = backup_is_newer(&backup, &live);
+    if live_changed && complete_oauth(&live) && !oauth_expired(&live) && !live_is_older {
         let licensed = same_oauth_lineage(&live, &backup)
             || cached_active_usage_provenance(&current_account, &live)
                 == Some(ProvenanceVerdict::Owned);
@@ -860,10 +1039,12 @@ async fn fetch_active_usage_with_network(
         }
     }
 
+    let expected_live = live.clone();
     let (working, restore_live) = if complete_oauth(&backup) && !oauth_expired(&backup) {
         let restore_live = live != backup;
         (backup, restore_live)
     } else if complete_oauth(&live)
+        && !live_is_older
         && (same_oauth_lineage(&live, &backup)
             || cached_active_usage_provenance(&current_account, &live)
                 == Some(ProvenanceVerdict::Owned))
@@ -878,15 +1059,21 @@ async fn fetch_active_usage_with_network(
     let working_fingerprint = oauth::credential_fingerprint(&working)
         .unwrap_or_else(|| oauth_refresh::credential_generation(&working));
     if OAuthQuarantine::new(paths::backup_root())
-        .is_rejected(&current_account.stable_key(), &working_fingerprint)
+        .is_rejected(&current_account.refresh_key(), &working_fingerprint)
     {
         return Err(ActiveUsageError::ReloginRequired);
     }
-    if restore_live {
-        CredentialStore::new(GuiStoreHost)
-            .write_refreshed_oauth_credentials(&working)
-            .map_err(|_| ActiveUsageError::Unavailable)?;
-    }
+    let expected_live = if restore_live {
+        let mut store = CredentialStore::new(GuiStoreHost);
+        if write_live_if_unchanged(&mut store, &expected_live, &working, false)
+            != LiveWrite::Written
+        {
+            return Err(ActiveUsageError::Unavailable);
+        }
+        working.clone()
+    } else {
+        expected_live
+    };
 
     if !oauth_expired(&working) && !force_refresh {
         drop(locks);
@@ -896,14 +1083,22 @@ async fn fetch_active_usage_with_network(
             .map_err(|_| ActiveUsageError::Unavailable);
     }
 
+    let permit = oauth_refresh::RenewalPermit::begin().ok_or(ActiveUsageError::Unavailable)?;
+    let number = current_account.number.to_string();
+    let login = oauth::short_fingerprint(&working);
+    log::info!("Refresh starting for account {number}, in use (login {login})");
     let refresh = network.refresh(&working).await;
     let Some(successor) = refresh.credentials else {
+        log::info!(
+            "Refresh ended for account {number} (login {login}): no new login, {:?}",
+            refresh.error
+        );
         if refresh.error == Some(oauth::RefreshError::InvalidGrant) {
             let fingerprint = oauth::credential_fingerprint(&working)
                 .unwrap_or_else(|| oauth_refresh::credential_generation(&working));
             OAuthQuarantine::new(paths::backup_root())
                 .reject(
-                    &current_account.stable_key(),
+                    &current_account.refresh_key(),
                     &fingerprint,
                     chrono::Utc::now(),
                 )
@@ -912,26 +1107,37 @@ async fn fetch_active_usage_with_network(
         }
         return Err(ActiveUsageError::Unavailable);
     };
+    log::info!(
+        "Refresh ended for account {number} (login {login}): new login {}",
+        oauth::short_fingerprint(&successor)
+    );
     if !complete_oauth(&successor) {
         return Err(ActiveUsageError::Unavailable);
     }
 
-    let (backup_write, live_write) = {
+    // The old login is used up: keep the new one somewhere first, then put it
+    // in the live store unless a new sign-in got there meanwhile.
+    let live_write = {
         let mut store = CredentialStore::new(GuiStoreHost);
-        let backup_write = store.write_account_credentials(
-            &current_account.number.to_string(),
-            &current_account.email,
-            &successor,
-        );
-        let live_write = store.write_refreshed_oauth_credentials(&successor);
-        (backup_write, live_write)
+        let mut kept = store
+            .write_account_credentials(&number, &current_account.email, &successor)
+            .is_ok();
+        if !kept {
+            kept = store.stash_successor(&number, &working, &successor).is_ok();
+            log::warn!("Account {number}: its backup could not take the new login (kept: {kept})");
+        }
+        let live_write = write_live_if_unchanged(&mut store, &expected_live, &successor, !kept);
+        if live_write != LiveWrite::Written {
+            log::warn!("Account {number}: new login not put in the live store: {live_write:?}");
+            if !kept {
+                log::error!("Account {number}: new login could not be saved anywhere");
+            }
+        }
+        live_write
     };
-    match (backup_write, live_write) {
-        (Err(backup_error), Ok(())) => log::warn!(
-            "active OAuth successor reached live storage but backup persistence failed: {backup_error}"
-        ),
-        (_, Err(_)) => return Err(ActiveUsageError::Unavailable),
-        (Ok(()), Ok(())) => {}
+    drop(permit);
+    if live_write != LiveWrite::Written {
+        return Err(ActiveUsageError::Unavailable);
     }
     // This process consumed the predecessor grant, so the returned
     // successor is definitively this slot's lineage. Keep that evidence even
@@ -941,7 +1147,7 @@ async fn fetch_active_usage_with_network(
     let successor_fingerprint = oauth::credential_fingerprint(&successor)
         .unwrap_or_else(|| oauth_refresh::credential_generation(&successor));
     if let Err(error) = OAuthQuarantine::new(paths::backup_root())
-        .clear_obsolete(&current_account.stable_key(), &successor_fingerprint)
+        .clear_obsolete(&current_account.refresh_key(), &successor_fingerprint)
     {
         log::warn!("could not clear obsolete OAuth quarantine after active refresh: {error}");
     }
@@ -957,24 +1163,27 @@ async fn fetch_active_usage(
     observed_live: &str,
     observed_backup: &str,
 ) -> Result<oauth::UsageResult, ActiveUsageError> {
-    let network = oauth::ReqwestOAuthNetwork::with_refresh_timeout(Duration::from_secs(6));
-    fetch_active_usage_with_network(
-        account,
-        observed_live,
-        observed_backup,
-        &network,
-        Duration::from_secs(10),
-    )
+    // In its own task: once the request is sent, saving the reply must finish
+    // even if whoever asked for this reading has gone away.
+    let account = account.clone();
+    let (live, backup) = (observed_live.to_string(), observed_backup.to_string());
+    oauth_refresh::run_to_completion(async move {
+        let network = oauth::ReqwestOAuthNetwork::with_refresh_timeout(Duration::from_secs(6));
+        let timeout = Duration::from_secs(10);
+        fetch_active_usage_with_network(&account, &live, &backup, &network, timeout).await
+    })
     .await
+    .unwrap_or(Err(ActiveUsageError::Unavailable))
 }
 
 fn production_refresh_coordinator(timeout: Duration) -> RefreshCoordinator {
     RefreshCoordinator::new(
         Arc::new(oauth::ReqwestOAuthNetwork::default()),
         Arc::new(GuiGenerationStore::new(timeout)),
+        // Long enough to outlast a renewal already running for the account.
         Arc::new(oauth_refresh::FileRefreshLeases::new(
             paths::backup_root(),
-            timeout,
+            timeout + oauth::IDLE_REFRESH_TIMEOUT,
         )),
         Arc::new(oauth_refresh::SystemClock),
     )
@@ -992,8 +1201,7 @@ impl GuiGenerationStore {
     ) -> Result<Option<T>, String> {
         let _lock = crate::locking::acquire_or_err(vault_lock_path(), self.timeout)
             .map_err(|error| error.to_string())?;
-        let account = read_accounts()
-            .map_err(|error| error.to_string())?
+        let account = accounts_with_active(&read_sequence_data().unwrap_or_default(), None)
             .into_iter()
             .find(|account| {
                 account.number.to_string() == identity.number
@@ -1011,8 +1219,9 @@ impl GuiGenerationStore {
 impl GenerationStore for GuiGenerationStore {
     fn read(&self, identity: &AccountIdentity) -> Result<Option<StoredGeneration>, String> {
         self.with_current(identity, |store, account| {
-            let credentials =
-                store.read_account_credentials(&account.number.to_string(), &account.email);
+            let credentials = store
+                .read_account_credentials_checked(&account.number.to_string(), &account.email)
+                .map_err(|error| error.to_string())?;
             Ok((!credentials.is_empty()).then(|| StoredGeneration::new(credentials)))
         })
         .map(Option::flatten)
@@ -1026,7 +1235,9 @@ impl GenerationStore for GuiGenerationStore {
     ) -> Result<CompareAndStore, String> {
         self.with_current(identity, |store, account| {
             let number = account.number.to_string();
-            let current = store.read_account_credentials(&number, &account.email);
+            let current = store
+                .read_account_credentials_checked(&number, &account.email)
+                .map_err(|error| error.to_string())?;
             if current.is_empty() {
                 return Ok(CompareAndStore::Missing);
             }
@@ -1041,14 +1252,7 @@ impl GenerationStore for GuiGenerationStore {
             store
                 .write_account_credentials(&number, &account.email, &successor.credentials)
                 .map_err(|error| error.to_string())?;
-            OAuthQuarantine::new(paths::backup_root())
-                .clear_obsolete(
-                    &identity.stable_key,
-                    oauth::credential_fingerprint(&successor.credentials)
-                        .as_deref()
-                        .unwrap_or(&successor.generation),
-                )
-                .map_err(|error| error.to_string())?;
+            clear_dead_login_record(&identity.refresh_key(), &successor.credentials);
             Ok(CompareAndStore::Persisted(successor))
         })
         .map(|result| result.unwrap_or(CompareAndStore::Missing))
@@ -1059,7 +1263,7 @@ impl GenerationStore for GuiGenerationStore {
             .unwrap_or_else(|| oauth_refresh::credential_generation(credentials));
         self.with_current(identity, |_, _| {
             Ok(OAuthQuarantine::new(paths::backup_root())
-                .is_rejected(&identity.stable_key, &fingerprint))
+                .is_rejected(&identity.refresh_key(), &fingerprint))
         })
         .map(|value| value.unwrap_or(false))
     }
@@ -1081,11 +1285,96 @@ impl GenerationStore for GuiGenerationStore {
             let fingerprint = oauth::credential_fingerprint(credentials)
                 .unwrap_or_else(|| expected_generation.to_string());
             OAuthQuarantine::new(paths::backup_root())
-                .reject(&identity.stable_key, &fingerprint, chrono::Utc::now())
+                .reject(&identity.refresh_key(), &fingerprint, chrono::Utc::now())
                 .map_err(|error| error.to_string())?;
             Ok(true)
         })
         .map(|value| value.unwrap_or(false))
+    }
+
+    fn adopt_stashed(&self, identity: &AccountIdentity) -> Result<(), String> {
+        let list = |store: &CredentialStore<GuiStoreHost>| {
+            store
+                .stashed_successors(&identity.number)
+                .map_err(|error| error.to_string())
+        };
+        if list(&CredentialStore::new(GuiStoreHost))?.is_empty() {
+            return Ok(());
+        }
+        self.with_current(identity, |store, account| {
+            let number = account.number.to_string();
+            let backup = store
+                .read_account_credentials_checked(&number, &account.email)
+                .map_err(|error| error.to_string())?;
+            if backup.is_empty() {
+                return Ok(());
+            }
+            let kept = store
+                .stashed_successor_of(&number, &backup)
+                .map_err(|error| error.to_string())?;
+            if let Some((entry, successor)) = kept {
+                store
+                    .write_account_credentials(&number, &account.email, &successor)
+                    .map_err(|error| error.to_string())?;
+                clear_dead_login_record(&identity.refresh_key(), &successor);
+                log::info!("Account {number}: put the new login kept aside earlier in place");
+                if store.remove_stashed_successor(&entry).is_err() {
+                    log::warn!("Account {number}: could not remove a used kept login");
+                }
+                return Ok(());
+            }
+
+            // Kept logins for something this slot no longer holds. Dropped only
+            // once the slot has a working login and Claude Code isn't on theirs.
+            if oauth_expired(&backup) || refuse_pending_recovery().is_err() {
+                return Ok(());
+            }
+            let Some(live) = store.read_active_credentials_certain() else {
+                return Ok(());
+            };
+            for entry in list(store)? {
+                if !entry.is_for(&live) && store.remove_stashed_successor(&entry).is_ok() {
+                    log::info!("Account {number}: dropped an out-of-date kept login");
+                }
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    fn stash_successor(
+        &self,
+        identity: &AccountIdentity,
+        spent: &str,
+        successor: &str,
+    ) -> Result<(), String> {
+        CredentialStore::new(GuiStoreHost)
+            .stash_successor(&identity.number, spent, successor)
+            .map_err(|error| error.to_string())
+    }
+
+    fn live_login_holds(&self, credentials: &str) -> Option<bool> {
+        let has_refresh_token = oauth::extract_oauth_data(credentials)
+            .and_then(|oauth| Some(!oauth.get("refreshToken")?.as_str()?.is_empty()))
+            .unwrap_or(false);
+        if !has_refresh_token {
+            return Some(false);
+        }
+        CredentialStore::new(GuiStoreHost)
+            .read_active_credentials_certain()
+            .map(|live| same_oauth_lineage(&live, credentials))
+    }
+}
+
+/// Forget that an account's old login was dead, now that it holds
+/// `credentials`. Not fatal: a record for another login no longer matches.
+fn clear_dead_login_record(refresh_key: &str, credentials: &str) {
+    let fingerprint = oauth::credential_fingerprint(credentials)
+        .unwrap_or_else(|| oauth_refresh::credential_generation(credentials));
+    if let Err(error) =
+        OAuthQuarantine::new(paths::backup_root()).clear_obsolete(refresh_key, &fingerprint)
+    {
+        log::warn!("could not clear obsolete OAuth quarantine: {error}");
     }
 }
 
@@ -1103,16 +1392,8 @@ fn clear_replaced_quarantine(email: &str, organization_uuid: Option<&str>, crede
         organization_uuid: organization_uuid.map(str::to_string),
         ..Account::default()
     }
-    .stable_key();
-    let fingerprint = oauth::credential_fingerprint(credentials)
-        .unwrap_or_else(|| oauth_refresh::credential_generation(credentials));
-    if let Err(error) =
-        OAuthQuarantine::new(paths::backup_root()).clear_obsolete(&identity, &fingerprint)
-    {
-        log::warn!(
-            "could not clear obsolete OAuth quarantine after credential replacement: {error}"
-        );
-    }
+    .refresh_key();
+    clear_dead_login_record(&identity, credentials);
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,15 +1456,17 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
         Vec::with_capacity(accounts.len());
     {
         let mut store = CredentialStore::new(GuiStoreHost);
-        for account in accounts {
-            let (creds, backup) = if account.active {
-                (
-                    Some(store.read_active_credentials()),
-                    store.read_account_credentials(&account.number.to_string(), &account.email),
-                )
-            } else {
-                (None, String::new())
-            };
+        for mut account in accounts {
+            if account.is_pay_as_you_go() {
+                pending.push((account, None, String::new()));
+                continue;
+            }
+            let backup =
+                store.read_account_credentials(&account.number.to_string(), &account.email);
+            let creds = account.active.then(|| store.read_active_credentials());
+            let live = creds.as_ref().and_then(|active| active.value.as_deref());
+            let login = live.filter(|live| complete_oauth(live)).unwrap_or(&backup);
+            account.login_expires_at = oauth::login_expires_at(login);
             pending.push((account, creds, backup));
         }
     }
@@ -1246,7 +1529,7 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
         match result {
             Some(Ok(result)) => {
                 let usage = to_model_usage(&result);
-                cache.record_success(&account.stable_key(), &usage, chrono::Utc::now());
+                cache.record_success(&account.refresh_key(), &usage, chrono::Utc::now());
                 account.usage = Some(usage);
                 account.usage_fetched_at = Some(chrono::Utc::now().to_rfc3339());
                 account.usage_age_seconds = Some(0.0);
@@ -1271,7 +1554,7 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
                 if throttled {
                     rate_limited = true;
                 }
-                let key = account.stable_key();
+                let key = account.refresh_key();
                 cache.record_failure(
                     &key,
                     if throttled {
@@ -1370,6 +1653,12 @@ fn to_model_usage(u: &oauth::UsageResult) -> Usage {
             countdown: sp.countdown.clone(),
             clock: sp.clock.clone(),
         }),
+        open_spend: u.open_spend.as_ref().map(|open| OpenSpend {
+            used: open.used,
+            currency: open.currency.clone(),
+            resets_at: open.resets_at.clone(),
+        }),
+        unread: (!u.unread.is_empty()).then(|| u.unread.clone()),
     }
 }
 
@@ -1456,10 +1745,20 @@ async fn switch_to_with_coordinator(
     ))
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct LiveProvenance {
     live: String,
     resolved: Option<oauth::TokenAccount>,
+}
+
+/// Never prints the login or whose it is.
+impl std::fmt::Debug for LiveProvenance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveProvenance")
+            .field("has_live", &!self.live.is_empty())
+            .field("resolved", &self.resolved.is_some())
+            .finish()
+    }
 }
 
 async fn prefetch_live_provenance() -> LiveProvenance {
@@ -1506,6 +1805,24 @@ fn classify_outgoing_destination(
         log::warn!(
             "live credential tokens are wiped; preserving them outside account {current_num}"
         );
+        return crate::switch_transaction::OutgoingDestination::Unclaimed;
+    }
+    // No Claude login in the live store (only MCP sign-ins, or a key) while the
+    // slot has one: the backup is the only copy.
+    if oauth::extract_oauth_data(live).is_none() && oauth::extract_oauth_data(&own_backup).is_some()
+    {
+        log::warn!("live store holds no Claude login; keeping account {current_num}'s backup");
+        return crate::switch_transaction::OutgoingDestination::Unclaimed;
+    }
+    let holds_key = |credentials: &str| {
+        credentials::looks_like_api_key(Some(credentials)) || wraps_console_key(credentials)
+    };
+    if holds_key(&own_backup) && !holds_key(live) {
+        log::warn!("live store holds no API key; keeping account {current_num}'s stored key");
+        return crate::switch_transaction::OutgoingDestination::Unclaimed;
+    }
+    if backup_is_newer(&own_backup, live) {
+        log::warn!("live login is older than account {current_num}'s backup; keeping the backup");
         return crate::switch_transaction::OutgoingDestination::Unclaimed;
     }
 
@@ -1632,7 +1949,7 @@ fn target_identity_with_timeout(
     timeout: Duration,
 ) -> Result<AccountIdentity, SwitchError> {
     let _lock = crate::locking::acquire_or_err(vault_lock_path(), timeout)?;
-    let account = read_accounts()?
+    let account = accounts_with_active(&read_sequence_data().unwrap_or_default(), None)
         .into_iter()
         .find(|account| account.number == target_number)
         .ok_or_else(|| SwitchError::UnknownAccount(target_number.to_string()))?;
@@ -1660,7 +1977,7 @@ fn switch_to_validated_with_timeout(
 
     // Source of truth for the target's email is the registry, not whatever
     // the caller's (possibly stale) `Account` says.
-    let target_account = accounts_from_sequence(&data)
+    let target_account = accounts_with_active(&data, None)
         .into_iter()
         .find(|account| account.number == target.number)
         .ok_or_else(|| SwitchError::UnknownAccount(num.clone()))?;
@@ -2116,6 +2433,18 @@ fn add_current_account_with_timeout(
         .get("oauthAccount")
         .cloned()
         .unwrap_or_else(|| Value::Object(Map::new()));
+    // The name comes from the settings and the login from the store. Saving
+    // them together when they are two accounts would mislabel the login.
+    let named = oauth_account.get("accountUuid").and_then(Value::as_str);
+    if let (Some(named), (Some(actual), _)) = (named, oauth::login_ids(&live_creds)) {
+        if !named.trim().is_empty() && named.trim() != actual {
+            return Err(SwitchError::InvalidCredential(
+                "Claude Code's settings name a different account than its login; \
+                 sign in to Claude Code again, then add the account"
+                    .to_string(),
+            ));
+        }
+    }
     let email = oauth_account
         .get("emailAddress")
         .and_then(Value::as_str)
@@ -2554,11 +2883,11 @@ fn replace_oauth_credential_with_timeout(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| SwitchError::InvalidCredential("stored account has no email".into()))?
         .to_string();
-    let stable_key = accounts_from_sequence(&data)
+    let refresh_key = accounts_with_active(&data, None)
         .into_iter()
         .find(|account| account.number == account_number)
         .ok_or_else(|| SwitchError::UnknownAccount(number.clone()))?
-        .stable_key();
+        .refresh_key();
 
     let mut store = CredentialStore::new(GuiStoreHost);
     let previous = store.read_account_credentials(&number, &stored_email);
@@ -2579,13 +2908,7 @@ fn replace_oauth_credential_with_timeout(
         }
     }
 
-    let fingerprint = oauth::credential_fingerprint(trimmed)
-        .unwrap_or_else(|| oauth_refresh::credential_generation(trimmed));
-    if let Err(error) =
-        OAuthQuarantine::new(paths::backup_root()).clear_obsolete(&stable_key, &fingerprint)
-    {
-        log::warn!("could not clear obsolete OAuth quarantine after re-login: {error}");
-    }
+    clear_dead_login_record(&refresh_key, trimmed);
     Ok(())
 }
 
@@ -2861,6 +3184,56 @@ fn set_account_alias_with_timeout(
     Ok(())
 }
 
+/// The account colours a user can pick.
+const ACCOUNT_COLOURS: std::ops::RangeInclusive<u8> = 1..=5;
+
+/// Set or clear the colour of `number`. `None` goes back to the automatic one.
+pub fn set_account_colour(number: u32, colour: Option<u8>) -> Result<(), SwitchError> {
+    set_account_colour_with_timeout(number, colour, crate::locking::DEFAULT_TIMEOUT)
+}
+
+fn set_account_colour_with_timeout(
+    number: u32,
+    colour: Option<u8>,
+    timeout: Duration,
+) -> Result<(), SwitchError> {
+    if colour.is_some_and(|colour| !ACCOUNT_COLOURS.contains(&colour)) {
+        return Err(SwitchError::InvalidInput(
+            "an account colour must be a number from 1 to 5".to_string(),
+        ));
+    }
+
+    let _lock = crate::locking::acquire_or_err(vault_lock_path(), timeout)?;
+    refuse_pending_recovery()?;
+
+    let mut data = read_sequence_data().ok_or(SwitchError::NoAccountsManaged)?;
+    let num = number.to_string();
+
+    let Some(record) = data
+        .get_mut("accounts")
+        .and_then(Value::as_object_mut)
+        .and_then(|accounts| accounts.get_mut(&num))
+        .and_then(Value::as_object_mut)
+    else {
+        return Err(SwitchError::UnknownAccount(num));
+    };
+    match colour {
+        Some(colour) => {
+            record.insert("colour".to_string(), Value::from(colour));
+        }
+        None => {
+            record.shift_remove("colour");
+        }
+    }
+    data.insert(
+        "lastUpdated".to_string(),
+        Value::String(chrono::Utc::now().to_rfc3339()),
+    );
+    write_sequence_data(&data)?;
+
+    Ok(())
+}
+
 /// Largest dollar figure accepted for a limit or balance: anything above is a
 /// typo, not a budget.
 const MAX_BILLING_USD: f64 = 10_000_000.0;
@@ -3032,6 +3405,16 @@ fn remove_account_with_timeout(number: u32, timeout: Duration) -> Result<(), Swi
     if let Err(e) = remove_file_if_present(&account_config_path(&num, &email)) {
         failures.push(format!("config backup: {e}"));
     }
+    match store.stashed_successors(&num) {
+        Ok(entries) => {
+            for entry in entries {
+                if let Err(e) = store.remove_stashed_successor(&entry) {
+                    failures.push(format!("kept login: {e}"));
+                }
+            }
+        }
+        Err(e) => failures.push(format!("kept logins: {e}")),
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -3112,12 +3495,15 @@ enum SlotFileKind {
     Credentials,
     /// `configs/.claude-config-{num}-{email}.json`.
     Config,
+    /// `credentials/.unclaimed-successor-{num}-{id}.enc`: a new login kept
+    /// aside for the slot. The id takes the place of the email.
+    Successor,
 }
 
 impl SlotFileKind {
     fn dir(self, root: &Path) -> PathBuf {
         match self {
-            Self::Credentials => root.join("credentials"),
+            Self::Credentials | Self::Successor => root.join("credentials"),
             Self::Config => root.join("configs"),
         }
     }
@@ -3126,6 +3512,7 @@ impl SlotFileKind {
         match self {
             Self::Credentials => ".creds-",
             Self::Config => ".claude-config-",
+            Self::Successor => ".unclaimed-successor-",
         }
     }
 
@@ -3134,6 +3521,7 @@ impl SlotFileKind {
         match self {
             Self::Credentials => &[".enc.prev", ".enc"],
             Self::Config => &[".json"],
+            Self::Successor => &[".enc"],
         }
     }
 
@@ -3178,7 +3566,11 @@ fn orphaned_slot_files(root: &Path, data: &Map<String, Value>) -> Vec<OrphanedSl
         .collect();
 
     let mut out = Vec::new();
-    for kind in [SlotFileKind::Credentials, SlotFileKind::Config] {
+    for kind in [
+        SlotFileKind::Credentials,
+        SlotFileKind::Config,
+        SlotFileKind::Successor,
+    ] {
         let Ok(entries) = std::fs::read_dir(kind.dir(root)) else {
             continue;
         };
@@ -3206,7 +3598,7 @@ fn delete_orphan(
     store: &mut CredentialStore<GuiStoreHost>,
     orphan: &OrphanedSlotFile,
 ) -> Result<(), SwitchError> {
-    if orphan.kind == SlotFileKind::Config {
+    if orphan.kind != SlotFileKind::Credentials {
         remove_file_if_present(&orphan.path)?;
     } else {
         let number = orphan.number.to_string();

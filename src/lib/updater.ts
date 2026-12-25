@@ -20,6 +20,7 @@
  */
 
 import type { Update } from "@tauri-apps/plugin-updater";
+import { holdRenewals } from "@/lib/api";
 import type { DaemonPhase } from "@/types";
 
 /** How long an automatic check waits before it is willing to run again. */
@@ -273,7 +274,7 @@ export async function installUpdate(
     let downloaded = 0;
     let total: number | null = null;
 
-    await update.downloadAndInstall((event) => {
+    await update.download((event) => {
       switch (event.event) {
         case "Started":
           total = event.data.contentLength ?? null;
@@ -289,10 +290,15 @@ export async function installUpdate(
       }
     });
 
+    // On Windows the installer ends the app at once, which would lose a sign-in being renewed.
+    await holdRenewals(true);
+    await update.install();
+
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
     return { ok: true };
   } catch (error) {
+    await holdRenewals(false).catch(() => undefined);
     return { ok: false, message: describe(error) };
   }
 }

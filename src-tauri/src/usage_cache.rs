@@ -65,7 +65,7 @@ struct Row {
 #[serde(rename_all = "camelCase")]
 struct Persisted {
     schema_version: u32,
-    /// Keyed by `Account::stable_key()` — never by email or slot, both of
+    /// Keyed by `Account::refresh_key()` — never by email or slot, both of
     /// which change over an account's life.
     rows: HashMap<String, Row>,
 }

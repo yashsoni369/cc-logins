@@ -458,6 +458,10 @@ pub fn wake_watchdog() {
 
 /// One re-check. Main thread.
 fn watchdog_tick(app: &AppHandle) {
+    // Hidden on purpose while a quit waits for a login to be saved.
+    if crate::oauth_refresh::is_quitting() {
+        return;
+    }
     // A drag moves the window on purpose; re-placing it now would fight the cursor.
     if notch::is_dragging() {
         return;

@@ -348,6 +348,8 @@ pub fn run() {
             commands::add_token,
             commands::set_account_enabled,
             commands::set_account_alias,
+            commands::set_account_colour,
+            commands::hold_renewals,
             commands::set_billing_limits,
             commands::set_billing_key,
             commands::refresh_billing,
@@ -574,6 +576,40 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                finish_renewals_before_exit(app, *code, api);
+            }
+        });
+}
+
+/// Every quit and restart passes here. A login being renewed is lost if the
+/// app exits before the reply is saved, so wait for it with the windows hidden.
+fn finish_renewals_before_exit(
+    app: &tauri::AppHandle,
+    code: Option<i32>,
+    api: &tauri::ExitRequestApi,
+) {
+    static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WAITED.load(std::sync::atomic::Ordering::Relaxed) || !oauth_refresh::stop_new_renewals() {
+        return;
+    }
+    log::info!("quitting once the login being renewed is saved");
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+    if code == Some(tauri::RESTART_EXIT_CODE) {
+        // Tauri does not let a restart be postponed, so wait right here.
+        oauth_refresh::wait_for_renewals(oauth_refresh::RENEWAL_WAIT);
+        return;
+    }
+    api.prevent_exit();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        oauth_refresh::wait_for_renewals(oauth_refresh::RENEWAL_WAIT);
+        WAITED.store(true, std::sync::atomic::Ordering::Relaxed);
+        app.exit(code.unwrap_or(0));
+    });
 }

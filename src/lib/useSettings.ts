@@ -8,7 +8,7 @@ import {
   snoozeAutoSwitch,
   updateSettings,
 } from "@/lib/api";
-import type { Settings, SettingsPatch, SettingsSnapshot } from "@/types";
+import { setCountFable, type Settings, type SettingsPatch, type SettingsSnapshot } from "@/types";
 
 export interface UseSettingsResult {
   snapshot: SettingsSnapshot | null;
@@ -36,6 +36,7 @@ export function useSettings(): UseSettingsResult {
   const accept = useCallback((next: SettingsSnapshot) => {
     const accepted = acceptNewest(snapshotRef.current, next);
     snapshotRef.current = accepted;
+    setCountFable(accepted.settings.countFable === true);
     setSnapshot(accepted);
   }, []);
 
