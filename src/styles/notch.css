@@ -1,179 +1,97 @@
 /*
- * The notch window (notch.html, src/components/notch). Loaded after app.css, so
- * these rules win over the popover primitives the expanded view reuses.
+ * The notch window and the tray panel (notch.html, popover.html). They share
+ * nothing with the main window's styles: every colour and rule is here.
  *
- * Everything is scoped under `.notch`, with two exceptions that cannot be:
- * the page itself must be transparent and never scroll, because the window is
- * exactly as tall as the panel and its curved shoulders are drawn by the page.
+ * Always dark, like hardware. Each account owns one colour (.k1 to .k5), and
+ * amber and red only mean trouble.
  *
- * Shape: the default is "curved" (macOS, Windows): large radii and concave
- * shoulders where the surface bends into the screen edge. `data-shape="square"`
- * (Linux) is an opaque rectangle in the app's own corner radius, with no
- * shoulders, because the window cannot be transparent there.
- *
- * Motion: nothing moves under `prefers-reduced-motion: reduce`. With no
- * preference, only opacity and transform change, and only once per size change;
- * the one thing that loops is the loading mark of app.css.
- *
- * Colour comes from tokens.css only, and carries quota state and nothing else.
+ * Shape: "curved" (macOS, Windows) bends into the screen edge with concave
+ * shoulders. `data-shape="square"` (Linux) is an opaque rectangle without
+ * them, because the window cannot be transparent there.
  */
 
+:root {
+  color-scheme: dark;
+  --ground: #0e1015;
+  --panel: #1b1e27;
+  --soft: #262a35;
+  --line: #3a3f4d;
+  --track: #3d4354;
+  --dots: #7b8294;
+  --ink: #f1f2f6;
+  --mute: #a9afbf;
+  --warn: #f3b64f;
+  --bad: #ff9384;
+  --warnbg: #3f3013;
+  --badbg: #4a201b;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* --a: the account's solid colour. --r1 to --r3: ring shades, outer to inner.
+   --tint: its row meter. The mixes are worked out here because older macOS
+   web views have no color-mix(). */
+.k1 { --a: #2459f5; --r1: #6c8cff; --r2: #a7beff; --r3: #e3ebff; --tint: #213977; }
+.k2 { --a: #0c7f70; --r1: #1fa58f; --r2: #8ecbbd; --r3: #ddefea; --tint: #214444; }
+.k3 { --a: #8e3bc9; --r1: #a463e6; --r2: #c9a7f4; --r3: #eee4fd; --tint: #492e66; }
+.k4 { --a: #c42f6d; --r1: #e0609f; --r2: #f3a5c6; --r3: #fde3ed; --tint: #5f2c43; }
+.k5 { --a: #4b5363; --r1: #8a93a3; --r2: #babfc9; --r3: #e9ebee; --tint: #2e333f; }
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+* {
+  margin: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
 html,
 body,
 #root {
-  background: transparent;
+  height: 100%;
   overflow: hidden;
 }
-
-/* ─────────── shell ─────────── */
-
-.notch {
-  --w: 44px;
-  --sh: 16px;
-  --R: 22px;
-  --row: 12px;
-  --shell: var(--bg);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: var(--w);
-  /* The window is never taller than the work area less its margins, so the
-     page isn't either: `--notch-max-h` is set from the screen (NotchPanel).
-     Whatever does not fit is taken from the account list, never from the
-     head, the footer or the grip. */
-  max-height: var(--notch-max-h, none);
-  /* In a browser the page is wider than the window would be: dock right. */
-  margin-left: auto;
+body {
+  font: 450 15px/1.45 "Mona Sans", system-ui, sans-serif;
   color: var(--ink);
-  font-size: 13px;
-  line-height: 1.4;
+  -webkit-user-select: none;
+  user-select: none;
 }
-/* --faint at notch sizes: 4.5:1 on --surface, the lightest/darkest area the
-   greys sit on (F5). Scoped here so the main window and the tray popover keep
-   the global value. Mirrors the three theme paths of tokens.css. */
-.notch {
-  --faint: oklch(0.590 0.004 90);
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
 }
-@media (prefers-color-scheme: light) {
-  .notch {
-    --faint: oklch(0.520 0.005 250);
-  }
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
-:root[data-theme="light"] .notch {
-  --faint: oklch(0.520 0.005 250);
+:focus-visible {
+  outline: 2.5px solid #fff;
+  outline-offset: 2px;
 }
-:root[data-theme="dark"] .notch {
-  --faint: oklch(0.590 0.004 90);
+h2 {
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
 }
-/* The plan badge's light-theme colour is 3.99:1 on --surface; darker here,
-   4.72:1, for the notch only (F5 follow-up). The dark value is the global one,
-   restated so that a forced theme beats the system one. */
-@media (prefers-color-scheme: light) {
-  .notch {
-    --plan-badge: oklch(0.520 0.130 88);
-  }
+b {
+  font-weight: 650;
 }
-:root[data-theme="light"] .notch {
-  --plan-badge: oklch(0.520 0.130 88);
-}
-:root[data-theme="dark"] .notch {
-  --plan-badge: oklch(0.800 0.150 95);
-}
-/* A held-out account's ring is drawn at 0.62 opacity (.nrow.is-off), which
-   takes its number, in the state colour, under 4.5:1: danger 2.66 dark and
-   3.22 light, caution 4.35 and 2.74, a stale number in --muted 2.88 and 2.76.
-   These are the colours the number and the severity pips get there, chosen so
-   that at 0.62 over --bg and --surface they reach 4.6:1 or more (4.61 to 4.78;
-   the test recomputes them). The ring's own arc keeps its dimmer look; the
-   pips and the arc still say which state it is, so hue is not the only cue. */
-/* The edge fade of a list that scrolls (U1): visible on both themes' shells. */
-.notch {
-  --scroll-hint: oklch(0.600 0 0 / 0.55);
-}
-.notch {
-  --off-caution: oklch(0.812 0.145 75);
-  --off-danger: oklch(0.819 0.100 27);
-  --off-muted: oklch(0.807 0.005 90);
-}
-@media (prefers-color-scheme: light) {
-  .notch {
-    --off-caution: oklch(0.225 0.040 65);
-    --off-danger: oklch(0.306 0.125 27);
-    --off-muted: oklch(0.218 0.006 250);
-  }
-}
-:root[data-theme="light"] .notch {
-  --off-caution: oklch(0.225 0.040 65);
-  --off-danger: oklch(0.306 0.125 27);
-  --off-muted: oklch(0.218 0.006 250);
-}
-:root[data-theme="dark"] .notch {
-  --off-caution: oklch(0.812 0.145 75);
-  --off-danger: oklch(0.819 0.100 27);
-  --off-muted: oklch(0.807 0.005 90);
-}
-.notch[data-mode="peek"] {
-  --w: 248px;
-  --R: 24px;
-}
-.notch[data-mode="expanded"] {
-  --w: 364px;
-  --R: 28px;
-  --sh: 20px;
-}
-
-.notch .notch-shell {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--shell);
-  border-radius: var(--R) 0 0 var(--R);
-}
-
-/* Concave shoulders: the surface bends into the screen edge instead of meeting
-   it at a corner. They sit above and below the shell, inside the measured
-   height, so the window is tall enough to show them. */
-.notch .notch-shoulder {
-  align-self: flex-end;
+svg {
+  display: block;
   flex: none;
-  width: var(--sh);
-  height: var(--sh);
-  pointer-events: none;
-}
-.notch .notch-shoulder.is-top {
-  margin-bottom: -0.5px;
-  background: radial-gradient(circle at 0 0, transparent calc(var(--sh) - 0.6px), var(--shell) var(--sh));
-}
-.notch .notch-shoulder.is-bottom {
-  margin-top: -0.5px;
-  background: radial-gradient(circle at 0 100%, transparent calc(var(--sh) - 0.6px), var(--shell) var(--sh));
 }
 
-/* Square (Linux): the app's own corners, a 1 px line, no shoulders. */
-.notch[data-shape="square"] .notch-shoulder {
-  display: none;
-}
-.notch[data-shape="square"] .notch-shell {
-  border: 1px solid var(--line-soft);
-  border-right: 0;
-  border-radius: var(--r) 0 0 var(--r);
-}
+/* ─────────── small shared pieces ─────────── */
 
-/* The popover's shell is a card of its own; here the notch is the card. */
-.notch .pop {
-  width: 100%;
-  background: transparent;
-  border-radius: 0;
-  box-shadow: none;
-}
-.notch .pop > .sample-banner:first-child,
-.notch .pop > .banner:first-child {
-  border-radius: 0;
-}
-
-.notch .sr-only {
+.sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -181,521 +99,822 @@ body,
   clip-path: inset(50%);
   white-space: nowrap;
 }
-
-/* Browser only: the sample-data banner cannot fit in 44 px, so it rides above. */
-.notch-sample {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: var(--z-overlay);
-}
-.notch-sample + .notch {
-  margin-top: 44px;
-}
-
-/* ─────────── collapsed: a column of rings ─────────── */
-
-.notch .notch-hit {
-  all: unset;
-  box-sizing: border-box;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  width: 100%;
-  padding: 11px 0 4px;
-  cursor: pointer;
-  /* On a work area too short for every ring, the rings give way and scroll
-     (wheel or touch; Enter opens them all); the grip below never does (M3).
-     A flex item's minimum is its content unless told otherwise. */
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-  /* A scrollbar would take the width of a 44 px notch, so the rest of the
-     list is hinted by a fade at the edge it continues past: the two lower
-     layers are always painted at the edges, the two `local` ones cover them
-     while the list is at that end, so a hint shows exactly where there is
-     more to scroll to (U1). */
-  background:
-    linear-gradient(var(--shell), var(--shell)) 0 0 / 100% 12px no-repeat local,
-    linear-gradient(var(--shell), var(--shell)) 0 100% / 100% 12px no-repeat local,
-    linear-gradient(to bottom, var(--scroll-hint), transparent) 0 0 / 100% 10px no-repeat scroll,
-    linear-gradient(to top, var(--scroll-hint), transparent) 0 100% / 100% 10px no-repeat scroll;
-}
-.notch .notch-hit::-webkit-scrollbar {
-  display: none;
-}
-.notch .notch-hit:focus-visible {
-  outline: 2px solid var(--interact);
-  outline-offset: -2px;
-  border-radius: var(--R) 0 0 var(--R);
-}
-.notch[data-shape="square"] .notch-hit {
-  padding-top: 7px;
-}
-.notch[data-shape="square"] .notch-hit:focus-visible {
-  border-radius: var(--r) 0 0 var(--r);
-}
-
-.notch .nrow {
-  display: grid;
-  grid-template-columns: 6px auto;
-  align-items: center;
-  justify-content: center;
-  column-gap: 3px;
-  padding: 3px 4px 3px 1px;
-}
-/* "+N" stays whole at the foot of a list that is too tall, and the rings
-   scroll away under a soft edge above it, instead of the tile being cut in
-   half where the list happens to end (U1). */
-.notch .nrow-more {
-  position: sticky;
-  bottom: 0;
-  background: var(--shell);
-  box-shadow: 0 -10px 8px -2px var(--shell);
-}
-.notch .nrow .mark {
-  visibility: hidden;
-}
-.notch .nrow.is-active .mark {
-  visibility: visible;
-}
-.notch .nrow.is-off {
-  /* Dimmer than an active row, but its ring number stays readable: 4.70:1
-     light, 6.79:1 dark (F5 follow-up). In a state colour or --muted it needs
-     the colours set right below (R6). */
-  opacity: 0.62;
-}
-.notch .nrow.is-off .usage-ring[data-state="caution"] .usage-ring-num,
-.notch .nrow.is-off .usage-ring[data-state="caution"] .usage-ring-pip {
-  fill: var(--off-caution);
-}
-.notch .nrow.is-off .usage-ring[data-state="danger"] .usage-ring-num,
-.notch .nrow.is-off .usage-ring[data-state="danger"] .usage-ring-pip {
-  fill: var(--off-danger);
-}
-.notch .nrow.is-off .usage-ring[data-state="stale"] .usage-ring-num,
-.notch .nrow.is-off .usage-ring[data-reading="none"] .usage-ring-num {
-  fill: var(--off-muted);
-}
-.notch .ringwrap {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-}
-.notch .nsecs {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 9px;
-  line-height: 1;
-  color: var(--danger);
-}
-
-/* "+N": the accounts that did not get a ring. */
-.notch .nmore,
-.notch .nring-add,
-.notch .nring-relogin,
-.notch .nring-alert {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-family: var(--mono);
-  font-size: 10px;
-}
-.notch .nmore {
-  border: 1px solid var(--raised);
-  background: var(--surface);
-  color: var(--muted);
-}
-.notch[data-shape="square"] .nmore {
-  border: 1px dashed var(--line);
-  background: transparent;
-}
-/* No accounts: a dashed "+" is the only way in. */
-.notch .nring-add {
-  border: 1.5px dashed var(--line);
-  color: var(--muted);
-  font-family: var(--sans);
-  font-size: 15px;
-}
-.notch .notch-hit:hover .nring-add {
-  color: var(--ink);
-  border-color: var(--muted);
-}
-/* Needs a fresh sign-in: dashed red, "!" instead of a number. */
-.notch .nring-relogin {
-  border: 1.5px dashed var(--danger);
-  color: var(--danger);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 700;
-}
-.notch .nring-alert {
-  border: 1.5px solid var(--danger);
-  color: var(--danger);
-  font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 700;
-}
-.notch .nprow .nring-relogin {
-  flex: none;
-}
-
-/* ─────────── peek: a read-only glance ─────────── */
-
-.notch .notch-peek {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  cursor: pointer;
-}
-.notch .notch-plist {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  gap: 2px;
-  min-height: 0;
-  /* About 5 rows, then it scrolls; sooner on a short work area. */
-  max-height: 202px;
-  padding: 8px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-.notch .nprow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.grow {
+  flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border-radius: var(--row);
-  font-size: 12.5px;
 }
-.notch[data-shape="square"] .nprow {
-  border-radius: var(--r);
-  padding: 4px 6px;
-}
-.notch .nprow.is-active {
-  background: var(--surface);
-}
-.notch .nprow .alias {
+.cut {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.notch .nprow.dim {
-  color: var(--faint);
-}
-.notch .nprow.dim .alias {
-  font-weight: 400;
-}
-.notch .nprow .pill {
-  flex: none;
-  font-size: 9px;
-  padding: 1px 5px;
-}
-.notch .nprow .rst {
-  flex: none;
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--muted);
+.nw {
   white-space: nowrap;
 }
-.notch .rst .w {
-  color: var(--faint);
-}
-
-/* Expanded (v3.1 scenario 03): a 44 px ring beside the active account's windows,
-   a 26 px ring in place of each other row's meter, and the head name at 15 px.
-   Scoped to .notch, so the tray popover keeps its meters and sizes. */
-.notch .notch-hgrid {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.notch .notch-hgrid > .usage-ring,
-.notch .pop-item > .usage-ring,
-.notch .pop-item > .nring-relogin {
-  flex: none;
-}
-.notch .notch-hgrid .pop-win {
-  flex: 1;
-  min-width: 0;
-}
-.notch .pop-head .who .alias {
-  font-size: 15px;
-}
-/* With no meter in the row, the reset time is what sits at the right edge. */
-.notch .pop-item .rst {
-  margin-left: auto;
-}
-.notch .notch-pfoot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px 4px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.notch[data-shape="square"] .notch-pfoot {
-  border-top: 1px solid var(--line-soft);
-  padding: 7px 12px 4px;
-}
-.notch .notch-actions {
-  display: flex;
-  gap: 8px;
-  padding: 8px 10px 0;
-}
-.notch .notch-peek .banner {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-.notch .notch-peek .banner > span:first-child {
-  white-space: normal;
-  flex-basis: 100%;
-}
-.notch .notch-peek .banner .sp {
-  display: none;
-}
-.notch .notch-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 16px 8px 18px;
+.s {
   font-size: 13px;
 }
-.notch .notch-muted {
-  font-size: 12px;
-  color: var(--muted);
+.sub {
+  display: block;
+  font-size: 13px;
+  color: var(--mute);
 }
-.notch .notch-error {
-  padding: 6px 14px 0;
-  font-size: 11px;
-  color: var(--danger);
+.sub.warn,
+small.warn {
+  color: var(--warn);
 }
-
-/* ─────────── expanded: the popover's content, docked ─────────── */
-
-.notch .notch-exp:focus {
-  outline: none;
+.sub.bad,
+small.bad,
+b.bad {
+  color: var(--bad);
 }
-.notch .notch-exp {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.notch .notch-exp > .pop {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.notch .notch-head {
+.nrow {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 10px 10px 0 16px;
+  gap: 10px;
 }
-.notch .notch-head .alias {
-  font-size: 12px;
-  color: var(--muted);
+.ni {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.notch .notch-head .sp {
-  margin-left: auto;
-}
-.notch .icon-btn {
-  all: unset;
-  box-sizing: border-box;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r);
-  color: var(--muted);
-  cursor: pointer;
-}
-.notch .icon-btn:hover,
-.notch .icon-btn[aria-expanded="true"] {
-  background: var(--raised);
-  color: var(--ink);
-}
-.notch .icon-btn:focus-visible {
-  outline: 2px solid var(--interact);
-  outline-offset: 0;
-}
-.notch .icon-btn svg {
-  width: 13px;
-  height: 13px;
-}
-.notch .notch-exp .pop-list {
-  /* About 8 rows, then it scrolls; sooner on a short work area, where the
-     head, the footer and the grip keep their room and the list gives way. */
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 292px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-.notch .who .notch-head.is-inline {
-  display: inline-flex;
-  flex: none;
-  gap: 2px;
-  margin-left: auto;
-  padding: 0;
-}
-.notch[data-shape="square"] .notch-head:not(.is-inline) {
-  border-bottom: 1px solid var(--line-soft);
-  padding-bottom: 6px;
-}
-
-/* ─────────── curved: the v3 look (everything except square) ─────────── */
-
-.notch:not([data-shape="square"]) .icon-btn {
-  border-radius: 50%;
-}
-.notch:not([data-shape="square"]) .banner {
-  margin: 10px 10px 0;
-  border: 0;
-  border-radius: var(--row);
-  padding: 8px 12px;
-  background: color-mix(in oklch, currentColor 13%, transparent);
-}
-.notch:not([data-shape="square"]) .sample-banner {
-  border-radius: var(--row);
-}
-.notch:not([data-shape="square"]) .pop-head {
-  margin: 8px 8px 4px;
-  padding: 12px 12px 12px 14px;
-  border: 0;
-  border-radius: calc(var(--R) - 8px);
-  background: var(--surface);
-}
-.notch:not([data-shape="square"]) .pop-list {
-  padding: 2px 8px;
-}
-.notch:not([data-shape="square"]) .pop-item {
-  border-radius: var(--row);
-  padding: 6px 10px 6px 8px;
-}
-.notch:not([data-shape="square"]) .pop-item .pop-go {
-  border-radius: 999px;
-}
-.notch:not([data-shape="square"]) .pop-foot {
-  border-top: 0;
-  padding: 6px 12px 4px 14px;
-}
-.notch:not([data-shape="square"]) .btn {
-  border-radius: 999px;
-}
-.notch:not([data-shape="square"]) .pill {
-  border-radius: 999px;
-}
-.notch:not([data-shape="square"]) .seg {
-  border-radius: 999px;
-  padding: 2px;
-  gap: 2px;
-  border-color: var(--line-soft);
-  background: var(--bg);
-}
-.notch:not([data-shape="square"]) .seg span {
-  border: 0;
-  border-radius: 999px;
-}
-
-/* ─────────── grip: the drag handle, a 14 px row in every size ─────────── */
-
-.notch .ngrip {
-  display: flex;
-  justify-content: flex-end;
-  flex: none;
-  height: 14px;
-  padding: 0 6px 2px 0;
-  cursor: ns-resize;
-  touch-action: none;
-  outline: none;
-}
-.notch .ngrip-h {
+.nface {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 12px;
-  border-radius: var(--r);
-  color: var(--faint);
-  opacity: 0;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--a);
+  color: #fff;
+  font-weight: 700;
 }
-.notch:not([data-shape="square"]) .ngrip-h {
-  border-radius: 999px;
+.nface.sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 13px;
 }
-.notch .ngrip-h svg {
+.nface.sm .ni {
+  width: 16px;
+  height: 16px;
+}
+.npill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--soft);
+  font-size: 12px;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.npill.w {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.npill.r {
+  background: var(--badbg);
+  color: var(--bad);
+}
+.nbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 8px 15px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-weight: 620;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.15s var(--ease);
+}
+.nbtn:hover:not(:disabled) {
+  background: var(--line);
+}
+.nbtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.nbtn.p {
+  background: var(--ink);
+  color: var(--ground);
+}
+.nbtn.p:hover:not(:disabled) {
+  background: #cdced2;
+}
+.nib {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+.nib:hover:not(:disabled),
+.nib[aria-expanded="true"] {
+  background: var(--soft);
+}
+.nerr {
+  font-size: 13px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.ndrain {
+  flex: none;
+  height: 6px;
+  border-radius: 6px;
+  background: #343947;
+  overflow: hidden;
+}
+.ndrain i {
+  display: block;
+  height: 100%;
+  background: var(--warn);
+  transition: width 1s linear;
+}
+.nsample {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--mute);
+  font-size: 12px;
+  text-align: center;
+}
+/* Browser only: there is no room for it in 58 px, so it rides above. */
+.notch-sample {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ─────────── the notch's shell ─────────── */
+
+.ndock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  height: 100%;
+}
+.ndock > span {
+  flex: 0 0 0px;
+}
+.notch {
+  --w: 58px;
+  --sh: 16px;
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--w);
+  /* Never taller than the work area less its margins (NotchPanel). What does
+     not fit scrolls; the grip always stays whole. */
+  max-height: var(--notch-max-h, none);
+}
+.notch[data-mode="peek"] {
+  --w: 248px;
+}
+.notch[data-mode="expanded"] {
+  --w: 364px;
+}
+/* The size being prepared: laid out and measured, not seen, until the window has grown. */
+.notch.is-waiting {
+  position: absolute;
+  top: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.notch-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ground);
+  border-radius: 22px 0 0 22px;
+}
+.notch-shoulder {
+  align-self: flex-end;
+  flex: none;
+  width: var(--sh);
+  height: var(--sh);
+  pointer-events: none;
+}
+.notch-shoulder.is-top {
+  margin-bottom: -0.5px;
+  background: radial-gradient(circle at 0 0, transparent calc(var(--sh) - 0.6px), var(--ground) var(--sh));
+}
+.notch-shoulder.is-bottom {
+  margin-top: -0.5px;
+  background: radial-gradient(circle at 0 100%, transparent calc(var(--sh) - 0.6px), var(--ground) var(--sh));
+}
+.notch[data-shape="square"] .notch-shoulder {
+  display: none;
+}
+.notch[data-shape="square"] .notch-shell {
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 3px 0 0 3px;
+}
+
+/* ─────────── tab, 58 px ─────────── */
+
+.ntab {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 0;
+  padding: 13px 0 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ntab::-webkit-scrollbar {
+  display: none;
+}
+.ntab:focus-visible {
+  outline-offset: -4px;
+  border-radius: 20px 6px 6px 20px;
+}
+.ntab b {
+  margin-top: 3px;
+  font-size: 17px;
+  font-weight: 720;
+  line-height: 1;
+}
+.ntab b.long {
+  font-size: 14px;
+}
+.ntab small {
+  max-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #c3c8d5;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ntab small.warn {
+  color: var(--warn);
+}
+.ntab small.bad {
+  color: var(--bad);
+}
+.ntab small.old {
+  color: var(--mute);
+  font-size: 11px;
+}
+.ntab.is-stale > svg,
+.ntab.is-stale > b {
+  opacity: 0.55;
+}
+.nmeters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+}
+.nmeter {
+  display: flex;
+  align-items: flex-end;
+  width: 5px;
+  height: 17px;
+  border-radius: 3px;
+  background: #343947;
+  overflow: hidden;
+}
+.nmeter i {
+  width: 100%;
+  background: var(--r1);
+}
+.nmeter.x {
+  background: var(--bad);
+}
+.nmeter.none {
+  background: none;
+  border: 1px dotted var(--dots);
+}
+.nmeter.off {
+  opacity: 0.4;
+}
+
+/* ─────────── quick look, 248 px ─────────── */
+
+.nlook {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  gap: 10px;
+  min-height: 0;
+  padding: 16px 16px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.nlook .nrow {
+  gap: 8px;
+}
+.at-end {
+  margin-left: auto;
+}
+.nhead {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.nbig {
+  font-size: 40px;
+  font-weight: 700;
+  font-stretch: 108%;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.nreads {
+  display: grid;
+  gap: 9px;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.nread {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 1.3;
+}
+
+/* ─────────── full panel, 364 px: the open notch and the tray ─────────── */
+
+.nfull {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.nfull:focus {
+  outline: none;
+}
+.ntray {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 364px;
+  max-height: var(--notch-max-h, none);
+  padding-bottom: 8px;
+  background: var(--ground);
+}
+.npanel {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 12px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.npanel > * {
+  flex: none;
+}
+.nbar {
+  gap: 2px;
+  padding-left: 4px;
+}
+.nnote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ndetail {
+  margin-top: 4px;
+  color: #d6d9e2;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.nnote.warn {
+  background: var(--warnbg);
+}
+.nnote.bad {
+  background: var(--badbg);
+}
+.nnote .nbtn {
+  min-height: 34px;
+  padding: 5px 11px;
+  background: rgba(241, 242, 246, 0.14);
+  font-size: 13.5px;
+}
+.nnote .nbtn:hover:not(:disabled) {
+  background: rgba(241, 242, 246, 0.24);
+}
+.nplain {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  /* Leaves room for the open menu above the bottom row. */
+  min-height: 74px;
+  gap: 14px;
+  padding: 0 4px;
+}
+
+.nhero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 204px;
+  border-radius: 16px;
+  background: var(--a);
+  color: #fff;
+  overflow: hidden;
+}
+.nhero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 0 14px;
+}
+.nhero .nface {
+  background: #fff;
+  color: var(--a);
+}
+.nhero-top h2 {
+  line-height: 1.25;
+}
+.nnum {
+  position: absolute;
+  top: 46px;
+  right: 16px;
+  z-index: 1;
+  text-align: right;
+}
+.nnum b {
+  display: block;
+  font-size: 44px;
+  font-weight: 700;
+  font-stretch: 112%;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+.nnum span {
+  font-size: 14px;
+  font-weight: 560;
+}
+/* A number that climbs leaves its room at the top left. */
+.nhero.rising .nnum {
+  top: 62px;
+  right: auto;
+  left: 14px;
+  text-align: left;
+}
+.nchart {
+  position: relative;
+  flex: 1;
+  min-height: 132px;
+}
+.nchart:last-child {
+  margin-bottom: 8px;
+}
+.nchart svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.ndot {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 3px solid var(--a);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px #fff;
+  transform: translate(-50%, -50%);
+}
+.nlab {
+  position: absolute;
+  top: 88%;
+  font-size: 12.5px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.nrest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  padding: 2px 14px 10px;
+  font-size: 13px;
+}
+
+/* On a short screen the list gives way first, so "Switch for me" stays in view. */
+.npanel > .nlist {
+  flex: 0 1 auto;
+  min-height: 118px;
+}
+.npace {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: #c5c8d0;
+  white-space: nowrap;
+}
+.npace-bar {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 6px;
+  background: #343947;
+}
+.npace-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--r1);
+}
+/* Where an even pace would be. */
+.npace-bar u {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2.5px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.nmore .npace {
+  display: grid;
+  gap: 4px;
+  margin: 3px 0;
+  padding: 0;
+}
+.nlist {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 6px;
+  max-height: 292px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 12px;
+}
+.nacc {
+  position: relative;
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.nacc-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+}
+/* The row is its own meter: the tint reaches as far as the account has left. */
+.nfill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--tint);
+  border-bottom: 4px solid var(--r1);
+  transition: width 0.5s var(--ease);
+}
+.nacc.off > .nfill {
+  opacity: 0.5;
+}
+.ngo {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 2px 7px 10px;
+  border-radius: 12px;
+}
+.ngo:focus-visible {
+  outline-offset: -3px;
+}
+.nname {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15.5px;
+  font-weight: 650;
+}
+.nacc .sub {
+  color: #c5c8d0;
+}
+.npct {
+  padding-right: 10px;
+  font-size: 18px;
+  font-weight: 680;
+  font-stretch: 104%;
+  letter-spacing: -0.02em;
+}
+.nacc .nbtn {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 13.5px;
+}
+.nacc .nbtn:not(.p) {
+  background: rgba(241, 242, 246, 0.09);
+}
+.nacc .nbtn:not(.p):hover:not(:disabled) {
+  background: rgba(241, 242, 246, 0.2);
+}
+.nacc-main > .nbtn {
+  margin-right: 9px;
+}
+.nmore {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 2px 10px 12px 48px;
+  font-size: 13px;
+}
+.nmore p {
+  display: flex;
+  gap: 8px;
+}
+.nmore p > span:first-child {
+  width: 46px;
+}
+.nmore p > b {
+  width: 66px;
+}
+.nmore p > .grow {
+  color: #c5c8d0;
+}
+.nmore .nrow {
+  gap: 6px;
+  margin-top: 6px;
+}
+.nhero.is-stale .nnum,
+.nhero.is-stale .nchart svg,
+.nacc.is-stale .npct,
+.nacc.is-stale > .nfill,
+.nlook .is-stale {
+  opacity: 0.6;
+}
+
+/* Stays in view when a very short screen makes the panel scroll. */
+.nfoot {
+  position: sticky;
+  bottom: -4px;
+  z-index: 2;
+  padding: 2px 4px 8px;
+  background: var(--ground);
+}
+.nsw {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 27px;
+  border-radius: 99px;
+  background: #737885;
+  transition: background 0.2s;
+}
+.nsw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.27);
+  transition: transform 0.22s var(--ease);
+}
+.nsw[aria-checked="true"] {
+  background: #18794e;
+}
+.nsw[aria-checked="true"]::after {
+  transform: translateX(19px);
+}
+.nmenu-wrap {
+  position: relative;
+}
+.nmenu {
+  position: absolute;
+  right: 0;
+  bottom: 44px;
+  z-index: 2;
+  display: grid;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--soft);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.67);
+}
+.nmenu button {
+  padding: 9px 14px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.nmenu button:hover,
+.nmenu button:focus-visible {
+  background: var(--line);
+}
+.nmenu button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ─────────── grip: 18 px in every size ─────────── */
+
+.ngrip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 100%;
+  height: 18px;
+  color: #5b6172;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.ngrip svg {
   width: 16px;
   height: 12px;
   overflow: visible;
 }
-/* Hidden at rest; shown while the pointer is on the notch or the grip has focus. */
-.notch:hover .ngrip-h {
-  opacity: 1;
-}
-.notch .ngrip:hover .ngrip-h,
-.notch.is-dragging .ngrip-h,
-.notch .ngrip:focus-visible .ngrip-h {
-  opacity: 1;
+.ngrip:hover,
+.ngrip:focus-visible,
+.is-dragging .ngrip {
   color: var(--ink);
-  background: var(--raised);
 }
-.notch .ngrip:focus-visible .ngrip-h {
-  outline: 2px solid var(--interact);
-  outline-offset: 0;
+.ngrip:focus-visible {
+  outline-offset: -3px;
+  border-radius: 8px;
 }
-/* The grip replaces most of the bottom padding. */
-.notch .notch-pfoot {
-  padding-bottom: 2px;
-}
-.notch .pop-foot {
-  gap: 8px;
-  padding-bottom: 2px;
-}
-.notch .pop-foot > span,
-.notch .pop-foot .seg span {
-  white-space: nowrap;
-}
-.notch.is-dragging,
-.notch.is-dragging * {
+.is-dragging,
+.is-dragging * {
   cursor: ns-resize !important;
-  user-select: none;
 }
 
 /* ─────────── motion ─────────── */
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A size change swaps the content: let the new content ease in. */
-  .notch .notch-hit,
-  .notch .notch-peek,
-  .notch .notch-empty,
-  .notch .notch-exp {
-    animation: notch-in var(--dur-med) var(--ease-out) both;
+  /* Opens from the exact place and size of the one before it. */
+  .notch:not([data-mode="collapsed"]):not(.is-waiting) {
+    animation: notch-open 0.26s var(--ease);
+  }
+  .notch:not(.is-waiting) .ntab,
+  .notch:not(.is-waiting) .nlook,
+  .notch:not(.is-waiting) .nfull {
+    animation: notch-in 0.26s var(--ease);
+  }
+  @keyframes notch-open {
+    from {
+      clip-path: inset(var(--from-top, 0px) 0 var(--from-bottom, 0px) var(--from-left, 0px) round 22px 0 0 22px);
+    }
+    to {
+      clip-path: inset(0 0 0 0 round 22px 0 0 22px);
+    }
   }
   @keyframes notch-in {
     from {
-      opacity: 0;
-      transform: translateY(3px);
+      opacity: 0.3;
+      transform: translateX(14px);
     }
   }
-  .notch .ngrip-h {
-    transition: opacity var(--dur-fast) linear;
+  .narc {
+    transition: stroke-dasharray 0.5s var(--ease);
   }
-  .notch.is-dragging .notch-shell {
-    transition: none;
+  .is-spinning {
+    animation: nspin 0.9s linear infinite;
+  }
+  @keyframes nspin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

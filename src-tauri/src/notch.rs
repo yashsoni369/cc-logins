@@ -48,7 +48,7 @@ pub const NOTCH_LABEL: &str = "notch";
 pub const STATUS_EVENT: &str = "notch://status";
 /// Emitted to the notch window on macOS only, with `{ inside, overGrip }`
 /// (both booleans): the pointer entered or left it, or moved on or off its
-/// bottom 14 logical px, the grip. A window of an inactive app gets no hover
+/// bottom 18 logical px, the grip. A window of an inactive app gets no hover
 /// events there, so Rust watches the cursor instead (R14).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const POINTER_EVENT: &str = "notch://pointer";
@@ -75,7 +75,7 @@ pub const HB_INTERVAL: Duration = Duration::from_secs(10);
 pub const HB_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Logical widths of the three sizes. The height is whatever the content needs.
-const WIDTH_COLLAPSED: f64 = 44.0;
+const WIDTH_COLLAPSED: f64 = 58.0;
 const WIDTH_PEEK: f64 = 248.0;
 const WIDTH_EXPANDED: f64 = 364.0;
 /// Logical px kept clear above and below the notch, so it never touches a
@@ -83,23 +83,22 @@ const WIDTH_EXPANDED: f64 = 364.0;
 const EDGE_MARGIN: f64 = 8.0;
 /// Height of the drag grip row, in logical px. Mirrors `.ngrip { height }` in
 /// `src/styles/notch.css`; `src/lib/notchGeometry.test.ts` fails if they differ.
-const GRIP_HEIGHT: f64 = 14.0;
+const GRIP_HEIGHT: f64 = 18.0;
 /// Height of the curved shell's top and bottom shoulders. Mirrors `--sh` in
-/// `notch.css` for the collapsed and peek sizes (the expanded notch has 20 px,
-/// but the pointer watch does not run there).
+/// `notch.css`, which is the same in every size.
 const CURVED_SHOULDER: f64 = 16.0;
 /// How far the bottom shoulder tucks under the shell (`margin-top: -0.5px`).
 const CURVED_SHOULDER_OVERLAP: f64 = 0.5;
 /// The square shell's border, which the grip sits above. Mirrors
 /// `.notch-shell { border: 1px }` for `data-shape="square"`.
 const SQUARE_BORDER: f64 = 1.0;
-/// 14 px grip + 5 slots of 38 px: the collapsed height before the UI reports
-/// its own.
-const DEFAULT_CONTENT_HEIGHT: f64 = 204.0;
+/// The collapsed notch with a few accounts (rings, number, small meters, grip
+/// and shoulders): its height before the UI reports its own.
+const DEFAULT_CONTENT_HEIGHT: f64 = 181.0;
 
 /// Logical px from the right edge within which the macOS pointer watch polls
 /// at its fast rate.
-const POINTER_NEAR_EDGE: f64 = 64.0;
+const POINTER_NEAR_EDGE: f64 = 78.0;
 #[cfg(target_os = "macos")]
 const POINTER_POLL_NEAR: std::time::Duration = std::time::Duration::from_millis(100);
 #[cfg(target_os = "macos")]
@@ -110,11 +109,11 @@ const POINTER_POLL_IDLE: std::time::Duration = std::time::Duration::from_millis(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotchMode {
-    /// 44 px: one ring per account and the grip.
+    /// 58 px: the account in use as rings, the others as small meters, the grip.
     Collapsed,
-    /// 248 px: hover or auto-peek, read-only.
+    /// 248 px: hover or auto-peek, read-only but for a planned switch.
     Peek,
-    /// 364 px: the popover's content.
+    /// 364 px: the tray panel's content.
     Expanded,
 }
 
@@ -188,7 +187,7 @@ pub enum NudgeStep {
 #[serde(rename_all = "camelCase")]
 struct PointerPayload {
     inside: bool,
-    /// Inside, and within the bottom 14 logical px: the grip.
+    /// Inside, and within the bottom 18 logical px: the grip.
     over_grip: bool,
 }
 
@@ -411,7 +410,7 @@ fn read_pointer(
 }
 
 /// [`read_pointer`] with `over_grip` taken from where the grip is drawn in
-/// `shape`, not from the window's last 14 px.
+/// `shape`, not from the window's last 18 px.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn read_pointer_in_shell(
     shape: NotchShape,

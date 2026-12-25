@@ -524,6 +524,14 @@ export async function setAccountAlias(accountNumber: number, alias: string | nul
   return call<Snapshot>("set_account_alias", { accountNumber, alias: trimmed === "" ? null : trimmed });
 }
 
+/** Sets (or, with `null`, clears) an account's colour, 1..5. */
+export async function setAccountColour(accountNumber: number, colour: number | null): Promise<Snapshot> {
+  if (!hasBackend()) {
+    throw new IpcError("internal", "Not running in the desktop app, so colours cannot be saved.");
+  }
+  return call<Snapshot>("set_account_colour", { accountNumber, colour });
+}
+
 /**
  * Removes an account from this app's own store. Claude Code's live login is
  * never touched, and removing the account in use is refused

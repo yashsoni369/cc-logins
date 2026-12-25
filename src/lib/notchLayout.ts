@@ -1,5 +1,5 @@
 /**
- * How tall the notch's content may be.
+ * How wide the notch is in each size, and how tall its content may be.
  *
  * The backend never makes the window taller than the primary monitor's work
  * area less `EDGE_MARGIN` (8 logical px) above and below (`notch_rect` in
@@ -14,6 +14,11 @@
  */
 
 import { useEffect, useState } from "react";
+
+import type { NotchMode } from "@/types";
+
+/** Window width per size, in logical px. Mirrors `WIDTH_*` in src-tauri/src/notch.rs. */
+export const NOTCH_WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 58, peek: 248, expanded: 364 };
 
 /** Logical px kept clear above and below the notch. Mirrors `EDGE_MARGIN` in notch.rs. */
 export const EDGE_MARGIN_PX = 8;
