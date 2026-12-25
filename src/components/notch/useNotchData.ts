@@ -2,13 +2,13 @@
 
 import { useMemo } from "react";
 
-import { predictTarget } from "@/lib/coverage";
 import { accountFace, type DisplayMode, type Face } from "@/lib/notchFace";
 import { useAccountHistory } from "@/lib/notchForecast";
-import type { ClockFormat } from "@/lib/time";
+import { useNow, type ClockFormat } from "@/lib/time";
+import { useForecast } from "@/lib/useForecast";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import type { UseSnapshotResult } from "@/lib/useSnapshot";
-import { IpcError } from "@/lib/api";
+import { DEFAULT_SETTINGS, IpcError } from "@/lib/api";
 import type { Account, DaemonPhase, Sample } from "@/types";
 
 export interface NotchData {
@@ -18,6 +18,8 @@ export interface NotchData {
   face: Face | null;
   /** The active account's stored readings, for the chart and the forecast. */
   samples: Sample[];
+  /** Recent readings of any account, for the pace. */
+  samplesOf: (account: Account) => Sample[];
   /** Where automatic switching goes next, if anywhere. */
   next: Account | null;
   phase: DaemonPhase | undefined;
@@ -47,11 +49,9 @@ export function useNotchData(
   );
   const active = accounts.find((account) => account.active) ?? null;
   const countFable = settings?.countFable ?? false;
-  const strategy = settings?.strategy ?? "most-headroom";
   const face = useMemo(() => (active ? accountFace(active, countFable) : null), [active, countFable]);
   const samples = useAccountHistory(active, face, snap.snapshot);
-  const predicted = useMemo(() => predictTarget(accounts, strategy, Date.now()), [accounts, strategy]);
-  const next = phase?.kind === "warning" ? (accounts.find((account) => account.number === phase.to) ?? null) : predicted;
+  const { next, samplesOf } = useForecast(accounts, settings ?? DEFAULT_SETTINGS, phase, useNow(), snap.snapshot);
 
   const notConfigured = snap.error instanceof IpcError && snap.error.isNotConfigured;
   const loading = forceLoading || (snap.loading && !snap.snapshot);
@@ -61,6 +61,7 @@ export function useNotchData(
     active,
     face,
     samples,
+    samplesOf,
     next,
     phase,
     auto: phase ? phase.kind !== "disabled" : (settings?.autoSwitchEnabled ?? false),

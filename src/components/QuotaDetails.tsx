@@ -1,6 +1,6 @@
 /**
  * The full panel, shared by the open notch and the tray: what to know now, the
- * account in use, the others with their switch buttons, and "Switch for me".
+ * account in use, the others with their switch buttons, and "Auto-switch".
  *
  * - `QuotaDetails` (the tray) reads the snapshot and the switching status itself.
  * - `QuotaView` (the notch) is the same panel fed by its caller, which already
@@ -165,11 +165,11 @@ export function QuotaView({
   if (ready && data.auto && !blocked) {
     items.push(
       phase?.kind === "paused"
-        ? { label: "Start switching again", act: actions.resume }
+        ? { label: "Resume auto-switch", act: actions.resume }
         : { label: "Stay here for 1 hour", act: actions.stay },
     );
   }
-  if (surface === "notch") items.push({ label: "Use the tray icon instead", act: actions.hideNotch });
+  if (surface === "notch") items.push({ label: "Hide the widget, use the icon near the clock", act: actions.hideNotch });
   items.push({ label: "Quit CC Logins", act: () => void quitApp().catch(() => undefined) });
 
   const checkLabel = actions.checking ? "Checking" : actions.wait > 0 ? `Check again in ${actions.wait}s` : "Check the numbers now";
@@ -285,13 +285,13 @@ export function QuotaView({
       <div className="nrow nfoot">
         {ready && (
           <>
-            <b aria-hidden="true">Switch for me</b>
+            <b aria-hidden="true">Auto-switch</b>
             <button
               type="button"
               className="nsw"
               role="switch"
               aria-checked={data.auto}
-              aria-label="Switch for me"
+              aria-label="Auto-switch"
               disabled={blocked || !settingsReady}
               onClick={() => actions.setAuto(!data.auto)}
             />

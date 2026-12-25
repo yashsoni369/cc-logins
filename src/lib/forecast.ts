@@ -58,10 +58,10 @@ type Field = (s: Sample) => number | null | undefined;
 const fableOf: Field = (s) => s.scoped.find((m) => /fable/i.test(m.name))?.pct;
 
 /** Points per hour since the latest refill, or null when there is too little to go on. */
-function slope(samples: Sample[], pick: Field, now: number, untilLastRise = false): number | null {
+function slope(samples: Sample[], pick: Field, now: number, since: number, untilLastRise = false): number | null {
   let pts = samples
     .map((s) => ({ t: Date.parse(s.timestamp), v: pick(s) }))
-    .filter((p): p is { t: number; v: number } => p.v != null && Number.isFinite(p.v) && p.t <= now && p.t >= now - PACE_WINDOW)
+    .filter((p): p is { t: number; v: number } => p.v != null && Number.isFinite(p.v) && p.t <= now && p.t >= Math.max(since, now - PACE_WINDOW))
     .sort((a, b) => a.t - b.t);
   let start = 0;
   let lastRise = 0;
@@ -76,6 +76,12 @@ function slope(samples: Sample[], pick: Field, now: number, untilLastRise = fals
   const last = pts[pts.length - 1];
   if (!first || !last || last.t - first.t < MIN_SPAN || now - last.t > HOUR) return null;
   return Math.max(0, (last.v - first.v) / ((last.t - first.t) / HOUR));
+}
+
+/** When this limit was last full. Readings from before that would skew the pace. */
+function lastRefill(limit: PlanLimit | undefined): number {
+  const reset = limit?.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN;
+  return Number.isFinite(reset) ? reset - (limit?.kind === "fiveHour" ? FIVE_HOURS : 7 * 24 * HOUR) : Number.NEGATIVE_INFINITY;
 }
 
 /** How far the week moves for each point of the 5-hour limit, over everything measured. */
@@ -97,12 +103,12 @@ function measurePace(active: Account, others: Account[], samplesOf: ForecastInpu
   const limits = planLimits(active);
   let average = false;
   const rate = (pick: Field, isIt: (l: PlanLimit) => boolean): number | null => {
-    const mine = slope(own, pick, now);
+    const mine = slope(own, pick, now, lastRefill(limits.find(isIt)));
     if (mine !== null && mine > 0) return mine;
     const limit = limits.find(isIt);
     const usual = limit?.used == null ? null : averagePace(limit.used, limit.resetsAt, limit.kind === "fiveHour" ? FIVE_HOURS : 7 * 24 * HOUR, now);
     // Just switched: the same person was working somewhere else until now.
-    const borrowed = others.map((a) => slope(samplesOf(a), pick, now, true)).filter((v): v is number => v !== null && v > 0);
+    const borrowed = others.map((a) => slope(samplesOf(a), pick, now, lastRefill(planLimits(a).find(isIt)), true)).filter((v): v is number => v !== null && v > 0);
     if (mine === null && borrowed.length) return Math.max(...borrowed);
     if (usual !== null && usual > 0) average = true;
     return usual ?? mine;
@@ -113,7 +119,7 @@ function measurePace(active: Account, others: Account[], samplesOf: ForecastInpu
   const ratio = weekPerFiveHour(own) ?? others.map((a) => weekPerFiveHour(samplesOf(a))).find((r) => r !== null) ?? null;
   if (fiveHour !== null && ratio !== null) week = Math.max(week ?? 0, fiveHour * ratio);
   const fable = rate(fableOf, isFable);
-  return { fiveHour, week, fable, money: slope(own, (s) => s.bindingPct, now), average };
+  return { fiveHour, week, fable, money: slope(own, (s) => s.bindingPct, now, Number.NEGATIVE_INFINITY), average };
 }
 
 /** Other models' limits have no measured pace. */
@@ -321,11 +327,11 @@ export function handover(f: Forecast, active: number): (ForecastSegment & { acco
   return f.segments.find((s): s is ForecastSegment & { account: number } => s.account !== null && s.account !== active) ?? null;
 }
 
-/** When the account in use reaches the end of this limit at its pace; null when there is no pace to go by. */
-export function runsOutAt(accounts: Account[], limit: PlanLimit & { used: number }, samplesOf: ForecastInput["samplesOf"], now: number): number | null {
+/** When the account in use reaches `cap` percent of this limit at its pace; null when there is no pace to go by. */
+export function runsOutAt(accounts: Account[], limit: PlanLimit & { used: number }, samplesOf: ForecastInput["samplesOf"], now: number, cap = 100): number | null {
   const active = accounts.find((a) => a.active);
   if (!active) return null;
   const pace = measurePace(active, accounts.filter((a) => a !== active), samplesOf, now);
   const rate = paceOf(limit, pace);
-  return rate !== null && rate > 0 ? now + ((100 - limit.used) / rate) * HOUR : null;
+  return rate !== null && rate > 0 ? now + (Math.max(0, cap - limit.used) / rate) * HOUR : null;
 }

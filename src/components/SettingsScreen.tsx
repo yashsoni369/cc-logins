@@ -11,12 +11,12 @@ import {
 } from "@/lib/api";
 import { leftPct, readingOf } from "@/lib/limits";
 import { ensureNotificationPermission, useAutostart } from "@/lib/notifications";
-import { useNow, type ClockFormat } from "@/lib/time";
+import { type ClockFormat } from "@/lib/time";
 import type { Outlook } from "@/lib/useForecast";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import type { Theme } from "@/lib/useTheme";
 import type { UseUpdateResult } from "@/lib/useUpdate";
-import { aboutClock, clockAt, OS_NAME } from "@/lib/words";
+import { aboutClock, clockAt, OS_NAME, shownPct } from "@/lib/words";
 import { displayName, type AccountDialogStatus, type ClaudeBinaryStatus, type NotchStatus, type Settings, type Snapshot } from "@/types";
 import AboutSection from "./AboutSection";
 import { colourClass } from "./Avatar";
@@ -104,7 +104,7 @@ const TIME: Array<SegOption<ClockFormat>> = [
 const STRATEGIES: Array<{ id: Settings["strategy"]; title: string; text: string; rule: string; bars: number[]; pick: number }> = [
   { id: "most-headroom", title: "Most left", text: "Best for long work", rule: "the one with the most left", bars: [35, 90, 55], pick: 1 },
   { id: "next-available", title: "My order", text: "Top of your list first", rule: "the next one in my order", bars: [70, 60, 80], pick: 0 },
-  { id: "consume-first", title: "Refills soonest", text: "Uses up what would expire", rule: "the one that refills soonest", bars: [60, 75, 30], pick: 2 },
+  { id: "consume-first", title: "Resets soonest", text: "Uses up what would expire", rule: "the one that resets soonest", bars: [60, 75, 30], pick: 2 },
 ];
 
 /** The backend keeps the line between 50% and 99% used; the screen speaks in what is left. */
@@ -114,7 +114,7 @@ const LEFT_MAX = 50;
 const SLIDER_COMMIT_MS = 400;
 
 const SECTIONS = [
-  ["switching", "Switching"],
+  ["switching", "Auto-switch"],
   ["alerts", "Alerts"],
   ["screen", "On your screen"],
   ["computer", "This computer"],
@@ -162,7 +162,6 @@ export default function SettingsScreen({
   const [binaryStatus, setBinaryStatus] = useState<Loadable<ClaudeBinaryStatus>>(undefined);
   const [dialogStatus, setDialogStatus] = useState<Loadable<AccountDialogStatus>>(undefined);
 
-  const now = useNow();
   const accounts = useMemo(() => snapshot?.environments.flatMap((e) => e.accounts) ?? [], [snapshot]);
   const persistStartAtLogin = useCallback((enabled: boolean) => update({ startAtLogin: enabled }), [update]);
   const autostart = useAutostart(persistStartAtLogin);
@@ -193,9 +192,9 @@ export default function SettingsScreen({
   // No reason yet means the notch is still on its way up, which is not a failure.
   const notchNote =
     notch?.reason === "wayland"
-      ? "This desktop can't show a notch, so CC Logins sits in the tray."
+      ? "This desktop can't show the widget, so CC Logins is an icon near the clock."
       : notch?.enabled && !notch.active && notch.reason !== null
-        ? "The notch couldn't be shown, so CC Logins sits in the tray for now."
+        ? "The widget couldn't be shown, so CC Logins is an icon near the clock for now."
         : null;
 
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -341,7 +340,9 @@ export default function SettingsScreen({
   const keep = 100 - threshold;
   const active = accounts.find((a) => a.active) ?? null;
   const reading = active ? readingOf(active, settings.countFable ?? false) : null;
-  const left = reading ? leftPct(reading) : null;
+  // On paid credits the plan itself is empty, and that is what auto-switch goes by.
+  const left = reading?.kind === "credits" ? 0 : reading ? leftPct(reading) : null;
+  const leftNow = left === null ? "" : `${left > 0 ? Math.max(1, Math.round(left)) : 0}% left`;
   const name = active ? displayName(active) : "The account in use";
   const strategy = STRATEGIES.find((s) => s.id === settings.strategy) ?? STRATEGIES[0]!;
   // A backend that predates the setting does not send it; that means on.
@@ -351,18 +352,21 @@ export default function SettingsScreen({
   const minutes = Math.round(settings.graceSeconds / 60);
   const warning = settings.graceSeconds <= 0 ? "" : `, with a ${Math.max(1, minutes)}-minute warning`;
   const rule = settings.autoSwitchEnabled
-    ? `When ${active ? name : "an account"} gets down to ${keep}%, move me to ${strategy.rule}${warning}.`
-    : "CC Logins only shows your numbers. You switch by hand.";
+    ? `When ${active ? name : "an account"} has ${keep}% left, switch to ${strategy.rule}${warning}.`
+    : "CC Logins only shows your numbers, and you choose when to switch.";
 
   const pace = (() => {
     if (!active || !outlook.ready) return null;
+    if (reading?.kind === "none") return `There is no usage data for ${name} yet.`;
     if (left === null) return `${name} has no limit to run into, so this starts with the next account.`;
-    if (left <= keep) return `${name} is already below that, so you would move right away.`;
-    const first = outlook.forecastWith({ threshold, autoSwitchEnabled: true }).segments[0];
+    if (left <= keep) return `${name} is already below that, so you would switch right away.`;
+    const { segments } = outlook.forecastWith({ threshold, autoSwitchEnabled: true });
+    const first = segments[0];
     if (!first?.sure) return "There isn't enough recent use to say when that would be.";
-    return first.to < now + 12 * 3_600_000 - 1000
+    // Alone in the forecast, it lasts to the end of it.
+    return segments.length > 1
       ? `At today's pace, that is about ${aboutClock(first.to, settings.clockFormat)}.`
-      : "At today's pace, not in the next 12 hours.";
+      : "At today's pace, you will not reach that in the next 12 hours.";
   })();
 
   const row = (key: string, title: string, text: string | null, control: ReactNode, first = false) => (
@@ -408,9 +412,9 @@ export default function SettingsScreen({
 
         <section className="sec" id="set-switching">
           <div className="row" style={{ marginBottom: 12 }}>
-            <h2>Switch for me</h2>
+            <h2>Auto-switch</h2>
             <span className="sp" />
-            <Toggle checked={settings.autoSwitchEnabled} ariaLabel="Switch for me" disabled={rest.recoveryBlocked} onChange={rest.onAutoSwitch} />
+            <Toggle checked={settings.autoSwitchEnabled} ariaLabel="Auto-switch" disabled={rest.recoveryBlocked} onChange={rest.onAutoSwitch} />
           </div>
           <p className="rule">{rule}</p>
           {settings.autoSwitchEnabled && (
@@ -423,7 +427,7 @@ export default function SettingsScreen({
                   className="now"
                   style={inside ? { right: `calc(${100 - (left ?? 0)}% + 16px)`, color: "#fff" } : { left: `calc(${Math.max(left ?? 0, keep)}% + 16px)` }}
                 >
-                  {left === null ? `${name}: no percent to show` : `${name} now, ${left > 0 ? Math.max(1, Math.round(left)) : 0}% left`}
+                  {left === null ? `${name}: no percent to show` : `${name} now, ${settings.displayMode === "left" ? leftNow : `${shownPct(100 - left, "used")}% used, ${leftNow}`}`}
                 </span>
                 <input
                   type="range"
@@ -432,16 +436,16 @@ export default function SettingsScreen({
                   step={1}
                   value={keep}
                   aria-valuemax={LEFT_MAX}
-                  aria-label="Move me when this much is left"
+                  aria-label="Switch when this much is left"
                   aria-valuetext={`${keep}% left`}
                   onChange={(e) => commitThreshold(100 - Math.min(LEFT_MAX, Number(e.target.value)))}
                 />
                 <div className="hd" style={{ left: `${keep}%` }}>
-                  <b>Move me at {keep}% left</b>
+                  <b>Switch at {keep}% left</b>
                 </div>
               </div>
 
-              <h3 id="where-to">Where to?</h3>
+              <h3 id="where-to">Switch to which account?</h3>
               <div className="picks" role="radiogroup" aria-labelledby="where-to">
                 {STRATEGIES.map((s, i) => (
                   <button
@@ -479,9 +483,9 @@ export default function SettingsScreen({
                 )}
                 {row(
                   "cooldown",
-                  "Then stay at least",
+                  "Then stay on it for at least",
                   "Stops it hopping back and forth.",
-                  <Segmented ariaLabel="Then stay at least" value={nearest(COOLDOWN, settings.cooldownSeconds)} options={COOLDOWN} onChange={(v) => commitField("cooldownSeconds", Number(v))} />,
+                  <Segmented ariaLabel="Then stay on it for at least" value={nearest(COOLDOWN, settings.cooldownSeconds)} options={COOLDOWN} onChange={(v) => commitField("cooldownSeconds", Number(v))} />,
                 )}
               </div>
             </>
@@ -502,20 +506,20 @@ export default function SettingsScreen({
             </p>
           )}
           {alert("notifyOnExpiry", "A sign-in is about to end", "A week before, on the last day, and if one ends early.")}
-          {alert("notifyOnSwitch", "CC Logins switched for me", "Not when you switch by hand.")}
-          {alert("notifyOnExhausted", "Everything is empty", "With the time the first one refills.")}
+          {alert("notifyOnSwitch", "Auto-switch changed the account", "Not when you switch yourself.")}
+          {alert("notifyOnExhausted", "Everything is empty", "With the time the first one resets.")}
         </section>
 
         <section className="sec" id="set-screen">
           <h2>On your screen</h2>
           <div className="st">
             <div>
-              <b>Notch on the screen edge</b>
-              <p>Drag the tab on the little screen to place it. When it is off, CC Logins sits in the tray.</p>
+              <b>Widget on the screen edge</b>
+              <p>Drag the tab on the little screen to place it. When it is off, CC Logins is an icon near the clock.</p>
               {notchNote && <p role="status">{notchNote}</p>}
             </div>
             <NotchPlace offset={settings.notchOffset} on={settings.notchEnabled} onChange={(v) => commitField("notchOffset", v)} />
-            <Toggle checked={settings.notchEnabled} ariaLabel="Notch on the screen edge" onChange={(v) => commitField("notchEnabled", v)} />
+            <Toggle checked={settings.notchEnabled} ariaLabel="Widget on the screen edge" onChange={(v) => commitField("notchEnabled", v)} />
           </div>
           {row("show", "Show me", null, <Segmented ariaLabel="Show me" value={settings.displayMode ?? "used"} options={SHOW} onChange={(v) => commitField("displayMode", v)} />)}
           {row("colours", "Colours", null, <Segmented ariaLabel="Colours" value={theme} options={COLOURS} onChange={onThemeChange} />)}

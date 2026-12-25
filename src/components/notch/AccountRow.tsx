@@ -24,10 +24,13 @@ import {
   toneFor,
   type Face,
 } from "@/lib/notchFace";
+import { refillTime } from "@/lib/words";
 import { displayName, type Account } from "@/types";
 
 interface RowState {
   sub: string;
+  /** A second line: why it is skipped, or how old the numbers are. */
+  note?: string | null;
   pill: { text: string; tone: "" | " w" | " r" } | null;
   /** The sign-in needs the user before anything else. */
   sign: "Sign in" | "Renew" | null;
@@ -40,29 +43,26 @@ function moneySub(face: Face): string | null {
   if (amount <= 0) return "No credit left";
   if (source === "credits") return `Credits left, plan is empty`;
   if (source === "enterprise") return `Left of ${moneyText(of, currency)}, company plan`;
-  return `Left of ${moneyText(of, currency)}${prepaid ? " prepaid" : ""}, used last`;
+  return `Left of ${moneyText(of, currency)}${prepaid ? " prepaid" : ""}`;
 }
 
 function rowState(account: Account, face: Face, isNext: boolean, data: NotchData, now: number): RowState {
   if (isSignedOut(account)) return { sub: "Its sign-in ended", pill: { text: "Signed out", tone: " r" }, sign: "Sign in" };
   if (isMismatched(account)) {
-    return { sub: "Holds another account's sign-in", pill: { text: "Wrong sign-in", tone: " r" }, sign: "Sign in" };
+    return { sub: "Signed in as someone else", pill: { text: "Wrong sign-in", tone: " r" }, sign: null };
   }
   const main = face.by?.kind === "limit" ? face.by.limit : null;
   const refill = main ? refillText(main.window, data.clock, now) : null;
   const empty = face.left !== null && face.left <= 0;
   const limitSub = !main
-    ? "No reading yet"
-    : main.key === "fiveHour" || empty
-      ? main.left !== null && main.left >= 100
-        ? "Full"
-        : (refill ?? (empty ? "Empty" : "In its 5-hour window"))
-      : main.key === "sevenDay"
-        ? (refill ?? "This week")
-        : `${main.label}${refill ? `, ${refill.toLowerCase().startsWith("refills") ? refill.replace("Refills", "refills") : refill}` : ""}`;
+    ? account.checksRefused
+      ? "Claude is limiting checks"
+      : "No usage data yet"
+    : [main.label, refill].filter(Boolean).join(", ");
   const age = isStale(account) ? ageText(account) : null;
   const ending = signInEndText(account, now);
-  const sub = ending ?? (isPaused(account) ? "Skipped when switching for you" : age ? `Reading is ${age} old` : (moneySub(face) ?? limitSub));
+  const sub = moneySub(face) ?? limitSub;
+  const note = ending ?? (isPaused(account) ? "Auto-switch skips it" : age ? `Updated ${age} ago` : null);
   const tone = toneFor(face.left);
   const pill: RowState["pill"] = ending
     ? { text: "Renew", tone: " w" }
@@ -73,7 +73,7 @@ function rowState(account: Account, face: Face, isNext: boolean, data: NotchData
         : tone !== "ok"
           ? { text: empty ? "Empty" : "Low", tone: " w" }
           : null;
-  return { sub, pill, sign: ending ? "Renew" : null };
+  return { sub, note, pill, sign: ending ? "Renew" : null };
 }
 
 export interface AccountRowProps {
@@ -92,7 +92,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
   const face = accountFace(account, data.countFable);
   const name = displayName(account);
   const isNext = data.next?.number === account.number;
-  const { sub, pill, sign } = rowState(account, face, isNext, data, now);
+  const { sub, note, pill, sign } = rowState(account, face, isNext, data, now);
   const money = face.by?.kind === "money" ? face.by.money : null;
   const signedOut = isSignedOut(account) || isMismatched(account);
   const paused = isPaused(account);
@@ -119,8 +119,9 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
               {pill && <span className={`npill${pill.tone}`}>{pill.text}</span>}
             </span>
             <span className="sub cut" title={sub}>{sub}</span>
+            {note && <span className="sub cut" title={note}>{note}</span>}
           </span>
-          <span className="npct">{signedOut ? "" : money ? moneyText(money.amount, money.currency, true) : bigText(face, data.mode)}</span>
+          <span className="npct">{signedOut ? "" : money ? moneyText(money.amount, money.currency) : bigText(face, data.mode)}</span>
         </button>
         {sign ? (
           <button type="button" className="nbtn p" aria-label={`${sign}: ${name}`} onClick={onOpenMain}>
@@ -145,7 +146,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
               <p>
                 <span>{limit.label}</span>
                 <b>{limit.left === null ? DASH : `${shown(limit.left, data.mode)}% ${data.mode}`}</b>
-                <span className="grow">{limit.left === null ? "No number yet" : refillText(limit.window, data.clock, now)}</span>
+                <span className="grow">{limit.left === null ? "No usage data yet" : refillText(limit.window, data.clock, now)}</span>
               </p>
               {limit.key === "sevenDay" && !signedOut && <WeekPace account={account} face={face} mode={data.mode} now={now} />}
             </Fragment>
@@ -154,7 +155,8 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
             <p>
               <span>{money.of === null ? "Spent" : "Left"}</span>
               <b>{moneyText(money.amount, money.currency)}</b>
-              <span className="grow">{money.of === null ? "No limit set" : `of ${moneyText(money.of, money.currency)}`}</span>
+              <span className="grow">{money.of === null ? "No limit set" : `of ${moneyText(money.of, money.currency)}`}
+                {refillTime(money.resetsAt, data.clock, now) ? `, until ${refillTime(money.resetsAt, data.clock, now)}` : ""}</span>
             </p>
           )}
           <div className="nrow">
@@ -162,7 +164,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
               type="button"
               className="nbtn"
               disabled={blocked || actions.pending !== null}
-              title={paused ? "Let CC Logins switch to this one again" : "Skip this one when switching for you"}
+              title={paused ? "Let auto-switch use this one again" : "Make auto-switch skip this one"}
               onClick={() => actions.setPaused(account.number, !paused)}
             >
               {paused ? "Resume" : "Pause"}

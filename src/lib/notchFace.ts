@@ -6,8 +6,11 @@
  */
 
 import { formatClock, formatDayClock, type ClockFormat } from "@/lib/time";
+import { isStale } from "@/lib/limits";
 import { refillTime } from "@/lib/words";
 import { displayName, isApiAccount, type Account, type UsageWindow } from "@/types";
+
+export { isStale };
 
 export type Tone = "ok" | "warn" | "bad";
 export type DisplayMode = "used" | "left";
@@ -66,7 +69,7 @@ export function accountLimits(account: Account): Limit[] {
   const unread = new Set(usage.unread ?? []);
   const limits: Limit[] = [];
   const add = (key: Limit["key"], label: string, window: UsageWindow | undefined, missing = false) => {
-    if (window && Number.isFinite(window.pct)) limits.push({ key, label, left: clampPct(100 - window.pct), window });
+    if (!missing && window && Number.isFinite(window.pct)) limits.push({ key, label, left: clampPct(100 - window.pct), window });
     else if (window || missing) limits.push({ key, label, left: null, window: window ?? null });
   };
   add("fiveHour", "5-hour", usage.fiveHour, unread.has("fiveHour"));
@@ -177,7 +180,7 @@ export function bigText(face: Face, mode: DisplayMode): string {
 
 /** What follows the big number: "left until it refills", "left of $200 this month". */
 export function bigLabel(face: Face, mode: DisplayMode): string {
-  if (!face.by) return "No reading yet";
+  if (!face.by) return "No usage data yet";
   if (face.by.kind === "money") {
     const { of, currency, source, prepaid, estimated } = face.by.money;
     const about = estimated ? ", estimated" : "";
@@ -188,17 +191,17 @@ export function bigLabel(face: Face, mode: DisplayMode): string {
   const { key, label } = face.by.limit;
   if (key === "scoped") return `of ${label} ${mode} this week`;
   if (key === "sevenDay") return `${mode} this week`;
-  return mode === "left" ? "left until it refills" : "used of this refill";
+  return mode === "left" ? "left of the 5-hour limit" : "used of the 5-hour limit";
 }
 
-/** "Refills 4:40 PM", "Refills Monday", "Refills Jan 1", or null when unknown. */
+/** When it resets: "4:40 PM", "Dec 26, 1:30 PM", or null when unknown. */
 export function refillText(window: UsageWindow | null, clock: ClockFormat, now: number): string | null {
   if (!window) return null;
   const when = refillTime(window.resetsAt, clock, now);
-  if (when) return `Refills ${when}`;
-  if (window.resetsAt) return "Refills any minute";
-  if (window.clock) return `Refills ${window.clock}`;
-  if (window.countdown) return `Refills in ${window.countdown}`;
+  if (when) return when;
+  if (window.resetsAt) return "Resets any minute";
+  if (window.clock) return window.clock;
+  if (window.countdown) return `in ${window.countdown}`;
   return window.pct === 0 ? "Starts when you use it" : null;
 }
 
@@ -230,7 +233,6 @@ export const isSignedOut = (account: Account) =>
 /** The saved sign-in belongs to a different account. */
 export const isMismatched = (account: Account) => account.usageStatus === "foreigncredential";
 export const isPaused = (account: Account) => account.usageStatus === "disabled";
-export const isStale = (account: Account) => account.usageStatus === "stale";
 
 /** "22 min", or null when the reading is fresh or its age is unknown. */
 export function ageText(account: Account): string | null {
@@ -259,10 +261,10 @@ export function describe(account: Account, face: Face, mode: DisplayMode): strin
   if (isSignedOut(account)) return [...parts, "signed out"].join(", ");
   if (isMismatched(account)) return [...parts, "wrong sign-in"].join(", ");
   if (isPaused(account)) parts.push("paused");
-  if (!face.by) return [...parts, "no reading yet"].join(", ");
+  if (!face.by) return [...parts, "no usage data yet"].join(", ");
   parts.push(`${bigText(face, mode)} ${bigLabel(face, mode)}`);
   const tone = toneFor(face.left);
   if (tone !== "ok") parts.push(face.left !== null && face.left <= 0 ? "empty" : "low");
-  if (isStale(account)) parts.push(`reading is ${ageText(account) ?? "a while"} old`);
+  if (isStale(account)) parts.push(`updated ${ageText(account) ?? "a while"} ago`);
   return parts.join(", ");
 }

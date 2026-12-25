@@ -10,7 +10,7 @@ import AreaLine from "./AreaLine";
 const reading = (limit: PlanLimit) => (s: Sample) =>
   limit.kind === "fiveHour" ? s.fiveHourPct : limit.kind === "week" ? s.sevenDayPct : s.scoped.find((m) => m.name === limit.name)?.pct;
 
-/** One account up close: each of its limits over time, and beside another account if you like. */
+/** One account in detail: each of its limits over time, and beside another account if you like. */
 export default function Detail({
   account,
   samples,
@@ -53,7 +53,7 @@ export default function Detail({
         <span className="lab">
           <span>
             <b>{label}</b>
-            <span className="s m">{top === null ? "No readings" : `Peak ${Math.round(top)}%`}</span>
+            <span className="s m">{top === null ? "No usage" : `Highest ${Math.round(top)}%`}</span>
           </span>
         </span>
         <span className="pl">{top === null ? <span className="none">Nothing recorded</span> : <AreaLine slots={data} against={compare} line={threshold} />}</span>
@@ -62,9 +62,9 @@ export default function Detail({
   };
 
   return (
-    <div className={`detail ${colourClass(account)}`} role="region" aria-label={`${name} up close`}>
+    <div className={`detail ${colourClass(account)}`} role="region" aria-label={`${name} in detail`}>
       <div className="row wrap">
-        <h2>{name} up close</h2>
+        <h2>{name} in detail</h2>
         <span className="sp" />
         {others.length > 0 && (
           <label className="s">
@@ -88,9 +88,9 @@ export default function Detail({
       </div>
       <p className="s m" style={{ margin: "4px 0 14px" }}>
         {peak === null
-          ? "No readings in this time."
-          : `${average}% used on average, ${peak}% at most. ${short ? `${inRange.length} readings.` : `Measured on ${seen} ${seen === 1 ? "day" : "days"}.`}`}{" "}
-        The dotted line is {100 - threshold}% left, where "Switch for me" moves on.
+          ? "No usage recorded in this time."
+          : `${average}% used on average, ${peak}% at most. ${short ? `${inRange.length} checks.` : `Measured on ${seen} ${seen === 1 ? "day" : "days"}.`}`}{" "}
+        The dotted line is {100 - threshold}% left, where auto-switch moves on.
       </p>
       {other && chart("both", `Beside ${displayName(other.account)}`, slots, other.slots)}
       {other && <p className="s m" style={{ marginBottom: 12 }}>The dashed line is {displayName(other.account)}.</p>}

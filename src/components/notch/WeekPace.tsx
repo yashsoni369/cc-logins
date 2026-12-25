@@ -15,7 +15,7 @@ export default function WeekPace({ account, face, mode, now }: { account: Accoun
   const faster = 100 - left > pace + 1;
   return (
     <div className={`npace k${accountColour(account)}`}>
-      <span className="npace-bar" title="On an even pace you would be at the mark" aria-hidden="true">
+      <span className="npace-bar" title="The mark is where you would be if you used it evenly" aria-hidden="true">
         <i style={{ width: `${shown(left, mode)}%`, background: tone === "ok" ? undefined : `var(--${tone})` }} />
         <u style={{ left: `${shown(100 - pace, mode)}%` }} />
       </span>

@@ -177,7 +177,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
     said.push({
       key: "full",
       bold: `An account hit its limit on ${fullDays === 1 ? "1 day" : `${fullDays} days`} in the last 30.`,
-      rest: `Moving earlier than ${100 - threshold}% left gives you fewer of those.`,
+      rest: `Switching earlier than ${100 - threshold}% left gives you fewer of those.`,
     });
   }
   const refills = accounts
@@ -189,8 +189,8 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
     const together = refills.filter((ms) => ms - (refills[0] ?? 0) <= 3_600_000).length;
     said.push(
       together >= 3
-        ? { key: "refills", bold: `${together} accounts refill within the same hour.`, rest: "You get one big refill and then a long wait. Pausing one for a while spreads them out." }
-        : { key: "refills", bold: "Your accounts refill at different times.", rest: "That is good: one is usually ready." },
+        ? { key: "refills", bold: `${together} accounts reset within the same hour.`, rest: "They all come back at once, and then you wait a long time. Pausing one for a while spreads them out." }
+        : { key: "refills", bold: "Your accounts reset at different times.", rest: "That is good: one is usually ready." },
     );
   }
 
@@ -215,7 +215,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
                 <tr>
                   <th scope="col">Account</th>
                   <th scope="col">Average used</th>
-                  <th scope="col">Peak</th>
+                  <th scope="col">Highest</th>
                   <th scope="col">Times it hit the limit</th>
                 </tr>
               </thead>
@@ -246,7 +246,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
                       <Avatar account={r.account} small />
                       <span>
                         <b>{displayName(r.account)}</b>
-                        <span className="s m">{r.peak === null ? "No readings" : `Peak ${r.peak}%`}</span>
+                        <span className="s m">{r.peak === null ? "No usage" : `Highest ${r.peak}%`}</span>
                       </span>
                     </span>
                     <span className="pl">

@@ -80,12 +80,12 @@ export function useNotchActions(settings: UseSettingsResult, snap: UseSnapshotRe
     [run, refresh],
   );
   const stay = useCallback(() => void run(snooze(STAY_SECONDS), "Couldn't stay on this account."), [run, snooze]);
-  const resume = useCallback(() => void run(resumeSwitching(), "Couldn't start switching again."), [run, resumeSwitching]);
+  const resume = useCallback(() => void run(resumeSwitching(), "Couldn't resume auto-switch."), [run, resumeSwitching]);
   const setAuto = useCallback(
-    (on: boolean) => void run(update({ autoSwitchEnabled: on }), "Couldn't change switching."),
+    (on: boolean) => void run(update({ autoSwitchEnabled: on }), "Couldn't change auto-switch."),
     [run, update],
   );
-  const hideNotch = useCallback(() => void run(update({ notchEnabled: false }), "Couldn't hide the notch."), [run, update]);
+  const hideNotch = useCallback(() => void run(update({ notchEnabled: false }), "Couldn't hide the widget."), [run, update]);
 
   const check = useCallback(() => {
     if (!hasBackend()) {

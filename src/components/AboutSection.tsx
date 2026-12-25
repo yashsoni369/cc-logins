@@ -73,7 +73,7 @@ export default function AboutSection({ update }: { update: UseUpdateResult }) {
         </p>
       )}
       <p className="s m" style={{ margin: "10px 0 14px" }}>
-        Quitting also stops the notch and switching for you. Made by {link(MAKER_URL, "Yash Soni")}, founder of {link(APEX_URL, "Apex36 Technologies")}.
+        Quitting also stops the widget and auto-switch. Made by {link(MAKER_URL, "Yash Soni")}, founder of {link(APEX_URL, "Apex36 Technologies")}.
       </p>
       <details>
         <summary>Files, credits and safety</summary>

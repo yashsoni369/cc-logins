@@ -139,6 +139,13 @@ export const isPaused = (account: Account) => account.usageStatus === "disabled"
 export const isStale = (account: Account) =>
   account.usageStatus === "stale" || account.usageStatus === "unavailable" || account.usageStatus === "error";
 
+/** After this long without a fresh reading, the screens say so. */
+const OLD_READING_SECONDS = 600;
+
+/** The numbers are old enough to warn about, or there are none to show. */
+export const isOutdated = (account: Account) =>
+  isStale(account) && (!account.usage || (account.usageAgeSeconds ?? 0) >= OLD_READING_SECONDS);
+
 export type SignIn =
   | { kind: "ended" }
   /** Claude Code's sign-in on this computer belongs to another account. */

@@ -5,13 +5,14 @@ import type { DisplayMode } from "@/lib/displayMode";
 import { runsOutAt } from "@/lib/forecast";
 import { leftPct, type Money, type PlanLimit, type Reading } from "@/lib/limits";
 import { formatCountdown, type ClockFormat } from "@/lib/time";
-import { aboutClock, clockAt, dayOrTime, dollars, monthDay, refillTime, shownPct } from "@/lib/words";
+import { aboutClock, clockAt, dayName, dayOrTime, dollars, monthDay, refillTime, shownPct } from "@/lib/words";
 import type { Account, DayStat, Sample } from "@/types";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-function split(points: GlidePoint[], maxGap: number): GlidePoint[][] {
+/** Breaks a line wherever nothing was measured for longer than `maxGap`. */
+export function split(points: GlidePoint[], maxGap: number): GlidePoint[][] {
   const runs: GlidePoint[][] = [];
   for (const p of points) {
     const run = runs[runs.length - 1];
@@ -21,6 +22,10 @@ function split(points: GlidePoint[], maxGap: number): GlidePoint[][] {
   }
   return runs;
 }
+
+/** The straight joins between those pieces. */
+export const joins = (all: GlidePoint[][]): GlidePoint[][] =>
+  all.slice(1).map((run, i) => [all[i]?.slice(-1)[0], run[0]].filter((p): p is GlidePoint => p !== undefined));
 
 interface Input {
   accounts: Account[];
@@ -57,10 +62,11 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
     .sort((a, b) => a.t - b.t)
     .map((p) => ({ t: p.t, h: height(p.used) }));
   // It was full at the last refill, by definition; and this is where it stands now.
-  const runs = split(
+  const all = split(
     [...(known ? [{ t: from, h: height(0) }] : []), ...points, { t: now, h: height(limit.used) }],
     five ? 45 * 60_000 : 8 * HOUR,
-  ).filter((run) => run.length > 1);
+  );
+  const runs = all.filter((run) => run.length > 1);
 
   const left = 100 - limit.used;
   const out = left > 0 ? runsOutAt(accounts, limit, samplesOf, now) : now;
@@ -73,17 +79,22 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
     outcome = out - now < 5 * 60_000 ? "Empty any minute" : `${mode === "left" ? "Empty" : "At the limit"} ${five ? "about " : ""}${when}`;
   } else if (out !== null) {
     ahead = { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };
-    outcome = "Lasts until the refill";
+    outcome = "Lasts until it resets";
   }
   return {
     from,
     to,
     now,
     runs,
+    guess: joins(all),
     current: height(limit.used),
     ahead,
     outcome,
-    refill: known ? `Refills ${refillTime(limit.resetsAt, clock, now)}, in ${formatCountdown(limit.resetsAt, now)}` : null,
+    start: known ? `Started ${five ? clockAt(from, clock) : dayName(from)}` : "",
+    refill: known ? refillTime(limit.resetsAt, clock, now) : null,
+    wait: known ? formatCountdown(limit.resetsAt, now) : null,
+    amount: `${shownPct(limit.used, mode)}%`,
+    top: mode === "left" ? "Full" : "Limit",
     tip: (p) => {
       const used = mode === "left" ? 100 - p.h : p.h;
       return `${shownPct(used, mode)}% ${mode}\n${five ? clockAt(p.t, clock) : `${new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(p.t)} ${clockAt(p.t, clock)}`}`;
@@ -91,7 +102,7 @@ function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Input, li
   };
 }
 
-function moneyGlide({ account, daily, now }: Input, money: Money): GlideData {
+function moneyGlide({ account, daily, now, clock }: Input, money: Money): GlideData {
   const at = new Date(now);
   const from = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1);
   const reset = money.resetsAt ? Date.parse(money.resetsAt) : Number.NaN;
@@ -139,19 +150,23 @@ function moneyGlide({ account, daily, now }: Input, money: Money): GlideData {
       outcome = `Runs out about ${monthDay(new Date(out).toISOString())}`;
     } else {
       ahead = { t: to, h: pctLeft * (1 - (to - now) / (out - now)) };
-      outcome = "Lasts the month at this pace";
+      outcome = "Lasts the month";
     }
   }
-  const day = monthDay(new Date(to).toISOString());
   return {
     from,
     to,
     now,
     runs,
+    guess: [],
     current,
     ahead,
     outcome,
-    refill: money.prepaid ? null : open ? `Starts again ${day}` : `Limit resets ${day}`,
+    start: dayName(from),
+    refill: money.prepaid ? null : refillTime(new Date(to).toISOString(), clock, now),
+    wait: null,
+    amount: dollars(money.left ?? money.spent, money.currency),
+    top: open ? null : "Full",
     tip: (p) =>
       `${open ? `${dollars((p.h / 100) * scale, money.currency)} spent` : `${dollars((p.h / 100) * (money.of ?? 0), money.currency)} left`}\n${monthDay(new Date(p.t - 1).toISOString())}`,
   };

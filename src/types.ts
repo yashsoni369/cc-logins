@@ -130,6 +130,8 @@ export interface Account {
   usageFetchedAt?: string;
   /** Age of the measurement. Drives the staleness badge. */
   usageAgeSeconds?: number;
+  /** Claude refused the last usage check; the login is fine. */
+  checksRefused?: boolean;
   /** What the account bills against. Absent from older backends: a subscription. */
   kind?: AccountKind;
   /** Dollar figures, on API-key accounts only. */

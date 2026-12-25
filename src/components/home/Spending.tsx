@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { refreshBilling, setBillingKey, setBillingLimits } from "@/lib/api";
 import { useClockFormat } from "@/lib/clockFormat";
 import { moneyOf } from "@/lib/limits";
-import { dayOrTime, dollars, monthDay } from "@/lib/words";
+import { dayOrTime, dollars, monthDay, refillTime } from "@/lib/words";
 import { formatUsd, isApiAccount, type Account, type DailySpend } from "@/types";
 
 const stored = (value: number | undefined) => (value == null ? "" : String(value));
@@ -38,10 +38,11 @@ function DayBars({ daily }: { daily: DailySpend[] }) {
 
 /** The dollars side of an account: a company plan reads it, an API key can also set its limits. */
 export default function Spending({ account, now, locked }: { account: Account; now: number; locked: boolean }) {
+  const clock = useClockFormat();
   const money = moneyOf(account);
   const api = isApiAccount(account);
   if (!money) return api ? <ApiDetails account={account} now={now} locked={locked} /> : null;
-  const again = monthDay(money.resetsAt);
+  const again = refillTime(money.resetsAt, clock, now);
   const line =
     money.left === null
       ? "No limit is set, so it never runs out"
@@ -52,7 +53,8 @@ export default function Spending({ account, now, locked }: { account: Account; n
     <>
       <div>
         <h2>
-          {dollars(money.spent, money.currency)} spent this month{money.estimate ? ", about" : ""}
+          {money.estimate ? "About " : ""}
+          {dollars(money.spent, money.currency)} spent this month
         </h2>
         <p className="m">
           {line}.{again ? ` Starts again ${again}.` : ""}
@@ -169,7 +171,7 @@ function ApiDetails({ account, now, locked }: { account: Account; now: number; l
             onChange={(e) => setBalance(e.target.value)}
           />
           <p id="spend-balance-note" className="s m">
-            Claude doesn't share this number with apps. Copy it from the Console's billing page, and what you spend from then on is taken off.
+            Claude doesn't share this number with apps. Copy it from the billing page of the Claude Console, and what you spend from then on is taken off.
             {set ? ` You typed it on ${set}.` : ""}
           </p>
         </div>
@@ -185,14 +187,14 @@ function ApiDetails({ account, now, locked }: { account: Account; now: number; l
       <div>
         {billing?.hasAdminKey ? (
           <>
-            <b>These are the exact figures</b>
+            <b>These numbers are exact</b>
             <p className="m s" style={{ margin: "3px 0 10px" }}>
               Read from your organisation's bill with the admin key{billing.adminKeyHint ? ` ending ${billing.adminKeyHint}` : ""}.
             </p>
           </>
         ) : (
           <>
-            <b>{billing ? "These are estimates" : "Nothing read yet"}</b>
+            <b>{billing ? "These numbers are estimates" : "No numbers yet"}</b>
             <p className="m s" style={{ margin: "3px 0 10px" }}>
               Counted from Claude Code on this computer{since ? ` since ${since}` : ""}. Use before that, or on other computers, is not included. Add an admin
               key to see the exact bill.
@@ -203,7 +205,7 @@ function ApiDetails({ account, now, locked }: { account: Account; now: number; l
           <form onSubmit={(e) => void saveKey(e)} className="field" style={{ marginBottom: 10 }}>
             <label htmlFor="admin-key">Admin key</label>
             <input id="admin-key" type="password" autoComplete="off" spellCheck={false} autoFocus placeholder="sk-ant-admin01-…" value={key} disabled={off} onChange={(e) => setKey(e.target.value)} />
-            <p className="s m">Made in the Console under Settings, Admin keys. It is only used to read your bill.</p>
+            <p className="s m">You make it in the Claude Console, under Settings, Admin keys. It is only used to read your bill.</p>
             <div className="row">
               <button type="button" className="btn" onClick={() => (setKey(""), setAsking(false))}>
                 Cancel

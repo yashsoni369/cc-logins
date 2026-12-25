@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useClockFormat } from "@/lib/clockFormat";
 import { useDisplayMode } from "@/lib/displayMode";
 import { glideData } from "@/lib/glideData";
-import { isStale, planLimits, readingOf, type PlanLimit, type Reading } from "@/lib/limits";
+import { isStale, planLimits, readingOf, signInOf, type PlanLimit, type Reading } from "@/lib/limits";
 import { useAccountHistory } from "@/lib/useAccountHistory";
 import { ageSeconds, dollars, duration, refillTime, shownPct } from "@/lib/words";
 import { displayName, type Account, type Sample } from "@/types";
@@ -14,18 +14,18 @@ import Glide from "./Glide";
 /** When a limit fills up again, in the account's own words. */
 export function refillText(limit: PlanLimit, clock: Parameters<typeof refillTime>[1], now: number): string {
   const when = refillTime(limit.resetsAt, clock, now);
-  if (when) return `Refills ${when}`;
+  if (when) return when;
   return limit.kind === "fiveHour" && limit.used === 0 ? "Starts when you use it" : "";
 }
 
 function figure(reading: Reading, mode: "used" | "left"): { text: string; caption: string } {
-  if (reading.kind === "none") return { text: "–", caption: "no reading yet" };
+  if (reading.kind === "none") return { text: "–", caption: "no usage data yet" };
   if (reading.kind === "plan") {
     const { limit } = reading;
     const part = limit.kind === "fiveHour" ? null : limit.kind === "week" ? "this week" : `of ${limit.name} this week`;
     return {
       text: `${shownPct(limit.used, mode)}%`,
-      caption: part ? `${mode} ${part}` : mode === "left" ? "left until it refills" : "of this refill used",
+      caption: part ? `${mode} ${part}` : mode === "left" ? "left of the 5-hour limit" : "of the 5-hour limit used",
     };
   }
   const { money } = reading;
@@ -77,7 +77,9 @@ export default function Hero({
   const ahead = chart?.ahead && chart.ahead.t > later ? chart.current + ((chart.ahead.h - chart.current) * (later - chart.now)) / (chart.ahead.t - chart.now) : 0;
   const crosses =
     chart !== null &&
-    [...chart.runs.flat(), { t: chart.now, h: chart.current }, { t: later, h: ahead }].some((p) => (rising ? p.t < middle : p.t >= middle) && p.h > 56);
+    [...chart.runs.flat(), { t: chart.now, h: chart.current + 14 }, { t: later, h: ahead }].some((p) => (rising ? p.t < middle : p.t >= middle) && p.h > 56);
+  // Nothing can be used while signed out, so a forecast would mislead.
+  const ended = signInOf(account, now).kind === "ended";
   const age = account.usageAgeSeconds ?? ageSeconds(account.usageFetchedAt, now);
   const old = (offline || isStale(account)) && age !== null && age >= 60;
 
@@ -91,7 +93,7 @@ export default function Hero({
         <Avatar account={account} />
         <div>
           <h2>{displayName(account)}</h2>
-          <span className="s">In use now{old ? `, reading is ${duration(age * 1000)} old` : ""}</span>
+          <span className="s">{ended ? "Signed out" : "In use now"}{old ? `, updated ${duration(age * 1000)} ago` : ""}</span>
         </div>
         <button type="button" className="ib" aria-label={`${displayName(account)}, details`} onClick={onOpen}>
           <Icon name="more" />
@@ -101,7 +103,13 @@ export default function Hero({
         <b className={text.length > 5 ? "long" : undefined}>{text}</b>
         <span>{caption}</span>
       </div>
-      {chart ? <Glide data={chart} /> : <p className="hero-quiet">The chart starts with the first reading.</p>}
+      {chart ? (
+        <Glide data={ended ? { ...chart, ahead: null, outcome: null } : chart} old={old || ended} />
+      ) : (
+        <p className="hero-quiet">
+          {account.checksRefused ? "Claude is limiting how often it can be asked. CC Logins tries again by itself." : "The graph starts after the first check."}
+        </p>
+      )}
       {others.length > 0 && (
         <div className="wks">
           {others.map((l) => (

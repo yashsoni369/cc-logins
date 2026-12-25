@@ -303,6 +303,9 @@ pub struct Account {
     /// integer type. Caught by the fixture test against a live capture.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub usage_age_seconds: Option<f64>,
+    /// Claude refused the last usage check (HTTP 429); the login is fine.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub checks_refused: bool,
     #[serde(default)]
     pub kind: AccountKind,
     /// Present on API-key accounts only.

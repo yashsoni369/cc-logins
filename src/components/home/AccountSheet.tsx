@@ -5,7 +5,7 @@ import { useClockFormat } from "@/lib/clockFormat";
 import { weeklyPaceMark } from "@/lib/coverage";
 import { useDisplayMode } from "@/lib/displayMode";
 import { canSwitchTo, isCompanyPlan, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
-import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, monthDay, refillTime, shownPct } from "@/lib/words";
+import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, refillTime, shownPct } from "@/lib/words";
 import { displayName, isApiAccount, maskEmail, type Account } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
@@ -58,7 +58,7 @@ function Limit({ title, limit, foot, tick }: { title: string; limit: PlanLimit; 
       </p>
       <div className={`track${used === null ? " none" : ""}`}>
         {used !== null && <i className={tone} style={{ width: `${shownPct(used, mode)}%` }} />}
-        {tick != null && <u style={{ left: `${mode === "left" ? 100 - tick : tick}%` }} data-tip="On an even pace you would be here" />}
+        {tick != null && <u style={{ left: `${mode === "left" ? 100 - tick : tick}%` }} data-tip="Where you would be if you used it evenly" />}
       </div>
       <p className="s m">
         <span>{foot}</span>
@@ -70,7 +70,7 @@ function Limit({ title, limit, foot, tick }: { title: string; limit: PlanLimit; 
 function Limits({ account, now }: { account: Account; now: number }) {
   const clock = useClockFormat();
   const limits = planLimits(account);
-  if (limits.length === 0) return <p className="m">No reading yet. The limits appear after the first one.</p>;
+  if (limits.length === 0) return <p className="m">No usage data yet. The limits appear after the first check.</p>;
 
   const week = account.usage?.sevenDay;
   const mark = weeklyPaceMark(account.usage, now);
@@ -79,19 +79,19 @@ function Limits({ account, now }: { account: Account; now: number }) {
     const when = refillTime(l.resetsAt, clock, now);
     const wait = l.resetsAt ? Date.parse(l.resetsAt) - now : 0;
     if (l.kind === "fiveHour") {
-      if (l.used === 0 && !when) return "Full. The 5 hours start when you use it.";
-      return when ? `Refills ${when}${wait > 0 ? `, in ${duration(wait)}` : ""}.` : "";
+      if (l.used === 0 && !when) return "Not used yet. The 5 hours start when you use it.";
+      return when ? `${when}${wait > 0 ? `, in ${duration(wait)}` : ""}.` : "";
     }
-    const refill = when ? `Refills ${when}. ` : "";
+    const refill = when ? `${when}. ` : "";
     if (l.kind === "model") return `${refill}When it is empty, other models still work.`;
     if (week?.willLastToReset === false && week.projectedExhaustionAt) {
       return `${refill}At this pace it is empty ${dayOrTime(week.projectedExhaustionAt, clock, now) ?? "before then"}.`;
     }
     if (mark === null) return refill;
     const fast = week?.aheadOfPace ?? l.used > mark;
-    return `${refill}${fast ? "Going faster than an even pace." : "On a good pace for the week."}`;
+    return `${refill}${fast ? "Using it faster than the week allows." : "On a good pace for the week."}`;
   };
-  const title = (l: PlanLimit) => (l.kind === "fiveHour" ? "5-hour allowance" : l.kind === "week" ? "Weekly allowance" : `${l.name}, weekly`);
+  const title = (l: PlanLimit) => (l.kind === "fiveHour" ? "5-hour limit" : l.kind === "week" ? "Weekly limit" : `${l.name}, weekly`);
 
   return (
     <>
@@ -106,6 +106,7 @@ function Limits({ account, now }: { account: Account; now: number }) {
 function Sheet(props: AccountSheetProps & { account: Account }) {
   const { account, accounts, now, countFable, locked } = props;
   const name = displayName(account);
+  const clock = useClockFormat();
   const [draft, setDraft] = useState(account.alias ?? "");
   const [removing, setRemoving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -212,12 +213,12 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
             <p className="s m">
               {dollars(money.spent, money.currency)} spent
               {money.of !== null ? ` of ${dollars(money.of, money.currency)}` : " this month, no limit"}. They are only used when the plan is empty.
-              {monthDay(money.resetsAt) ? ` Starts again ${monthDay(money.resetsAt)}.` : ""}
+              {refillTime(money.resetsAt, clock, now) ? ` Starts again ${refillTime(money.resetsAt, clock, now)}.` : ""}
             </p>
           </div>
         )}
         <div className="row s m">
-          <span>{age === null ? "Not read yet" : `Last read: ${ago(age).toLowerCase()}`}</span>
+          <span>{age === null ? "Not checked yet" : `Updated ${ago(age).toLowerCase()}`}</span>
           <span className="sp" />
           <button type="button" className="link" onClick={props.onHistory}>
             See its usage
@@ -238,20 +239,20 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
           )}
           <div className="st">
             <div>
-              <b>Let CC Logins switch to this one</b>
+              <b>Let auto-switch use this account</b>
               <p>
                 {account.active
                   ? "The account in use is always available."
                   : paused
-                    ? "Paused. It is skipped."
+                    ? "Paused. Auto-switch skips it."
                     : api
                       ? "Used only when the others are empty."
-                      : "It takes its turn."}
+                      : "Auto-switch can use it."}
               </p>
             </div>
             <Toggle
               checked={!paused}
-              ariaLabel="Let CC Logins switch to this one"
+              ariaLabel="Let auto-switch use this account"
               disabled={locked || (account.active && !paused)}
               onChange={props.onSetEnabled}
             />
@@ -301,7 +302,7 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
         {accounts.length > 1 && (
           <div className="row">
             <div>
-              <b>Its place in your order</b>
+              <b>Place in your list</b>
               <p className="s m" aria-live="polite">
                 Number {place + 1} of {accounts.length}
               </p>
@@ -332,15 +333,15 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
             </div>
           </div>
         ) : (
-          <div className="row">
+          <div className="row wrap">
             {!account.active && signIn.kind !== "ended" && (
               <button type="button" className="btn p" disabled={locked || !canSwitchTo(account, countFable)} onClick={props.onSwitch}>
-                Switch to {name}
+                <span className="cut">Switch to {name}</span>
               </button>
             )}
             <span className="sp" />
             {account.active ? (
-              <span className="s m">Switch away before removing it.</span>
+              <span className="s m">Switch to another account before removing it.</span>
             ) : (
               <button type="button" className="btn q bad" disabled={locked} onClick={() => setRemoving(true)}>
                 Remove

@@ -35,15 +35,15 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
   const [title, text] = [
     [
       "Never get stopped halfway",
-      "Claude gives each account a 5-hour and a weekly allowance. CC Logins shows what is left and moves you to another account before one runs out.",
+      "Claude gives each account a 5-hour limit and a weekly limit. CC Logins shows what is left and moves you to another account before one runs out.",
     ],
     [
       gap ? `One account lasts until about ${aboutClock(gap.from, clock)}` : "Your first account is in",
       gap && gap.to < now + 12 * 3_600_000 - 1000
-        ? `Then you would wait for the refill at ${clockAt(gap.to, clock)}. A second account fills that gap.`
-        : "When it runs out, you wait for its refill. A second account fills that gap.",
+        ? `Then you would wait for the reset at ${clockAt(gap.to, clock)}. A second account fills that gap.`
+        : "When it runs out, you wait for it to reset. A second account fills that gap.",
     ],
-    ["Two accounts carry you further", "Let CC Logins make the move for you, with a warning first."],
+    ["Two accounts carry you further", "Auto-switch can change accounts for you, with a warning first."],
     ["You're set", "It keeps watch from the edge of your screen. You can close this window."],
   ][step - 1] as [string, string];
 
@@ -91,7 +91,7 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
               "addCurrent",
             )}
         {card(2, "plus", "Add another account", "Opens a Claude window to sign in", "Sign in", "signIn")}
-        {card(3, "refresh", "Switch for me when one runs low", "You get a warning each time", "Turn it on", "autoOn")}
+        {card(3, "refresh", "Auto-switch when one runs low", "You get a warning each time", "Turn it on", "autoOn")}
       </div>
       {step === 1 && (
         <details className="why">

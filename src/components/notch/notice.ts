@@ -1,7 +1,8 @@
 /** The one thing to know right now, in plain words, with the one thing to do about it. */
 
 import type { NotchData } from "@/components/notch/useNotchData";
-import { ageText, clockText, isMismatched, isSignedOut, isStale, signInEndText } from "@/lib/notchFace";
+import { isOutdated } from "@/lib/limits";
+import { ageText, clockText, isMismatched, isSignedOut, signInEndText } from "@/lib/notchFace";
 import { refillTime } from "@/lib/words";
 import { displayName } from "@/types";
 
@@ -32,12 +33,17 @@ export function noticeFor(data: NotchData, now: number): Notice | null {
     };
   }
   if (phase?.kind === "switching") return { title: `Switching to ${nameOf(phase.to)}` };
-  if (active && (isSignedOut(active) || isMismatched(active))) {
+  if (active && isMismatched(active)) {
+    return {
+      title: "Claude Code is signed in as someone else",
+      text: "Switch to the account you want and it is put right.",
+      tone: "bad",
+    };
+  }
+  if (active && isSignedOut(active)) {
     return {
       title: `${displayName(active)} is signed out`,
-      text: isMismatched(active)
-        ? "The sign-in saved here belongs to another account."
-        : "Nothing is lost. Sign in again and it carries on.",
+      text: "Nothing is lost. Sign in again and it carries on.",
       action: { label: "Sign in", does: "open" },
       tone: "bad",
     };
@@ -45,18 +51,21 @@ export function noticeFor(data: NotchData, now: number): Notice | null {
   if (phase?.kind === "exhausted") {
     const at = refillTime(phase.earliestReset ?? undefined, clock, now);
     return at
-      ? { title: `Empty until ${at}`, text: `Every account is empty. The first one refills ${at}.` }
-      : { title: "Everything is empty", text: "No refill time is known yet." };
+      ? { title: `Empty until ${at}`, text: `Every account is empty. The first one resets ${at}.` }
+      : { title: "Everything is empty", text: "No reset time is known yet." };
   }
-  if (phase?.kind === "degraded" || outdated || (active && isStale(active))) {
+  // Numbers a few minutes old are still good, so a missed check is not worth a warning yet.
+  if (outdated || (active ? isOutdated(active) : phase?.kind === "degraded")) {
     const age = active ? ageText(active) : null;
     return {
-      title: age ? `Reading is ${age} old` : outdated ? "Reading may be old" : "Can't read what's left",
-      text:
-        phase?.kind === "degraded" && phase.reason === "usageUnknown"
+      title: age ? `Updated ${age} ago` : outdated ? "These numbers may be old" : "No usage data yet",
+      text: active?.checksRefused
+        ? "Claude is limiting how often usage can be checked. CC Logins tries again by itself."
+        : phase?.kind === "degraded" && phase.reason === "usageUnknown"
           ? "Claude sent no numbers this time. CC Logins keeps trying."
           : "Can't reach Claude right now. CC Logins keeps trying.",
-      action: { label: "Try again", does: "check" },
+      // Asking again sooner only makes the limit last longer.
+      action: active?.checksRefused ? undefined : { label: "Try again", does: "check" },
       tone: "warn",
     };
   }
@@ -66,7 +75,7 @@ export function noticeFor(data: NotchData, now: number): Notice | null {
     const until = clockText(phase.until, clock, now);
     return {
       title: until ? `Staying here until ${until}` : "Staying here for now",
-      text: "Switching for you starts again after that.",
+      text: "Auto-switch starts again after that.",
       action: { label: "Start now", does: "resume" },
     };
   }

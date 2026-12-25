@@ -94,7 +94,7 @@ export default function HomeScreen(props: HomeScreenProps) {
         </div>
       </div>
 
-      {active && <Relay accounts={accounts} forecast={outlook.forecast} now={now} onOpen={actions.open} />}
+      {active && <Relay accounts={accounts} forecast={outlook.forecast} now={now} countFable={countFable} onOpen={actions.open} />}
 
       <div className={`grid${active ? "" : " wide"}`}>
         {active && (

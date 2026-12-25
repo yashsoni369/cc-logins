@@ -34,7 +34,7 @@ import { ClockFormatProvider } from "./lib/clockFormat";
 import { moveInOrder } from "./lib/coverage";
 import { DisplayModeProvider } from "./lib/displayMode";
 import { amountText } from "./lib/headline";
-import { canSwitchTo, isStale } from "./lib/limits";
+import { canSwitchTo, isOutdated } from "./lib/limits";
 import { useQuotaNotifications, useSignInNotices } from "./lib/notifications";
 import { useNow } from "./lib/time";
 import { useDaemonStatus } from "./lib/useDaemonStatus";
@@ -58,20 +58,17 @@ const NAV_ITEMS: Array<{ id: Screen; label: string; icon: IconName }> = [
   { id: "settings", label: "Settings", icon: "sliders" },
 ];
 
-/** After this long without a fresh reading, Home says it can't reach Claude. */
-const OLD_READING_SECONDS = 600;
-
 /** Shared across every mutation below: the backend's single credential lock is held elsewhere. */
 const BUSY_MESSAGE =
   "Another app is using your accounts right now. Try again in a moment.";
 
-/** What "Switch for me" is doing now, in a few words. */
+/** What auto-switch is doing now, in a few words. */
 export function daemonPhaseLabel(phase: DaemonPhase | undefined, strategy: string | undefined): string {
   switch (phase?.kind) {
     case "disabled":
-      return "Off. You switch by hand.";
+      return "Off. You choose when to switch.";
     case "paused":
-      return "On hold for now";
+      return "Paused for now";
     case "cooldown":
       return "Just switched, so it stays put for a while";
     case "warning":
@@ -81,11 +78,11 @@ export function daemonPhaseLabel(phase: DaemonPhase | undefined, strategy: strin
     case "exhausted":
       return "Every account is empty";
     case "degraded":
-      return "Waiting for fresh numbers";
+      return "Waiting for new numbers";
     case "recoveryRequired":
       return "Needs a restart";
     case "monitoring":
-      return `On. ${strategy === "next-available" ? "Picks the next in your order" : strategy === "consume-first" ? "Picks the one that refills soonest" : "Picks the one with the most left"}.`;
+      return `On. ${strategy === "next-available" ? "Picks the next in your order" : strategy === "consume-first" ? "Picks the one that resets soonest" : "Picks the one with the most left"}.`;
     default:
       return "Starting up";
   }
@@ -312,7 +309,7 @@ function AppContent() {
   const offline =
     error !== null ||
     (daemonPhase?.kind === "degraded" && daemonPhase.reason === "fetchFailed") ||
-    (active !== null && isStale(active) && (active.usageAgeSeconds ?? 0) >= OLD_READING_SECONDS);
+    (active !== null && isOutdated(active));
 
   // The ONLY call site for the mutating `switchAccount`. Reached from a click
   // (Home, the drawer, the palette, or Undo) — never from an effect, a timer,
@@ -381,7 +378,7 @@ function AppContent() {
     (result: Snapshot) => {
       setSnapshotOverride(result);
       setAddStep(null);
-      toast.show({ message: "Account added. It takes its turn from now on." });
+      toast.show({ message: "Account added." });
     },
     [toast],
   );
@@ -553,7 +550,7 @@ function AppContent() {
     settings
       .snooze(3600)
       .then(() => toast.show({ message: `Staying on ${active ? displayName(active) : "this account"} for 1 hour.` }))
-      .catch(() => toast.show({ message: "Couldn't hold it. Try again." }));
+      .catch(() => toast.show({ message: "Couldn't stay on this account. Try again." }));
   }, [settings.snooze, toast, active]);
   const resume = useCallback(() => {
     settings.resume().catch(() => toast.show({ message: "Couldn't turn it back on. Try again." }));
@@ -598,11 +595,11 @@ function AppContent() {
     const action = (id: string, icon: IconName, label: string, run: () => void) => list.push({ id, group: "Actions", icon, label, run });
     // With no account there is nothing to check and nobody to hold for.
     if (hasBackend() && hasAccounts) action("refresh", "refresh", "Check the numbers again", retry);
-    if (phaseKind === "disabled") action("auto-on", "check", "Switch for me", () => setAutoSwitch(true));
-    else if (phaseKind === "paused") action("auto-resume", "check", "Switch for me again", resume);
+    if (phaseKind === "disabled") action("auto-on", "check", "Turn on auto-switch", () => setAutoSwitch(true));
+    else if (phaseKind === "paused") action("auto-resume", "check", "Resume auto-switch", resume);
     else if (phaseKind && hasAccounts) {
       action("auto-hold", "check", "Stay on this account for 1 hour", hold);
-      action("auto-off", "x", "Stop switching for me", () => setAutoSwitch(false));
+      action("auto-off", "x", "Turn off auto-switch", () => setAutoSwitch(false));
     }
     if (!mutationInFlight) {
       action("add-current", "pc", "Add the sign-in already on this computer", handleAddAccount);
@@ -755,14 +752,14 @@ function AppContent() {
               </span>
             </button>
             {hasAccounts && (
-              <div className="nav-auto" data-tip={`Switch for me\n${phaseLabel}${phaseUntil ? ` (until ${phaseUntil})` : ""}`}>
-                <span aria-hidden="true">Switch for me</span>
+              <div className="nav-auto" data-tip={`Moves you to another account before this one runs out\n${phaseLabel}${phaseUntil ? ` (until ${phaseUntil})` : ""}`}>
+                <span aria-hidden="true">Auto-switch</span>
                 <span className="sr" role="status">
                   {phaseLabel}
                 </span>
                 <Toggle
                   checked={prefs.autoSwitchEnabled}
-                  ariaLabel="Switch for me"
+                  ariaLabel="Auto-switch"
                   disabled={recoveryBlocked || settings.settings === null}
                   onChange={setAutoSwitch}
                 />

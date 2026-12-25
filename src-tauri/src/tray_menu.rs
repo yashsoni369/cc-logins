@@ -76,28 +76,28 @@ pub fn account_label(account: &Account, mode: DisplayMode) -> String {
     // `&` marks a mnemonic in native menu text; `&&` is a literal ampersand.
     let name = account.display_name().replace('&', "&&");
     if account.usage_status == UsageStatus::ReloginRequired {
-        return format!("{name} — sign in again");
+        return format!("{name}, sign in again");
     }
     if account.is_pay_as_you_go() {
         return match &account.billing {
-            Some(billing) => format!("{name} — ${:.2} this month", billing.month_to_date_usd),
-            None => format!("{name} — API credits"),
+            Some(billing) => format!("{name}, ${:.2} this month", billing.month_to_date_usd),
+            None => format!("{name}, paid per use"),
         };
     }
     match account.binding_utilisation() {
         Some(used) => {
             let used = used.clamp(0.0, 100.0);
             match mode {
-                DisplayMode::Used => format!("{name} — {used:.0}%"),
-                DisplayMode::Left => format!("{name} — {:.0}% left", 100.0 - used),
+                DisplayMode::Used => format!("{name}, {used:.0}% used"),
+                DisplayMode::Left => format!("{name}, {:.0}% left", 100.0 - used),
             }
         }
         None => match account.usage.as_ref().and_then(|u| u.open_spend.as_ref()) {
             Some(open) if open.currency == "USD" => {
-                format!("{name} — ${:.2} this month", open.used)
+                format!("{name}, ${:.2} this month", open.used)
             }
-            Some(open) => format!("{name} — {:.2} {} this month", open.used, open.currency),
-            None => format!("{name} — no reading yet"),
+            Some(open) => format!("{name}, {:.2} {} this month", open.used, open.currency),
+            None => format!("{name}, no usage data yet"),
         },
     }
 }

@@ -10,7 +10,9 @@ import { historySamples } from "@/lib/api";
 import { dayText, instantText, clockText, moneyText, type DisplayMode, type Face, type Limit } from "@/lib/notchFace";
 import { refillTime } from "@/lib/words";
 import { sampleHistory } from "@/lib/notchScenarios";
-import { accountBurn, averagePace } from "@/lib/runway";
+import { runsOutAt } from "@/lib/forecast";
+import { joins, split } from "@/lib/glideData";
+import { planLimits } from "@/lib/limits";
 import type { ClockFormat } from "@/lib/time";
 import { stableKey, type Account, type Sample } from "@/types";
 
@@ -71,28 +73,19 @@ function readings(samples: readonly Sample[], face: Face): Reading[] {
     .sort((a, b) => a.at - b.at);
 }
 
+/** What the pace is worked out from: the same as Home, so both give the same time. */
+export interface PaceSource {
+  accounts: Account[];
+  samplesOf: (account: Account) => Sample[];
+}
+
 /** When the account gets down to `floor` percent left at its recent pace. Null when that is unknown. */
-export function reachesAt(samples: readonly Sample[], face: Face, floor: number, now: number): number | null {
+export function reachesAt(account: Account, { accounts, samplesOf }: PaceSource, face: Face, floor: number, now: number): number | null {
   if (face.by?.kind !== "limit" || face.left === null) return null;
   if (face.left <= floor) return now;
-  // Readings from before the last refill would hide today's pace.
-  const { window, key } = face.by.limit;
-  const refill = window?.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
-  const since = Number.isFinite(refill) ? refill - windowLength(key) : Number.NEGATIVE_INFINITY;
-  const own = readings(samples, face).filter((r) => r.at >= since).map(
-    (r): Sample => ({
-      accountKey: "",
-      timestamp: new Date(r.at).toISOString(),
-      fiveHourPct: null,
-      sevenDayPct: null,
-      bindingPct: 100 - r.left,
-      scoped: [],
-    }),
-  );
-  const { pctPerHour } = accountBurn(own, now);
-  const pace = pctPerHour ?? averagePace(100 - face.left, window?.resetsAt, windowLength(key), now);
-  if (pace === null || !(pace > 0)) return null;
-  return now + ((face.left - floor) / pace) * HOUR_MS;
+  const { key, label } = face.by.limit;
+  const limit = planLimits(account).find((l) => (key === "fiveHour" ? l.kind === "fiveHour" : key === "sevenDay" ? l.kind === "week" : l.name === label));
+  return limit && limit.used !== null ? runsOutAt(accounts, { ...limit, used: limit.used }, samplesOf, now, 100 - floor) : null;
 }
 
 /** "Until about 3:35 PM, then Personal": how long the account in use lasts, or that nobody knows. */
@@ -100,6 +93,7 @@ export function lastsText(options: {
   account: Account;
   face: Face;
   samples: readonly Sample[];
+  pace: PaceSource;
   auto: boolean;
   /** Percent left at which automatic switching moves on. */
   floor: number;
@@ -108,9 +102,9 @@ export function lastsText(options: {
   clock: ClockFormat;
   now: number;
 }): string {
-  const { account, face, samples, auto, floor, next, mode, clock, now } = options;
-  if (!face.by) return "Waiting for the first reading.";
-  const byHand = auto ? "" : " You switch by hand.";
+  const { account, face, samples, pace, auto, floor, next, mode, clock, now } = options;
+  if (!face.by) return "No usage data yet.";
+  const byHand = auto ? "" : " Auto-switch is off.";
   if (face.by.kind === "money") {
     if (face.by.money.source === "credits") {
       const plan = face.limits.find((l) => l.left !== null && l.left <= 0);
@@ -118,7 +112,7 @@ export function lastsText(options: {
       return `Your plan is empty${refill ? ` until ${refill}` : ""}. You are paying with credits now.`;
     }
     if (face.by.money.of === null) return "No limit set, so it never runs out.";
-    return `${moneyGlide(account, face, samples, now)?.outlook || "Can't tell yet how long it lasts"}.`;
+    return `${moneyGlide(account, face, samples, clock, now)?.outlook || "Can't tell yet how long it lasts"}.`;
   }
   const left = face.left ?? 0;
   const { resetsAt } = face.by.limit.window ?? {};
@@ -126,10 +120,10 @@ export function lastsText(options: {
     const refill = refillTime(resetsAt, clock, now);
     return `Empty${refill ? ` until ${refill}` : ""}.${byHand}`;
   }
-  const at = reachesAt(samples, face, auto ? floor : 0, now);
+  const at = reachesAt(account, pace, face, auto ? floor : 0, now);
   if (at === null) return `${left >= 100 ? "Full" : "Can't tell yet how long it lasts"}.${byHand}`;
   const refillAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
-  if (Number.isFinite(refillAt) && at >= refillAt) return `${mode === "left" ? "Enough" : "Fine"} until it refills.${byHand}`;
+  if (Number.isFinite(refillAt) && at >= refillAt) return `${mode === "left" ? "Enough" : "Fine"} until it resets.${byHand}`;
   const then = auto && next ? `, then ${next}` : "";
   if (at <= now) return then ? `Almost empty. ${next} is next.` : `Almost empty.${byHand}`;
   const when = at - now > 20 * HOUR_MS ? instantText(new Date(at).toISOString(), clock, now) : clockText(at, clock, now);
@@ -137,8 +131,10 @@ export function lastsText(options: {
 }
 
 export interface Glide {
-  /** `[x, y]`, both 0..100: time across, amount up. Empty when there is no history. */
-  line: Array<[number, number]>;
+  /** `[x, y]`, both 0..100: time across, amount up. Each is a measured stretch. */
+  runs: Array<Array<[number, number]>>;
+  /** Straight joins across time nobody measured, drawn faintly. */
+  guess: Array<Array<[number, number]>>;
   now: [number, number];
   /** Where the dashed forecast ends, or null when there is none. */
   ahead: [number, number] | null;
@@ -162,13 +158,14 @@ export function buildGlide(
   account: Account,
   face: Face,
   samples: readonly Sample[],
+  pace: PaceSource,
   mode: DisplayMode,
   clock: ClockFormat,
   now: number,
 ): Glide | null {
   if (!face.by) return null;
   const glide =
-    face.by.kind === "money" ? moneyGlide(account, face, samples, now) : limitGlide(face, samples, mode, clock, now);
+    face.by.kind === "money" ? moneyGlide(account, face, samples, clock, now) : limitGlide(account, pace, face, samples, mode, clock, now);
   return glide && clearOfNumber(glide);
 }
 
@@ -180,7 +177,8 @@ const NUMBER_CLEAR = 48;
 function clearOfNumber(glide: Glide): Glide {
   const edge = glide.rising ? NUMBER_EDGE.rising : NUMBER_EDGE.falling;
   const under = ([x]: [number, number]) => (glide.rising ? x <= edge : x >= edge);
-  const points = [...glide.line, glide.now, ...(glide.ahead ? [glide.ahead] : [])];
+  // The point after now is where the forecast line enters or leaves the number's room.
+  const points = [...glide.guess.flat(), ...glide.runs.flat(), glide.now, ...(glide.ahead ? [glide.ahead] : [])].sort((a, b) => a[0] - b[0]);
   let highest = Math.max(0, ...points.filter(under).map(([, y]) => y));
   points.forEach((b, i) => {
     const a = points[i - 1];
@@ -191,10 +189,10 @@ function clearOfNumber(glide: Glide): Glide {
   });
   if (highest <= NUMBER_CLEAR) return glide;
   const lower = ([x, y]: [number, number]): [number, number] => [x, (y * NUMBER_CLEAR) / highest];
-  return { ...glide, line: glide.line.map(lower), now: lower(glide.now), ahead: glide.ahead && lower(glide.ahead) };
+  return { ...glide, runs: glide.runs.map((r) => r.map(lower)), guess: glide.guess.map((r) => r.map(lower)), now: lower(glide.now), ahead: glide.ahead && lower(glide.ahead) };
 }
 
-function limitGlide(face: Face, samples: readonly Sample[], mode: DisplayMode, clock: ClockFormat, now: number): Glide | null {
+function limitGlide(account: Account, pace: PaceSource, face: Face, samples: readonly Sample[], mode: DisplayMode, clock: ClockFormat, now: number): Glide | null {
   if (face.by?.kind !== "limit" || face.left === null) return null;
   const { window, key } = face.by.limit;
   const length = windowLength(key);
@@ -206,12 +204,12 @@ function limitGlide(face: Face, samples: readonly Sample[], mode: DisplayMode, c
   const x = (at: number) => ((at - start) / length) * 100;
 
   const past = thin(readings(samples, face).filter((r) => r.at >= start && r.at < now));
-  // The window opens full, so the line starts there once there is anything to join it to.
-  const line = past.length
-    ? [{ at: start, left: 100 }, ...past, { at: now, left: face.left }].map((r): [number, number] => [x(r.at), height(r.left)])
-    : [];
+  // The window opens full, so that point is known even when nothing was measured since.
+  const points = [...(known ? [{ at: start, left: 100 }] : []), ...past, { at: now, left: face.left }].map((r) => ({ t: r.at, h: height(r.left) }));
+  const all = split(points, key === "fiveHour" ? 45 * 60_000 : 8 * HOUR_MS);
+  const draw = (list: typeof points) => list.map((p): [number, number] => [x(p.t), p.h]);
 
-  const emptyAt = reachesAt(samples, face, 0, now);
+  const emptyAt = reachesAt(account, pace, face, 0, now);
   const left = face.left;
   const at = clockText(emptyAt, clock, now);
   let outlook = "";
@@ -219,7 +217,7 @@ function limitGlide(face: Face, samples: readonly Sample[], mode: DisplayMode, c
   else if (emptyAt !== null && emptyAt < end) {
     const when = key === "fiveHour" ? at : (instantText(new Date(emptyAt).toISOString(), clock, now) ?? at);
     outlook = emptyAt - now < 5 * 60_000 ? "Empty any minute" : `${mode === "left" ? "Empty" : "At the limit"} about ${when}`;
-  } else if (emptyAt !== null) outlook = "Lasts until the refill";
+  } else if (emptyAt !== null) outlook = "Lasts until it resets";
   else if (left >= 100) outlook = "Full";
 
   let ahead: Glide["ahead"] = null;
@@ -229,17 +227,18 @@ function limitGlide(face: Face, samples: readonly Sample[], mode: DisplayMode, c
   }
   const when = refillTime(window?.resetsAt, clock, now);
   return {
-    line,
+    runs: all.filter((run) => run.length > 1).map(draw),
+    guess: joins(all).map(draw),
     now: [x(now), height(left)],
     ahead,
     refill: known ? 100 : null,
     rising: mode === "used",
     outlook,
-    next: when ? `Refills ${when}` : known || !window ? "" : window.pct === 0 ? "Starts when you use it" : "",
+    next: when ? when : known || !window ? "" : window.pct === 0 ? "Starts when you use it" : "",
   };
 }
 
-function moneyGlide(account: Account, face: Face, samples: readonly Sample[], now: number): Glide | null {
+function moneyGlide(account: Account, face: Face, samples: readonly Sample[], clock: ClockFormat, now: number): Glide | null {
   if (face.by?.kind !== "money") return null;
   const { money } = face.by;
   const reset = money.resetsAt ? new Date(money.resetsAt) : null;
@@ -248,8 +247,7 @@ function moneyGlide(account: Account, face: Face, samples: readonly Sample[], no
   const last = new Date(end);
   const start = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 1, last.getUTCDate());
   const x = (at: number) => ((at - start) / (end - start)) * 100;
-  const monthText = dayText(money.resetsAt);
-  const next = money.prepaid ? "" : monthText ? `Starts again ${monthText}` : "";
+  const next = money.prepaid ? "" : (refillTime(money.resetsAt, clock, now) ?? "");
 
   // Dollars spent after each day, from the daily figures an API key account has.
   const days = (account.billing?.daily ?? []).filter((d) => Date.parse(d.day) >= start && Date.parse(d.day) <= now);
@@ -267,7 +265,8 @@ function moneyGlide(account: Account, face: Face, samples: readonly Sample[], no
     const top = Math.max(total ?? 0, spent, 1);
     const y = (usd: number) => (usd / top) * 86;
     return {
-      line: spentAfter.length ? [[0, 0], ...spentAfter.map((d): [number, number] => [x(d.at), y(Math.max(0, spent - d.usd))])] : [],
+      runs: spentAfter.length ? [[[0, 0], ...spentAfter.map((d): [number, number] => [x(d.at), y(Math.max(0, spent - d.usd))])]] : [],
+      guess: [],
       now: [x(now), y(spent)],
       ahead: total === null ? null : [100, y(total)],
       refill: 100,
@@ -286,7 +285,8 @@ function moneyGlide(account: Account, face: Face, samples: readonly Sample[], no
   const to = emptyAt === null ? null : Math.min(emptyAt, end);
   const lasts = emptyAt !== null && emptyAt >= end;
   return {
-    line: history.length ? [...(money.prepaid ? [] : [[0, 100] as [number, number]]), ...history, [x(now), left]] : [],
+    runs: history.length ? [[...(money.prepaid ? [] : [[0, 100] as [number, number]]), ...history, [x(now), left]]] : [],
+    guess: [],
     now: [x(now), left],
     ahead: to === null || left <= 0 ? null : [x(to), Math.max(0, left - ((perMs ?? 0) * (to - now) * 100) / of)],
     refill: money.prepaid ? null : 100,
@@ -297,8 +297,8 @@ function moneyGlide(account: Account, face: Face, samples: readonly Sample[], no
         : emptyAt === null
           ? ""
           : lasts
-            ? "Lasts the month at this pace"
+            ? "Lasts the month"
             : `Runs out about ${dayText(new Date(emptyAt).toISOString()) ?? "soon"}`,
-    next: next.replace("Starts again", "Refills"),
+    next,
   };
 }

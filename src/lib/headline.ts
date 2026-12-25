@@ -79,12 +79,14 @@ export function headline(input: HeadlineInput): Headline {
   }
 
   if (offline) {
+    const refused = active?.checksRefused ?? false;
     const read = active?.usageFetchedAt ? Date.parse(active.usageFetchedAt) : Number.NaN;
     const from = Number.isFinite(read) ? `These numbers are from ${dayOrTime(active?.usageFetchedAt, clock, now)}. ` : "";
     return {
-      title: "Can't reach Claude right now",
-      text: `${from}CC Logins keeps trying, and switching waits until they are fresh.`,
-      actions: [{ do: "retry", label: "Try again", main: true }],
+      title: refused ? "Claude is limiting usage checks right now" : "Can't reach Claude right now",
+      text: `${from}CC Logins ${refused ? "tries again by itself" : "keeps trying"}, and auto-switch waits until it gets new ones.`,
+      // Asking again sooner only makes the limit last longer.
+      actions: refused ? [] : [{ do: "retry", label: "Try again", main: true }],
     };
   }
 
@@ -125,7 +127,7 @@ export function headline(input: HeadlineInput): Headline {
     });
     const refill = segments.find((s) => s.account !== null)?.account;
     if (spare) {
-      const wait = until ? ` Or wait: ${nameOf(refill)} refills in ${duration(first.to - now)}.` : "";
+      const wait = until ? ` Or wait: ${nameOf(refill)} resets in ${duration(first.to - now)}.` : "";
       return {
         title: until ? `Your accounts are empty until ${until}` : "Your accounts are empty",
         text: `${displayName(spare)} is paused but has ${amountText(spare, countFable, "left")}.${wait}`,
@@ -142,8 +144,8 @@ export function headline(input: HeadlineInput): Headline {
     return {
       title: until ? `Everything is empty until ${until}` : "Everything is empty for now",
       text: until
-        ? `${nameOf(refill)} refills first, in ${duration(first.to - now)}.${auto && refill !== active.number ? " CC Logins will move you there." : ""}`
-        : "Nothing refills in the next 12 hours. Add an account to carry on.",
+        ? `${nameOf(refill)} resets first, in ${duration(first.to - now)}.${auto && refill !== active.number ? " Auto-switch will move you there." : ""}`
+        : "Nothing resets in the next 12 hours. Add an account to carry on.",
       actions: [{ ...ADD, main: !until }],
     };
   }
@@ -164,6 +166,18 @@ export function headline(input: HeadlineInput): Headline {
     };
   }
 
+  // The move is due: the strip below already starts with the next account.
+  if (auto && first && first.account !== null && first.account !== active.number) {
+    const left = amountText(active, countFable, mode);
+    return {
+      title: `${nameOf(first.account)} takes over now`,
+      text: isApiAccount(active)
+        ? `${name} costs money per use, and ${nameOf(first.account)} still has room in its plan.`
+        : `${name} is ${isEmpty(reading) ? "empty" : `almost empty${left ? ` (${left})` : ""}`}. Your open chats carry on.`,
+      actions: [ADD, { do: "stay", label: "Stay for 1 hour" }],
+    };
+  }
+
   const paying = isApiAccount(active) || reading.kind === "credits";
   if (paying && next && readingOf(next, countFable).kind === "plan") {
     return {
@@ -173,33 +187,33 @@ export function headline(input: HeadlineInput): Headline {
     };
   }
 
-  const onHold = phase?.kind === "paused" ? ` Switching for you is on hold until ${clockAt(Date.parse(phase.until), clock)}.` : "";
-  const hold: HeadAction[] = onHold ? [{ do: "resume", label: "Switch for me again", main: true }] : [];
+  const onHold = phase?.kind === "paused" ? ` Auto-switch is paused until ${clockAt(Date.parse(phase.until), clock)}.` : "";
+  const hold: HeadAction[] = onHold ? [{ do: "resume", label: "Resume auto-switch", main: true }] : [];
   const amount = amountText(active, countFable, mode);
 
   if (first && !first.sure) {
     const why =
       forecast.unsure === "noReading"
-        ? "There is no reading for it yet, so there is no forecast."
+        ? "Claude has not sent its usage yet, so there is no estimate."
         : forecast.unsure === "idle"
-          ? "You haven't used much in the last few hours, so there is nothing to forecast from. It comes back as you work."
+          ? "You haven't used much in the last few hours, so there is no estimate. It comes back as you work."
           : forecast.unsure === "credits"
             ? "Its plan is empty, so extra use is paid for from its credits."
-            : "It is too early to say how long that lasts. The forecast fills in after about 15 minutes of work.";
+            : "There is too little use to say how long that lasts. The estimate appears after about 15 minutes of work.";
     return {
       title: amount ? `You're on ${name}, ${amount}` : `You're on ${name}`,
       text: `${why}${onHold}`,
-      actions: auto || onHold ? [ADD, ...hold] : [ADD, { do: "autoOn", label: "Switch for me", main: true }],
+      actions: auto || onHold ? [ADD, ...hold] : [ADD, { do: "autoOn", label: "Turn on auto-switch", main: true }],
     };
   }
 
   const { gapAt } = forecast;
-  const how = forecast.average ? " This goes by your average since the last refill." : "";
+  const how = forecast.average ? " This estimate uses your average since the last reset." : "";
   if (auto) {
     if (gapAt !== null) {
       return {
         title: `You're covered until about ${aboutClock(gapAt, clock)}`,
-        text: `Add an account or resume a paused one to close the gap.${how}${onHold}`,
+        text: `Add an account${accounts.some((a) => isPaused(a)) ? " or resume a paused one" : ""} to keep going after that.${how}${onHold}`,
         actions: [ADD, ...hold],
       };
     }
@@ -208,7 +222,7 @@ export function headline(input: HeadlineInput): Headline {
     const text =
       move !== null
         ? move.from - now < 5 * 60_000
-          ? `${name} is ${reading.kind === "credits" ? "on paid credits" : "below your limit"}, so ${nameOf(move.account)} takes over now.`
+          ? `${name} is ${reading.kind === "credits" ? "on paid credits" : "almost empty"}, so ${nameOf(move.account)} takes over now.`
           : `${name} carries you until about ${aboutClock(move.from, clock)}, then ${nameOf(move.account)} takes over.`
         : reading.kind === "money" && reading.money.left === null
           ? `${name} has no limit. It only costs money.`
@@ -223,7 +237,7 @@ export function headline(input: HeadlineInput): Headline {
 
   return {
     title: gapAt !== null ? `${name} runs out about ${aboutClock(gapAt, clock)}` : `${name} lasts the next 12 hours`,
-    text: `You're switching by hand.${next ? ` ${displayName(next)} is the best one to move to.` : ""}${how}`,
-    actions: [ADD, { do: "autoOn", label: "Switch for me", main: true }],
+    text: `Auto-switch is off.${next ? ` ${displayName(next)} is the best one to move to.` : ""}${how}`,
+    actions: [ADD, { do: "autoOn", label: "Turn on auto-switch", main: true }],
   };
 }

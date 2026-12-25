@@ -80,11 +80,11 @@ function writeLocal(key: string, value: string): void {
 export function installBlockedBy(phase: DaemonPhase | null): string | null {
   switch (phase?.kind) {
     case "switching":
-      return "A switch is in progress — updating now would interrupt it.";
+      return "A switch is going on. Update when it is done.";
     case "warning":
-      return "A switch is about to run. Let it finish, or pause auto-switching first.";
+      return "A switch is about to happen. Let it finish, or turn off auto-switch first.";
     case "recoveryRequired":
-      return "Finish credential recovery before updating.";
+      return "A switch stopped halfway. Restart CC Logins first, then update.";
     default:
       return null;
   }
@@ -143,7 +143,7 @@ export async function notifyUpdate(version: string): Promise<boolean> {
 
     sendNotification({
       title: `CC Logins ${version} is available`,
-      body: "Open Settings → About to install it.",
+      body: "Open Settings, then About, to install it.",
     });
     return true;
   } catch (error) {

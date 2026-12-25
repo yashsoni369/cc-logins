@@ -12,20 +12,32 @@ export interface GlideData {
   now: number;
   /** Measured stretches. Unmeasured time is a gap between them. */
   runs: GlidePoint[][];
+  /** Straight joins across time nobody measured, drawn faintly. */
+  guess: GlidePoint[][];
   /** Where it stands now. */
   current: number;
   /** Where the forecast ends, or null when there is no pace to go by. */
   ahead: GlidePoint | null;
   /** What happens, in words, under the chart. */
   outcome: string | null;
+  /** The two ends of the time axis, and how long until the right one. */
+  start: string;
   refill: string | null;
+  wait: string | null;
+  /** "12%", beside the dot. */
+  amount: string;
+  /** What the top edge means, or null when nothing stops it. */
+  top: "Limit" | "Full" | null;
   tip: (p: GlidePoint) => string;
 }
 
-/** What is left, falling from the last refill to now, then the forecast as a dashed line. */
-export default function Glide({ data }: { data: GlideData }) {
+/** Time runs left to right, from the last refill to the next. Dashed is the forecast; `old` means the dot is an old reading. */
+export default function Glide({ data, old }: { data: GlideData; old: boolean }) {
   const line = useRef<HTMLSpanElement>(null);
-  const { from, to, now, runs, current, ahead, outcome, refill } = data;
+  const { from, to, now, runs, guess, current, ahead, outcome, start, refill, wait, amount, top } = data;
+  const limit = top === "Limit";
+  // Spending and use climb, what is left falls: the label goes where the line is not.
+  const climbs = top !== "Full";
   const x = (t: number) => 4 + (Math.max(0, Math.min(1, (t - from) / (to - from))) * 90);
   const y = (h: number) => 86 - Math.max(0, Math.min(100, h)) * 0.8;
   const path = (run: GlidePoint[]) => run.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(2)} ${y(p.h).toFixed(2)}`).join("");
@@ -50,7 +62,7 @@ export default function Glide({ data }: { data: GlideData }) {
 
   return (
     <div className="gl" onPointerMove={onMove} onPointerLeave={onLeave}>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={[outcome, refill].filter(Boolean).join(". ") || "No forecast yet"}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={[`Now ${amount}`, outcome, refill && `Resets ${refill}`].filter(Boolean).join(". ") || "No estimate yet"}>
         {runs.map((run, i) => (
           <g key={i}>
             {run.length > 1 && (
@@ -59,6 +71,10 @@ export default function Glide({ data }: { data: GlideData }) {
             <path d={path(run)} fill="none" stroke="#fff" strokeWidth="2.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           </g>
         ))}
+        {guess.map((run, i) => (
+          <path key={i} d={path(run)} fill="none" stroke="#fff" strokeOpacity=".7" strokeWidth="1.8" strokeDasharray="1 4" vectorEffect="non-scaling-stroke" />
+        ))}
+        {top && <path d={limit ? `M56 ${y(100)}H${x(to)}` : `M${x(from)} ${y(100)}H40`} stroke="#fff" strokeOpacity=".6" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
         {ahead && (
           <path
             d={`M${x(now)} ${y(current)}L${x(ahead.t)} ${y(ahead.h)}`}
@@ -71,18 +87,29 @@ export default function Glide({ data }: { data: GlideData }) {
           />
         )}
         <path d="M0 86H100" stroke="#fff" strokeOpacity=".5" vectorEffect="non-scaling-stroke" />
-        {refill && <path d={`M${x(to)} 40V86`} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
+        {refill && <path d={`M${x(to)} ${limit ? y(100) : 40}V86`} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
       </svg>
+      {top && <span className="cap" style={{ top: `${y(100)}%`, left: limit ? "56%" : "4%" }}>{top}</span>}
+      <span
+        className={`now${x(now) > (climbs ? 25 : 72) ? " end" : ""}${current > 80 || (!climbs && x(now) > 72) ? " under" : ""}`}
+        style={{ left: `${x(now)}%`, top: `${y(current)}%` }}
+      >
+        {old ? "Last known" : "Now"}, {amount}
+      </span>
       <span className="dot" style={{ left: `${x(now)}%`, top: `${y(current)}%` }} />
       <span className="cx" ref={line} />
       <div className="lbs" aria-hidden="true">
+        <span>{start}</span>
         {outcome && (
           <>
-            <i style={{ flexBasis: `calc(${end}% - 90px)` }} />
+            <i style={{ flexBasis: `calc(${end}% - 190px)` }} />
             <span>{outcome}</span>
           </>
         )}
-        <span className="lbs-end">{refill}</span>
+        <span className="lbs-end">
+          {refill}
+          {wait && <span className="lbs-wait">, in {wait}</span>}
+        </span>
       </div>
     </div>
   );

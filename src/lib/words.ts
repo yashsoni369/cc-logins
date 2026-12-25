@@ -23,7 +23,7 @@ export function shownPct(used: number, mode: DisplayMode): number {
 
 /** Time of day alone, whatever day it falls on. */
 export function clockAt(ms: number, fmt: ClockFormat): string {
-  return formatClock(new Date(ms).toISOString(), fmt, ms) ?? "";
+  return (formatClock(new Date(ms).toISOString(), fmt, ms) ?? "").replace(/ /g, "\u00a0");
 }
 
 /** For a forecast: to the nearest 5 minutes, because it is never more exact than that. */
@@ -52,6 +52,9 @@ export function refillTime(iso: string | undefined, fmt: ClockFormat, now: numbe
   if (ms < midnight.getTime()) return time;
   return `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms)}, ${time}`.replace(/ /g, "\u00a0");
 }
+
+/** "Dec 19", in this computer's time zone. */
+export const dayName = (ms: number) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms);
 
 /** A month's restart, which is a UTC date: "Jan 1". */
 export function monthDay(iso: string | undefined): string | null {

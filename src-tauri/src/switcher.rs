@@ -561,6 +561,7 @@ fn accounts_with_active(data: &Map<String, Value>, active_num: Option<String>) -
             usage: None,
             usage_fetched_at: None,
             usage_age_seconds: None,
+            checks_refused: false,
             kind,
             billing: None,
             billing_limits,
@@ -1590,6 +1591,7 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
                 if throttled {
                     rate_limited = true;
                 }
+                account.checks_refused = throttled;
                 let key = account.refresh_key();
                 cache.record_failure(
                     &key,
@@ -1666,6 +1668,7 @@ fn onto_current_accounts(mut measured: Vec<Account>, current: Vec<Account>) -> V
             account.usage = read.usage;
             account.usage_fetched_at = read.usage_fetched_at;
             account.usage_age_seconds = read.usage_age_seconds;
+            account.checks_refused = read.checks_refused;
             account.login_expires_at = read.login_expires_at;
             if account.usage_status != UsageStatus::Disabled
                 && read.usage_status != UsageStatus::Disabled

@@ -1,5 +1,8 @@
 import { useClockFormat } from "@/lib/clockFormat";
+import { useDisplayMode } from "@/lib/displayMode";
 import type { Forecast, ForecastSegment } from "@/lib/forecast";
+import { amountText } from "@/lib/headline";
+import { signInOf } from "@/lib/limits";
 import { aboutClock, clockAt } from "@/lib/words";
 import { FORECAST_HOURS } from "@/lib/useForecast";
 import { displayName, type Account } from "@/types";
@@ -14,26 +17,32 @@ export default function Relay({
   accounts,
   forecast,
   now,
+  countFable = false,
   onOpen,
 }: {
   accounts: Account[];
   forecast: Forecast;
   now: number;
+  countFable?: boolean;
   onOpen?: (accountNumber: number) => void;
 }) {
   const clock = useClockFormat();
+  const mode = useDisplayMode();
   const end = now + FORECAST_HOURS * HOUR;
 
   const block = (s: ForecastSegment) => {
     const account = s.account === null ? undefined : accounts.find((a) => a.number === s.account);
     const name = account ? displayName(account) : "Nothing left";
     const beyond = s.to >= end - 1000;
-    const until = s.credits
+    const amount = account ? amountText(account, countFable, mode) : null;
+    const until = account && signInOf(account, now).kind === "ended"
+      ? "signed out"
+      : s.credits
       ? "on paid credits"
       : !s.sure
-        ? forecast.unsure === "noReading"
-          ? "waiting for its first reading"
-          : "how long isn't known yet"
+        ? forecast.unsure === "noReading" || !amount
+          ? "no usage data yet"
+          : `${amount}, too little use to say how long`
         : beyond
           ? account
             ? `lasts past ${clockAt(end, clock)}`

@@ -193,7 +193,7 @@ export default function NotchGrip({ offset, onDraggingChange, onOffsetChange, on
       role="slider"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="Notch position"
+      aria-label="Widget position"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}

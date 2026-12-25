@@ -81,7 +81,7 @@ export function quotaNotices(
       phase?.kind === "exhausted" && phase.earliestReset ? formatClock(phase.earliestReset, clockFormat) : null;
     out.push({
       title: "Everything is empty",
-      body: reset ? `The first one refills at ${reset}.` : "There is nothing to switch to until one refills.",
+      body: reset ? `The first one resets at ${reset}.` : "There is nothing to switch to until one resets.",
     });
   }
 

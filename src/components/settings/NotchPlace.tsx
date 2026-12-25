@@ -33,7 +33,7 @@ export default function NotchPlace({ offset, on, onChange }: { offset: number | 
       <button
         type="button"
         role="slider"
-        aria-label="Notch position on the screen edge"
+        aria-label="Widget position on the screen edge"
         aria-orientation="vertical"
         aria-valuemin={0}
         aria-valuemax={100}

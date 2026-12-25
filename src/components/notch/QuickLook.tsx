@@ -10,8 +10,9 @@ import type { NotchActions } from "@/components/notch/useNotchActions";
 import type { NotchData } from "@/components/notch/useNotchData";
 import { noticeFor } from "@/components/notch/notice";
 import { accountColour } from "@/lib/accountColour";
-import { ageText, bigLabel, bigText, DASH, dayText, describe, isMismatched, isSignedOut, isStale, moneyText, refillText, shown, type Face } from "@/lib/notchFace";
+import { ageText, bigLabel, bigText, DASH, describe, isMismatched, isSignedOut, isStale, moneyText, refillText, shown, type Face } from "@/lib/notchFace";
 import { lastsText } from "@/lib/notchForecast";
+import { refillTime } from "@/lib/words";
 import { displayName, isApiAccount } from "@/types";
 
 export interface QuickLookProps {
@@ -59,7 +60,7 @@ function Readings({ face, data, now, old }: { face: Face; data: NotchData; now: 
           left={limit.left}
           fill={limit.left === null ? null : shown(limit.left, data.mode)}
           name={limit.label}
-          detail={old ? null : limit.left === null ? "No number yet" : refillText(limit.window, data.clock, now)}
+          detail={old ? null : limit.left === null ? "No usage data yet" : refillText(limit.window, data.clock, now)}
           value={limit.left === null ? DASH : `${shown(limit.left, data.mode)}%`}
         />
       ))}
@@ -72,7 +73,7 @@ function Readings({ face, data, now, old }: { face: Face; data: NotchData; now: 
           detail={
             money.of === null
               ? `Spent${money.estimated ? ", estimated" : ""}, no limit set`
-              : `Left of ${moneyText(money.of, money.currency)}${money.source !== "credits" && !money.prepaid && dayText(money.resetsAt) ? `, until ${dayText(money.resetsAt)}` : ""}`
+              : `Left of ${moneyText(money.of, money.currency)}${money.source !== "credits" && !money.prepaid && refillTime(money.resetsAt, data.clock, now) ? `, until ${refillTime(money.resetsAt, data.clock, now)}` : ""}`
           }
           value={moneyText(money.amount, money.currency)}
         />
@@ -171,6 +172,7 @@ export default function QuickLook({ data, actions, secondsLeft, now, onExpand, o
                 account: active,
                 face,
                 samples: data.samples,
+                pace: data,
                 auto: data.auto,
                 floor: data.floor,
                 next: next ? displayName(next) : null,

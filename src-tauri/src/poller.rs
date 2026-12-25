@@ -1600,11 +1600,11 @@ fn ambient_theme_cached() -> AmbientTheme {
 
 fn tray_tooltip(spec: IconSpec) -> String {
     match (spec.state, spec.utilisation) {
-        (TrayState::Unconfigured, _) => "No accounts yet — click to add one".into(),
+        (TrayState::Unconfigured, _) => "No accounts yet, click to add one".into(),
         (TrayState::Switching, _) => "Switching account…".into(),
-        (TrayState::Stale, Some(p)) => format!("{p:.0}% · reading failed, showing last known"),
-        (_, Some(p)) => format!("{p:.0}% of the binding window used"),
-        (_, None) => "cc-logins".into(),
+        (TrayState::Stale, Some(p)) => format!("{p:.0}% used, not updated recently"),
+        (_, Some(p)) => format!("{p:.0}% used"),
+        (_, None) => "CC Logins".into(),
     }
 }
 
