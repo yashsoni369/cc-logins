@@ -704,7 +704,18 @@ enum ActiveUsageError {
     Missing,
     ForeignCredential,
     ReloginRequired,
+    /// Claude refused the usage request itself; the login is fine.
+    RateLimited,
     Unavailable,
+}
+
+impl From<oauth::UsageFetchError> for ActiveUsageError {
+    fn from(error: oauth::UsageFetchError) -> Self {
+        match error {
+            oauth::UsageFetchError::Http { status: 429, .. } => Self::RateLimited,
+            _ => Self::Unavailable,
+        }
+    }
 }
 
 fn complete_oauth(credentials: &str) -> bool {
@@ -899,7 +910,7 @@ async fn fetch_active_usage_with_network(
         }
         return fetch_normalized_usage(network, observed_live)
             .await
-            .map_err(|_| ActiveUsageError::Unavailable);
+            .map_err(ActiveUsageError::from);
     }
     let observed_is_recoverable_wipe = observed_live.is_empty()
         || (oauth::extract_oauth_data(observed_live).is_some() && !complete_oauth(observed_live));
@@ -942,7 +953,7 @@ async fn fetch_active_usage_with_network(
             Err(oauth::UsageFetchError::Http { status: 401, .. }) => {
                 force_refresh = true;
             }
-            Err(_) => return Err(ActiveUsageError::Unavailable),
+            Err(error) => return Err(error.into()),
         }
     }
 
@@ -1031,7 +1042,7 @@ async fn fetch_active_usage_with_network(
         drop(refresh_lease);
         return fetch_normalized_usage(network, &live)
             .await
-            .map_err(|_| ActiveUsageError::Unavailable);
+            .map_err(ActiveUsageError::from);
     }
 
     if live_changed && !live.is_empty() {
@@ -1089,7 +1100,7 @@ async fn fetch_active_usage_with_network(
         drop(refresh_lease);
         return fetch_normalized_usage(network, &working)
             .await
-            .map_err(|_| ActiveUsageError::Unavailable);
+            .map_err(ActiveUsageError::from);
     }
 
     let permit = oauth_refresh::RenewalPermit::begin().ok_or(ActiveUsageError::Unavailable)?;
@@ -1164,7 +1175,7 @@ async fn fetch_active_usage_with_network(
     drop(refresh_lease);
     fetch_normalized_usage(network, &successor)
         .await
-        .map_err(|_| ActiveUsageError::Unavailable)
+        .map_err(ActiveUsageError::from)
 }
 
 async fn fetch_active_usage(
@@ -1523,6 +1534,11 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
                         Err(ActiveUsageError::ReloginRequired) => {
                             Some(Err(oauth_refresh::RefreshCoordinatorError::ReloginRequired))
                         }
+                        Err(ActiveUsageError::RateLimited) => {
+                            Some(Err(oauth_refresh::RefreshCoordinatorError::Usage(
+                                oauth::UsageError::Http(429),
+                            )))
+                        }
                         Err(ActiveUsageError::Unavailable) => Some(Err(
                             oauth_refresh::RefreshCoordinatorError::RefreshFailed(None),
                         )),
@@ -1597,6 +1613,10 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
                         }
                     }
                     None => {
+                        if let Some((usage, age_s)) = cache.last_known(&key, chrono::Utc::now()) {
+                            account.usage = Some(usage);
+                            account.usage_age_seconds = Some(age_s);
+                        }
                         if account.usage_status != UsageStatus::Disabled {
                             account.usage_status = UsageStatus::Unavailable;
                         }

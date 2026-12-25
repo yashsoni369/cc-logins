@@ -1304,7 +1304,7 @@ pub async fn run(
 
         let now = Utc::now();
         let decision = match std::panic::catch_unwind(AssertUnwindSafe(|| {
-            state.on_snapshot(snapshot.clone(), now)
+            state.on_snapshot(for_decisions(snapshot.clone()), now)
         })) {
             Ok(d) => d,
             Err(_) => {
@@ -1456,6 +1456,20 @@ async fn fetch_snapshot_guarded() -> Option<switcher::SnapshotFetch> {
             None
         }
     }
+}
+
+/// Numbers too old to trust are shown, but never decide a switch.
+fn for_decisions(mut snapshot: Snapshot) -> Snapshot {
+    for account in snapshot
+        .environments
+        .iter_mut()
+        .flat_map(|e| &mut e.accounts)
+    {
+        if account.usage_status == crate::model::UsageStatus::Unavailable {
+            account.usage = None;
+        }
+    }
+    snapshot
 }
 
 fn window_visible(app: &AppHandle) -> bool {
