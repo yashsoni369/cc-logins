@@ -17,17 +17,67 @@ by [Yash Soni](https://github.com/yashsoni369), founder of
 
 </div>
 
-![Home: how long you are covered, the account in use with 39% of its 5-hour limit left, and every
-other account with what is left and when it resets.](docs/screenshots/home.png)
+https://github.com/user-attachments/assets/cff84c9e-5702-4150-b74b-2ffe62234a3d
 
 A small app for people who have more than one Claude account and use Claude Code all day. It shows
 which account is in use, how much of each limit is left and exactly when it resets. Switch with one
-click, or let it switch for you before a limit is reached. It lives in a small widget on the right
-edge of the screen, or as an icon near the clock. Windows, macOS and Linux.
+click, or let it switch for you before a limit is reached. On Mac and Linux you can also give a folder
+its own account.
+
+**[Download for Windows, macOS or Linux](#install)** · [What it does](#what-it-does) ·
+[What it does with your tokens](#before-you-install-this-what-it-does-with-your-tokens) ·
+[Screens](#screens)
 
 This project is young; expect rough edges, and see
 [Before you install this](#before-you-install-this-what-it-does-with-your-tokens) for what it does
 with your credentials.
+
+## What it does
+
+![Home on a Mac in dark mode: how long you are covered, the account in use with 39% of its 5-hour limit
+left, the other accounts with a Switch button, and the widget on the right edge of the
+screen.](docs/screenshots/desktop-dark.png)
+
+**See what's left**
+
+- Every account in one place: the 5-hour limit, the week, and Fable if your plan has it, each with
+  its exact reset time.
+- How long you are covered, and which account carries you when.
+- A small widget on the right edge of the screen, or an icon near the clock.
+
+**Switch in time**
+
+- One click on any account. Chats that are already open can carry on after a switch.
+- Auto-switch, off until you turn it on: you pick the percent, which account comes next and how long
+  it warns you first. **Stay for 1 hour** stops a switch you don't want.
+- Pause an account and auto-switch leaves it alone.
+
+**Give a folder its own account** (Mac and Linux)
+
+- Every folder you use Claude Code in is found by itself, with its open chats and when it was last used.
+- Link a folder, and `claude` typed in a terminal there uses that account, in its subfolders and git
+  worktrees too.
+
+**Know where it goes**
+
+- Usage for each account over 24 hours, 7 days, 30 days or everything recorded, kept on your computer.
+- The times of day you use Claude most, and two accounts side by side.
+- API-key accounts in dollars, with what is left of the budget you set.
+
+**Fits in quietly**
+
+- Import the account Claude Code is already signed in to, sign in to another, or add a key or token.
+- Light and dark, search with Ctrl/Cmd+K, and a check for new versions you can turn off.
+- No telemetry and no server of ours. Free and open source, MIT.
+
+| | |
+| --- | --- |
+| ![The widget opened over a terminal, with every account and its Switch button.](docs/screenshots/desktop-widget.png) | ![Folders: ten folders, each linked to its own account.](docs/screenshots/folders.png) |
+| **The widget**, open over your work | **Folders**, each with its own account |
+| ![Usage: one line per account for the last 7 days, and a grid of the busiest times of day.](docs/screenshots/usage.png) | ![Settings: "When Studio reaches 90%, switch to your least used account, with a 1-minute warning."](docs/screenshots/settings.png) |
+| **Usage**, account by account | **Auto-switch**, in one sentence |
+
+Every name and number in these pictures and in the video is made up.
 
 ## Before you install this: what it does with your tokens
 
@@ -253,7 +303,10 @@ Every name and number in these pictures is made up.
 
 ### Home
 
-The first picture on this page. The line at the top says how long you are covered. The strip below
+![Home: how long you are covered, the account in use with 39% of its 5-hour limit left, and the other
+accounts with what is left and when it resets.](docs/screenshots/home.png)
+
+The line at the top says how long you are covered. The strip below
 shows which account carries you when. The big card is the account in use; the others are next to it,
 each with what is left, the reset time and a **Switch** button.
 
@@ -281,8 +334,8 @@ follows the account in use. What it does on your computer:
 **Unlink** moves the sign-in back once the chats using it are closed. If you use another account switcher
 too, don't let it hold a linked account: a sign-in works in one place only.
 
-![Folders: one folder linked to its own account, and the others with their open chats, chats in the last
-7 days and when each was last used.](docs/screenshots/folders.png)
+![Folders: ten folders linked to their own accounts, with their open chats, chats in the last 7 days and
+when each was last used.](docs/screenshots/folders.png)
 
 ### Usage
 
