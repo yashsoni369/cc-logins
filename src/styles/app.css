@@ -330,6 +330,7 @@ dialog.dlg-center[open] { animation: rise 0.26s var(--ease); }
 .op { display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: 14px; background: var(--panel); width: 100%; border: 2px solid transparent; }
 .op:hover:not(:disabled) { border-color: var(--ink); }
 .op .i { width: 22px; height: 22px; }
+.op > span { min-width: 0; overflow-wrap: anywhere; }
 .op b { display: block; }
 .note { border-radius: 12px; padding: 11px 14px; background: var(--badbg); color: var(--bad); font-size: 14px; }
 
