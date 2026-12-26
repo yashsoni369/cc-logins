@@ -7,6 +7,7 @@ import type { PaletteCommand } from "./components/CommandPalette";
 import SettingsScreen from "./components/SettingsScreen";
 import Toggle from "./components/Toggle";
 import Tooltip from "./components/Tooltip";
+import FoldersScreen from "./components/folders/FoldersScreen";
 import AccountSheet from "./components/home/AccountSheet";
 import HomeScreen, { type RowError } from "./components/home/HomeScreen";
 import { ToastProvider, useToast } from "./components/ui/ToastRegion";
@@ -26,6 +27,7 @@ import {
   reorderAccounts,
   setAccountAlias,
   setAccountColour,
+  linkFolder,
   setAccountEnabled,
   switchAccount,
   wakeEnvironment,
@@ -37,6 +39,7 @@ import { amountText } from "./lib/headline";
 import { canSwitchTo, isOutdated } from "./lib/limits";
 import { useQuotaNotifications, useSignInNotices } from "./lib/notifications";
 import { useNow } from "./lib/time";
+import { useCurrentLogin } from "./lib/useCurrentLogin";
 import { useDaemonStatus } from "./lib/useDaemonStatus";
 import { useForecast } from "./lib/useForecast";
 import { useSettings } from "./lib/useSettings";
@@ -50,13 +53,17 @@ import { displayName, type DaemonPhase, type Snapshot } from "./types";
 // Loaded the first time the palette opens, so `cmdk` stays out of the startup bundle.
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 
-type Screen = "home" | "history" | "settings";
+type Screen = "home" | "folders" | "history" | "settings";
 
 const NAV_ITEMS: Array<{ id: Screen; label: string; icon: IconName }> = [
   { id: "home", label: "Home", icon: "home" },
+  { id: "folders", label: "Folders", icon: "folder" },
   { id: "history", label: "Usage", icon: "chart" },
   { id: "settings", label: "Settings", icon: "sliders" },
 ];
+
+/** Screens with nothing to say before the first account. */
+const NEEDS_ACCOUNT: Screen[] = ["folders", "history"];
 
 /** Shared across every mutation below: the backend's single credential lock is held elsewhere. */
 const BUSY_MESSAGE =
@@ -378,9 +385,13 @@ function AppContent() {
     (result: Snapshot) => {
       setSnapshotOverride(result);
       setAddStep(null);
-      toast.show({ message: "Account added." });
+      const before = new Set(accountsNow.map((a) => a.number));
+      const accounts = result.environments.flatMap((e) => e.accounts);
+      const fresh = accounts.find((a) => !before.has(a.number));
+      const here = accounts.find((a) => a.active);
+      toast.show({ message: fresh ? `Added ${displayName(fresh)}.` : here ? `${displayName(here)} was already here. Its saved sign-in is up to date now.` : "Account added." });
     },
-    [toast],
+    [toast, accountsNow],
   );
 
   // The ONLY call site for `addCurrentAccount`.
@@ -468,6 +479,11 @@ function AppContent() {
       setPendingEdit(false);
     }
   }, []);
+
+  const handleLink = useCallback(
+    (path: string, accountNumber: number | null) => runEdit(() => linkFolder(path, accountNumber), "Couldn't change that folder."),
+    [runEdit],
+  );
 
   const handleRename = useCallback(
     (accountNumber: number, alias: string | null) => runEdit(() => setAccountAlias(accountNumber, alias), "Couldn't rename this account."),
@@ -577,7 +593,7 @@ function AppContent() {
       });
     }
     for (const item of NAV_ITEMS) {
-      if (item.id === "history" && !hasAccounts) continue;
+      if (NEEDS_ACCOUNT.includes(item.id) && !hasAccounts) continue;
       list.push({ id: `go-${item.id}`, group: "Go to", icon: item.icon, label: `Go to ${item.label}`, run: () => setScreen(item.id) });
     }
     for (const account of accountsNow) {
@@ -621,6 +637,8 @@ function AppContent() {
     : environments.length > 0 && environments.every((e) => e.hasCredentials === false)
       ? false
       : undefined;
+
+  const currentLogin = useCurrentLogin(displaySnapshot, addStep);
 
   const errors = [switchError, enableError, reloginError].filter((e): e is RowError => e !== null);
   const sheetAccount = accountsNow.find((a) => a.number === sheet) ?? null;
@@ -673,8 +691,11 @@ function AppContent() {
         pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
         error={interactiveLoginError ?? addAccountError ?? autoSwitchError}
         loginPresent={loginPresent}
+        currentLogin={currentLogin}
       />
     );
+  } else if (screen === "folders") {
+    content = <FoldersScreen accounts={accountsNow} locked={mutationInFlight} onLink={handleLink} hasWsl={environments.some((e) => e.kind === "wsl")} />;
   } else if (screen === "history" && displaySnapshot) {
     content = (
       <UsageScreen
@@ -726,7 +747,7 @@ function AppContent() {
           {displaySnapshot && !live && <SampleDataBanner />}
           {/* Settings, search and Quit stay in reach even with no account, or the app would be a trap. */}
           <nav className="nav" aria-label="Main">
-            {NAV_ITEMS.filter((item) => hasAccounts || item.id !== "history").map((item) => (
+            {NAV_ITEMS.filter((item) => hasAccounts || !NEEDS_ACCOUNT.includes(item.id)).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -802,6 +823,7 @@ function AppContent() {
           step={addStep}
           renewing={renewingAccount ? displayName(renewingAccount) : null}
           loginPresent={loginPresent}
+          currentLogin={currentLogin}
           pending={pendingAddAccount ? "current" : pendingAddToken ? "token" : null}
           error={renewing !== null ? (reloginError?.message ?? null) : addStep === "key" ? addTokenError : (interactiveLoginError ?? addAccountError)}
           onStep={setAddStep}

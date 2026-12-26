@@ -294,6 +294,10 @@ pub struct Account {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub is_organization: Option<bool>,
     pub active: bool,
+    /// Its login lives in its own Claude folder, for the folders linked to it.
+    /// Switching leaves it alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub linked: bool,
     pub usage_status: UsageStatus,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub usage: Option<Usage>,
@@ -414,6 +418,7 @@ impl Account {
     /// Eligible as an auto-switch target.
     pub fn is_switchable(&self) -> bool {
         !self.active
+            && !self.linked
             && !matches!(
                 self.usage_status,
                 UsageStatus::Disabled | UsageStatus::ReloginRequired
@@ -482,6 +487,7 @@ impl Account {
     /// must be fresh, successful, and prove positive headroom.
     pub fn is_automatic_target(&self) -> bool {
         !self.active
+            && !self.linked
             && self.usage_status == UsageStatus::Ok
             && matches!(self.headroom(), Some(value) if value > 0.0)
     }

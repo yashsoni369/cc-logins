@@ -4,7 +4,7 @@
 
     Identical artwork to ../../app-icon.svg, but sized to Apple's macOS icon
     grid instead of full-bleed: an 824x824 plate centred in a 1024 canvas
-    (a 100px transparent gutter per side), corner radius 185.4.
+    (a 100px transparent gutter per side).
 
     This exists because Tauri's `tauri icon` command applies no macOS mask,
     inset, rounding or shadow — it is a pure resize. A full-bleed source
@@ -24,13 +24,16 @@
       <!-- Apple's Dock shadow: black at 50%, 28px blur, offset 12px down. -->
       <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.5"/>
     </filter>
+    <mask id="tile" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path fill="#fff" d="M673.9,0C774.7,0 825.1,0 879.4,17.2C938.6,38.7 985.3,85.4 1006.8,144.6C1024,198.9 1024,249.3 1024,350.1L1024,673.9C1024,774.7 1024,825.1 1006.8,879.4C985.3,938.6 938.6,985.3 879.4,1006.8C825.1,1024 774.7,1024 673.9,1024L350.1,1024C249.3,1024 198.9,1024 144.6,1006.8C85.4,985.3 38.7,938.6 17.2,879.4C0,825.1 0,774.7 0,673.9L0,350.1C0,249.3 0,198.9 17.2,144.6C38.7,85.4 85.4,38.7 144.6,17.2C198.9,0 249.3,0 350.1,0Z"/>
+    </mask>
   </defs>
 
   <g filter="url(#dock-shadow)">
-    <rect x="100" y="100" width="824" height="824" rx="185.4" ry="185.4" fill="#1F252C"/>
-    <g fill="none" stroke-linecap="butt">
-      <path d="M 695.1 308.6 A 273.6 273.6 0 1 0 695.1 715.4" stroke="#F6F7F8" stroke-width="70.8"/>
-      <path d="M 654.0 401.0 A 180.3 180.3 0 1 0 654.0 623.0" stroke="#4E7896" stroke-width="61.2"/>
+    <g transform="translate(100 100) scale(0.8046875)" mask="url(#tile)">
+      <rect width="1024" height="1024" fill="#2459F5"/>
+      <path d="M1024 186A84 84 0 0 1 940 270H470A214 214 0 0 0 256 484V540A214 214 0 0 0 470 754H940A84 84 0 0 1 1024 838Z" fill="#0F1014"/>
+      <path d="M590,619.2A140 140 0 1 1 590,404.8" fill="none" stroke="#FFFFFF" stroke-width="84" stroke-linecap="round"/>
     </g>
   </g>
 </svg>

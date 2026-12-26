@@ -159,6 +159,11 @@ pub mod poll_policy {
     /// Decay ceiling for an account whose usage is not moving.
     pub const ACTIVE_MAX_INTERVAL_S: f64 = 300.0;
 
+    /// The longest wait while an account is at its limit. Not until its reset:
+    /// quota can come back early, and this one timer also reads every other
+    /// account.
+    pub const EXHAUSTED_INTERVAL_S: f64 = 600.0;
+
     /// Default interval for a not-yet-measured account.
     pub const CANDIDATE_DEFAULT_INTERVAL_S: f64 = 300.0;
 
@@ -363,6 +368,8 @@ pub struct LegacyDaemonState {
     /// The account most recently switched *away* from — the hysteresis
     /// target (rule 3).
     pub last_switch_from: Option<u32>,
+    /// Where that switch landed. Rule 3 ends once the user moves on by hand.
+    pub last_switch_to: Option<u32>,
     /// Consecutive ticks (through and including the one about to be
     /// decided) where the active account's usage has been unreadable.
     /// [`run`] updates this via [`next_unhealthy_ticks`] before calling
@@ -415,13 +422,34 @@ pub fn next_unhealthy_ticks(previous: u32, active_usage_known_this_tick: bool) -
     }
 }
 
+/// cswap's `at-limit` and `failover`: the account in use is empty or can't be
+/// read, so neither the cooldown nor rule 3 may keep Claude on it.
+fn must_leave(active: &Account) -> bool {
+    active.headroom().is_none_or(|left| left <= 0.0)
+}
+
 /// Rule 3 (hysteresis), scoped to exactly the account named by
 /// `state.last_switch_from`. Every other account — including one with
 /// unknown usage — is unaffected: rule 1 (unknown is never auto-skipped) is
 /// about candidate selection in general, and this is a narrower, different
 /// exclusion (anti-flap on the one account just vacated), not a
 /// reinterpretation of "unknown" as disqualifying.
-fn hysteresis_ok(account: &Account, state: &LegacyDaemonState, config: &PollerConfig) -> bool {
+fn hysteresis_ok(
+    account: &Account,
+    active: Option<&Account>,
+    state: &LegacyDaemonState,
+    config: &PollerConfig,
+) -> bool {
+    if state
+        .last_switch_to
+        .is_some_and(|to| Some(to) != active.map(|a| a.number))
+    {
+        return true;
+    }
+    // Leaving an account that is empty or can't be read is never flapping.
+    if active.is_some_and(must_leave) {
+        return true;
+    }
     // An API account is only ever chosen once every subscription is spent,
     // so there is no flapping to damp.
     if state.last_switch_from != Some(account.number) || account.is_pay_as_you_go() {
@@ -517,7 +545,7 @@ fn earliest_recovery_ts(accounts: &[&Account]) -> Option<i64> {
 ///   which [`run`] updates via [`next_unhealthy_ticks`] *before* calling
 ///   this) — one blip never ejects the active account.
 /// - A switch is needed but the last one was within `cooldown_seconds` →
-///   [`LegacyDecision::Hold`] (rule 2).
+///   [`LegacyDecision::Hold`] (rule 2), unless [`must_leave`].
 /// - Candidates are ranked by `config.strategy` via
 ///   [`crate::switcher::pick_target`] (which already never treats unknown
 ///   usage as zero — rule 1), after excluding the hysteresis-blocked
@@ -577,11 +605,8 @@ pub fn decide(
         return LegacyDecision::Hold;
     }
 
-    // Rule 2: cooldown. Applied uniformly (no at-limit bypass) — a
-    // deliberate simplification versus upstream's trigger-dependent
-    // exception, kept because it makes the rule's tests unambiguous and
-    // because a strict floor still self-heals within `cooldown_seconds`.
-    if let Some(last) = state.last_switch_at {
+    // Rule 2: cooldown, except when the active account has to be left.
+    if let Some(last) = state.last_switch_at.filter(|_| !must_leave(active)) {
         if now - last < config.cooldown_seconds {
             return LegacyDecision::Hold;
         }
@@ -590,7 +615,7 @@ pub fn decide(
     // Rule 3: hysteresis pre-filter, scoped to `last_switch_from` only.
     let candidates: Vec<Account> = all_accounts
         .iter()
-        .filter(|a| hysteresis_ok(a, state, config))
+        .filter(|a| hysteresis_ok(a, Some(active), state, config))
         .filter(|a| a.active || worth_moving_to(a, active_headroom, config))
         .cloned()
         .collect();
@@ -672,6 +697,7 @@ pub struct PendingSwitch {
 pub struct DaemonState {
     pub last_switch_at: Option<DateTime<Utc>>,
     pub last_switch_from: Option<u32>,
+    pub last_switch_to: Option<u32>,
     pub unhealthy_ticks: u32,
     pub pending: Option<PendingSwitch>,
 }
@@ -740,6 +766,8 @@ pub struct PollerLoopState {
     pub daemon: DaemonState,
     pub last_trusted_snapshot: Option<Snapshot>,
     pub requires_fresh_snapshot: bool,
+    /// Accounts a switch just failed for, and until when to try others first.
+    failed_targets: Vec<(u32, DateTime<Utc>)>,
 }
 
 impl PollerLoopState {
@@ -749,6 +777,7 @@ impl PollerLoopState {
             daemon: DaemonState::default(),
             last_trusted_snapshot: None,
             requires_fresh_snapshot: true,
+            failed_targets: Vec::new(),
         }
     }
 
@@ -848,7 +877,8 @@ impl PollerLoopState {
             };
         }
 
-        if let Some(last_switch_at) = self.daemon.last_switch_at {
+        let cooling = self.daemon.last_switch_at.filter(|_| !must_leave(active));
+        if let Some(last_switch_at) = cooling {
             let until = add_std_duration(last_switch_at, self.policy.cooldown);
             if now < until {
                 self.daemon.pending = None;
@@ -869,11 +899,29 @@ impl PollerLoopState {
         let legacy_state = LegacyDaemonState {
             last_switch_at: None,
             last_switch_from: self.daemon.last_switch_from,
+            last_switch_to: self.daemon.last_switch_to,
             unhealthy_ticks: self.daemon.unhealthy_ticks,
             pending: None,
         };
+        // An unknown reading is never picked, and never counts as empty.
+        self.failed_targets.retain(|(_, until)| *until > now);
+        let mut choices = snapshot.clone();
+        for account in choices
+            .environments
+            .iter_mut()
+            .flat_map(|environment| &mut environment.accounts)
+            .filter(|account| !account.active)
+        {
+            if self
+                .failed_targets
+                .iter()
+                .any(|(number, _)| *number == account.number)
+            {
+                account.usage = None;
+            }
+        }
         match decide(
-            &snapshot,
+            &choices,
             &legacy_config,
             &legacy_state,
             datetime_epoch_seconds(now),
@@ -911,9 +959,17 @@ impl PollerLoopState {
         }
     }
 
-    pub fn complete_switch(&mut self, from: u32, at: DateTime<Utc>) {
+    /// Try other accounts before `to` for a while.
+    fn switch_failed(&mut self, to: u32, at: DateTime<Utc>) {
+        let wait = Duration::from_secs_f64(poll_policy::EXHAUSTED_INTERVAL_S);
+        self.failed_targets.push((to, add_std_duration(at, wait)));
+        self.daemon.pending = None;
+    }
+
+    pub fn complete_switch(&mut self, from: u32, to: u32, at: DateTime<Utc>) {
         self.daemon.last_switch_at = Some(at);
         self.daemon.last_switch_from = Some(from);
+        self.daemon.last_switch_to = Some(to);
         self.daemon.pending = None;
         self.requires_fresh_snapshot = true;
     }
@@ -1231,9 +1287,9 @@ pub async fn run(
                 let trusted = state.last_trusted_snapshot.clone();
                 if let Some(snapshot) = trusted {
                     if perform_switch(&app, &snapshot, from, to).await {
-                        state.complete_switch(from, now);
+                        state.complete_switch(from, to, now);
                     } else {
-                        state.daemon.pending = None;
+                        state.switch_failed(to, now);
                         state.requires_fresh_snapshot = true;
                     }
                 } else {
@@ -1323,10 +1379,11 @@ pub async fn run(
                 if crate::switch_transaction::recovery_requirement().is_none()
                     && perform_switch(&app, &snapshot, from, to).await
                 {
-                    state.complete_switch(from, now);
+                    state.complete_switch(from, to, now);
                     next_poll_at = tokio::time::Instant::now();
                     continue;
                 }
+                state.switch_failed(to, now);
             }
             Decision::Exhausted { earliest_reset } => {
                 let wait = earliest_reset
@@ -1340,7 +1397,7 @@ pub async fn run(
                             .max(poll_policy::DEFAULT_INTERVAL_S)
                     })
                     .unwrap_or(poll_policy::ACTIVE_MAX_INTERVAL_S);
-                sleep_override = Some(wait.min(6.0 * 3600.0));
+                sleep_override = Some(wait.min(poll_policy::EXHAUSTED_INTERVAL_S));
             }
             Decision::Disabled
             | Decision::Paused { .. }
@@ -1389,11 +1446,15 @@ pub async fn run(
 
         let mut sleep_s =
             sleep_override.unwrap_or_else(|| (planned_poll_epoch - now_epoch_s()).max(0.5));
-        if !visible {
-            // Pause the *urgent* cadence while nobody has the dashboard
-            // open — but never fall fully silent, since the tray icon and
-            // the (opt-in) auto-switch protection both still matter with
-            // the window hidden, which is this app's normal resting state.
+        sleep_s = sleep_s.min(interval_s.max(poll_policy::EXHAUSTED_INTERVAL_S));
+        let near_line = state.policy.auto_switch_enabled
+            && new_binding_pct.is_some_and(|pct| {
+                pct >= state.policy.threshold - poll_policy::ESCALATION_MARGIN_PCT
+            });
+        if !visible && !near_line {
+            // Slow down while nobody has the dashboard open, but keep the
+            // planned pace near the switch line: hidden is this app's normal
+            // state, and auto-switch has to see the line coming.
             sleep_s = sleep_s.max(poll_policy::ACTIVE_MAX_INTERVAL_S);
         }
         next_poll_at = tokio::time::Instant::now() + Duration::from_secs_f64(sleep_s);

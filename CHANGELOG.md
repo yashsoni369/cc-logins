@@ -13,6 +13,46 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.5.0] - 2026-12-26
+
+A Folders page, and each folder can have its own account.
+
+### Added
+
+- **A Folders page** that lists every folder you use Claude Code in, found automatically: which ones have
+  a chat open now, how many chats each had in the last 7 days, and when it was last used. Git worktrees
+  count as their main folder. It reads Claude Code's own files on this computer, never opens a sign-in,
+  and changes nothing. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
+- **Link a folder to one account** (Mac and Linux). Pick an account for a folder on the Folders page and
+  Claude Code always uses it there, in its subfolders and in its git worktrees; every other folder keeps
+  following the account in use. Change or unlink it in the same place, with no second sign-in. A linked
+  account is kept out of switching and auto-switch, and its usage stays up to date. Works in zsh
+  and bash, from new terminals. Not yet for API keys, or for the account in use: switch to another one first.
+- **Adding the sign-in already on this computer now says whose it is**: the email before you add it and the
+  account's name after. Adding an account that is already in your list now saves its newest sign-in
+  instead of stopping with an error.
+
+### Changed
+
+- **A new logo.** Two C's in the app's blue: the shape around the widget is one, the white arc inside is
+  the other. The app icon, the installers and the GitHub picture all use it.
+
+### Fixed
+
+- Adding that sign-in could file it under another account's name when Claude Code's settings still named
+  the previous account. The app now checks whose sign-in it is, and adds nothing if the
+  two don't match or if the account changes while it is being added.
+- Adding the same person's second organisation could overwrite the sign-in saved for the first. Each
+  organisation now has its own place in the list.
+- If the app's account list was damaged, adding an account could replace the whole list with just that
+  one. It now stops and leaves the file alone.
+- Switching to an API key on Windows and Linux could fail and block further switches, and an old key could
+  come back after switching to a normal sign-in.
+- Automatic switching could go quiet for hours once an account reached 100%, or stay on it because the
+  other account had only just been left. It now keeps checking at least every 10 minutes, leaves an empty
+  account without waiting, keeps its pace near the limit when the window is hidden, and tries another
+  account when a switch fails.
+
 ## [0.4.0] - 2026-12-25
 
 A redesign for people who aren't developers, and sign-ins that last.
@@ -345,7 +385,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yashsoni369/cc-logins/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yashsoni369/cc-logins/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/yashsoni369/cc-logins/compare/v0.2.5...v0.2.6

@@ -1,29 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!--
-    CC Logins — app icon master.
-
-    This is the source of truth for every generated icon. To regenerate the
-    full set into src-tauri/icons/ after editing:
+    CC Logins app icon, the master for every generated icon. After editing:
 
         pnpm exec tauri icon ./app-icon.svg
 
-    Geometry: two concentric open "C" arcs, both opening right. The outer arc
-    stops sooner (96 deg gap) than the inner one (76 deg gap), so the inner arc
-    reads as continuing past it — the nested-C monogram from the brand sheet.
+    Two C's. The blue left around the black widget is the first, the white arc
+    is the second. The black shape is the app's own widget on the screen edge.
+    Tauri doesn't round corners, so the tile shape is baked in as a mask.
 
-    The mark reaches 75% of the half-size, leaving the margin Apple expects
-    inside the Big Sur squircle; rx 229 is 22.37% of 1024, that squircle's
-    radius. Tauri's icon command does NOT round corners for you, so the shape
-    is baked in here.
-
-    Colours are the brand palette: Graphite #1F252C ground, Cloud #F6F7F8
-    outer C, Steel Blue #4E7896 inner C. A dark ground is deliberate — a
-    graphite mark on a light tile greys out against Windows' dark taskbar and
-    the macOS dock. See docs/brand/ for the light-ground variant.
+    Blue #2459F5 (tokens.css c1), Ink #0F1014, White.
   -->
-  <rect width="1024" height="1024" rx="229" ry="229" fill="#1F252C"/>
-  <g fill="none" stroke-linecap="butt">
-    <path d="M 739.5 259.3 A 340 340 0 1 0 739.5 764.7" stroke="#F6F7F8" stroke-width="88"/>
-    <path d="M 688.5 374.1 A 224 224 0 1 0 688.5 649.9" stroke="#4E7896" stroke-width="76"/>
+  <mask id="tile" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <path fill="#fff" d="M673.9,0C774.7,0 825.1,0 879.4,17.2C938.6,38.7 985.3,85.4 1006.8,144.6C1024,198.9 1024,249.3 1024,350.1L1024,673.9C1024,774.7 1024,825.1 1006.8,879.4C985.3,938.6 938.6,985.3 879.4,1006.8C825.1,1024 774.7,1024 673.9,1024L350.1,1024C249.3,1024 198.9,1024 144.6,1006.8C85.4,985.3 38.7,938.6 17.2,879.4C0,825.1 0,774.7 0,673.9L0,350.1C0,249.3 0,198.9 17.2,144.6C38.7,85.4 85.4,38.7 144.6,17.2C198.9,0 249.3,0 350.1,0Z"/>
+  </mask>
+  <g mask="url(#tile)">
+    <rect width="1024" height="1024" fill="#2459F5"/>
+    <path d="M1024 186A84 84 0 0 1 940 270H470A214 214 0 0 0 256 484V540A214 214 0 0 0 470 754H940A84 84 0 0 1 1024 838Z" fill="#0F1014"/>
+    <path d="M590,619.2A140 140 0 1 1 590,404.8" fill="none" stroke="#FFFFFF" stroke-width="84" stroke-linecap="round"/>
   </g>
 </svg>

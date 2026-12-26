@@ -222,6 +222,34 @@ option { background: var(--panel); color: var(--ink); }
 .detail { margin: 10px 0 18px; padding: 16px 18px 6px; border-radius: 16px; background: var(--panel); }
 .detail .ur .hit { border-color: var(--panel); }
 
+/* ── folders ───────────────────────────────────────────────────────────── */
+.fbar { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 4px; }
+.find { position: relative; width: 210px; display: flex; align-items: center; }
+.find .i { position: absolute; left: 11px; color: var(--mute); }
+.find input[type="text"] { padding-left: 36px; }
+.ft { table-layout: fixed; }
+.ft .fw-account { width: 240px; }
+.ft .fw-open { width: 90px; }
+.ft .fw-chats { width: 115px; }
+.ft .fw-used { width: 110px; }
+.flink { display: flex; align-items: center; gap: 4px; }
+.flink .pick { margin-left: 0; }
+.flink select { max-width: 150px; }
+.flink + .err { margin-top: 6px; }
+.fnote + .fbar { margin-top: 20px; }
+.ft th button { color: inherit; font: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.ft th button:hover, .ft th[aria-sort] { color: var(--ink); }
+.ft th .i { width: 14px; height: 14px; }
+.ft [aria-sort="ascending"] .i { rotate: 180deg; }
+.ft td { padding-block: 7px; }
+.fo { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.fic { width: 28px; height: 28px; border-radius: 9px; background: var(--soft); display: grid; place-items: center; flex: none; }
+.fic .i { width: 16px; height: 16px; }
+.ft-name { min-width: 0; line-height: 1.3; }
+.ft-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fnone { padding: 28px 0; color: var(--mute); }
+.fnote { margin-top: 14px; }
+
 /* ── settings ──────────────────────────────────────────────────────────── */
 .sets { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 34px; }
 .sets > nav { position: sticky; top: 0; align-self: start; display: grid; gap: 2px; }
@@ -308,6 +336,7 @@ dialog.dlg-center[open] { animation: rise 0.26s var(--ease); }
 .op { display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: 14px; background: var(--panel); width: 100%; border: 2px solid transparent; }
 .op:hover:not(:disabled) { border-color: var(--ink); }
 .op .i { width: 22px; height: 22px; }
+.op > span { min-width: 0; overflow-wrap: anywhere; }
 .op b { display: block; }
 .note { border-radius: 12px; padding: 11px 14px; background: var(--badbg); color: var(--bad); font-size: 14px; }
 

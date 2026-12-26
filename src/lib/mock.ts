@@ -1,4 +1,4 @@
-import type { Snapshot } from "../types";
+import type { FolderScan, Snapshot } from "../types";
 
 /**
  * Instants are computed at load, not hardcoded: a fixed `resetsAt` drifts into
@@ -126,6 +126,34 @@ export const mockSnapshot: Snapshot = {
 };
 
 // ── History ─────────────────────────────────────────────────────────────
+
+/** Sample folders for the browser preview. */
+export function mockFolders(now = Date.now()): FolderScan {
+  const rows: Array<[path: string, hoursAgo: number | null, recentChats: number, openChats: number, copies: number]> = [
+    ["work/api-server", 0, 9, 3, 1],
+    ["work/web-app", 0.4, 14, 2, 3],
+    ["work/docs-site", 5, 4, 0, 0],
+    ["lab/ml-lab", 30, 2, 0, 0],
+    ["work/landing", 80, 1, 0, 0],
+    ["scripts", 400, 0, 0, 0],
+    ["personal/notes", null, 0, 0, 0],
+  ];
+  return {
+    folders: rows.map(([path, hoursAgo, recentChats, openChats, copies]) => ({
+      path: `/Users/you/${path}`,
+      name: path.split("/").pop() ?? path,
+      place: `~/${path}`,
+      lastUsed: hoursAgo === null ? null : new Date(now - hoursAgo * 3_600_000).toISOString(),
+      recentChats,
+      openChats,
+      linkedAccount: path === "work/api-server" ? 2 : null,
+      gone: false,
+      copies,
+    })),
+    missing: 2,
+    canLink: true,
+  };
+}
 
 export type HistoryRangeId = "7d" | "30d" | "90d";
 

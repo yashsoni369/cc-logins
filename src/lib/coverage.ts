@@ -16,7 +16,7 @@ export type Strategy = Settings["strategy"];
  * account in use, only an `ok` reading, and only with known, positive headroom.
  */
 export function isAutomaticTarget(account: Account): boolean {
-  if (account.active || account.usageStatus !== "ok") return false;
+  if (account.active || account.linked || account.usageStatus !== "ok") return false;
   const h = headroom(account.usage);
   return h !== null && h > 0;
 }
@@ -29,7 +29,7 @@ export function isAutomaticTarget(account: Account): boolean {
  */
 function payAsYouGoFallback(accounts: Account[]): Account | null {
   const usable = (a: Account) =>
-    a.active || (a.usageStatus !== "disabled" && a.usageStatus !== "reloginrequired");
+    a.active || (!a.linked && a.usageStatus !== "disabled" && a.usageStatus !== "reloginrequired");
   const subscriptions = accounts.filter((a) => !isApiAccount(a) && usable(a));
   if (subscriptions.length === 0) return null;
   const allSpent = subscriptions.every((a) => {

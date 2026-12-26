@@ -124,6 +124,8 @@ export interface Account {
   isOrganization?: boolean;
   /** True for the one account whose credentials are currently live. */
   active: boolean;
+  /** Its sign-in is kept for the folders linked to it, so switching skips it. */
+  linked?: boolean;
   usageStatus: UsageStatus;
   usage?: Usage;
   /** ISO instant the usage was measured. */
@@ -179,6 +181,35 @@ export interface Billing {
   balanceLeftUsd?: number;
   /** For an estimate: when this account was first seen in use here. */
   estimatedSince?: string;
+}
+
+/** A folder Claude Code is used in. Mirrors `folders::Folder`. */
+export interface Folder {
+  /** Absolute path, and the folder's identity. */
+  path: string;
+  name: string;
+  /** The path as shown, with the home folder as `~`. */
+  place: string;
+  /** Null when Claude Code lists the folder but nothing dates it. */
+  lastUsed: string | null;
+  /** Chats written to in the last 7 days. */
+  recentChats: number;
+  openChats: number;
+  /** The account this folder always uses. Null follows the account in use. */
+  linkedAccount: number | null;
+  /** A linked folder that was deleted, moved or renamed. */
+  gone: boolean;
+  /** Git worktrees of this folder that were used; they count as this folder. */
+  copies: number;
+}
+
+/** Mirrors `folders::FolderScan`. */
+export interface FolderScan {
+  folders: Folder[];
+  /** Used once, but not on this computer now. */
+  missing: number;
+  /** Whether folders can be linked to an account on this system. */
+  canLink: boolean;
 }
 
 /** A distinct credential store — native Windows, a WSL distro, or a profile dir. */
@@ -352,6 +383,13 @@ export function quotaState(pct: number | null | undefined): QuotaState {
   if (pct >= 90) return "danger";
   if (pct >= 75) return "caution";
   return "ok";
+}
+
+/** Who Claude Code is signed in as now. Mirrors `switcher::CurrentLogin`. */
+export interface CurrentLogin {
+  email: string;
+  /** Its number in the list, or null when it isn't added yet. */
+  accountNumber: number | null;
 }
 
 /** Mask an email for display. People screenshot this app. */
