@@ -17,6 +17,11 @@ A breaking change to any of those bumps the minor version, since major is pinned
   a chat open now, how many chats each had in the last 7 days, and when it was last used. Git worktrees
   count as their main folder. It reads Claude Code's own files on this computer, never opens a sign-in,
   and changes nothing. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
+- **Link a folder to one account** (Mac and Linux). Pick an account for a folder on the Folders page and
+  Claude Code always uses it there, in its subfolders and in its git worktrees; every other folder keeps
+  following the account in use. Change or unlink it in the same place, with no second sign-in. A linked
+  account is kept out of switching and auto-switch. Works in zsh and bash, from new terminals. Not yet
+  for API keys, or for the account in use: switch to another one first.
 - **Adding the sign-in already on this computer now says whose it is**: the email before you add it and the
   account's name after. Adding an account that is already in your list now saves its newest sign-in
   instead of stopping with an error.

@@ -47,7 +47,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
     );
   }
 
-  const { folders, missing } = scan;
+  const { folders, missing, canLink } = scan;
   const open = folders.filter((f) => f.openChats > 0).length;
   const wanted = query.trim().toLowerCase();
   const rows = folders.filter((f) => f.place.toLowerCase().includes(wanted) || f.path.toLowerCase().includes(wanted));
@@ -78,7 +78,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
   ].filter(Boolean);
 
   const header = (id: Sort, label: string) => (
-    <th scope="col" aria-sort={sort === id ? (id === "name" ? "ascending" : "descending") : undefined}>
+    <th scope="col" className={id === "used" ? "fw-used" : undefined} aria-sort={sort === id ? (id === "name" ? "ascending" : "descending") : undefined}>
       <button type="button" onClick={() => setSort(id)}>
         {label}
         {sort === id && <Icon name="down" />}
@@ -91,9 +91,9 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
       <thead>
         <tr>
           {header("name", "Folder")}
-          <th scope="col">Account</th>
-          <th scope="col">Open now</th>
-          <th scope="col">Chats, 7 days</th>
+          {canLink && <th scope="col" className="fw-account">Account</th>}
+          <th scope="col" className="fw-open">Open now</th>
+          <th scope="col" className="fw-chats">Chats, 7 days</th>
           {header("used", "Last used")}
         </tr>
       </thead>
@@ -103,6 +103,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
             key={folder.path}
             folder={folder}
             now={now}
+            canLink={canLink}
             accounts={accounts}
             inUse={inUse}
             locked={locked || pending !== null}
@@ -129,7 +130,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
       </div>
 
       <div className="fbar">
-        {rows.length > 0 && <h2>{linked.length > 0 ? "Linked" : "Not linked"}</h2>}
+        {rows.length > 0 && <h2>{!canLink ? "Your folders" : linked.length > 0 ? "Linked" : "Not linked"}</h2>}
         {rows.length > 0 && <span className="m">{linked.length > 0 ? count(linked.length, linkedCount) : count(others.length, folders.length - linkedCount)}</span>}
         <span className="sp" />
         <button type="button" className="btn q s" onClick={rescan} disabled={scanning} aria-label={scanning ? "Checking" : `Look for folders again. Last checked: ${read}`}>
@@ -162,6 +163,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
 interface RowProps {
   folder: Folder;
   now: number;
+  canLink: boolean;
   accounts: Account[];
   inUse: string | null;
   locked: boolean;
@@ -176,7 +178,7 @@ function whyNot(account: Account): string {
   return account.active ? " (in use now)" : "";
 }
 
-function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowProps) {
+function Row({ folder, now, canLink, accounts, inUse, locked, busy, error, onLink }: RowProps) {
   const age = ageSeconds(folder.lastUsed ?? undefined, now);
   const linked = folder.linkedAccount;
   const linkedTo = accounts.find((a) => a.number === linked);
@@ -197,33 +199,35 @@ function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowP
           </span>
         </span>
       </td>
-      <td>
-        <span className="flink">
-          <span className="pick">
-            <select
-              aria-label={`Account for ${folder.name}`}
-              title={linkedTo ? displayName(linkedTo) : undefined}
-              value={linked ?? ""}
-              disabled={locked}
-              onChange={(e) => onLink(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">{inUse ? `In use: ${inUse}` : "The account in use"}</option>
-              {accounts.map((a) => (
-                <option key={a.number} value={a.number} disabled={whyNot(a) !== ""}>
-                  {displayName(a) + whyNot(a)}
-                </option>
-              ))}
-            </select>
-            <Icon name="down" />
+      {canLink && (
+        <td>
+          <span className="flink">
+            <span className="pick">
+              <select
+                aria-label={`Account for ${folder.name}`}
+                title={linkedTo ? displayName(linkedTo) : undefined}
+                value={linked ?? ""}
+                disabled={locked}
+                onChange={(e) => onLink(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">{inUse ? `In use: ${inUse}` : "The account in use"}</option>
+                {accounts.map((a) => (
+                  <option key={a.number} value={a.number} disabled={whyNot(a) !== ""}>
+                    {displayName(a) + whyNot(a)}
+                  </option>
+                ))}
+              </select>
+              <Icon name="down" />
+            </span>
+            {linked !== null && (
+              <button type="button" className="btn q s" disabled={locked} onClick={() => onLink(null)} aria-label={`Unlink ${folder.name}`}>
+                {busy ? "Wait" : "Unlink"}
+              </button>
+            )}
           </span>
-          {linked !== null && (
-            <button type="button" className="btn q s" disabled={locked} onClick={() => onLink(null)} aria-label={`Unlink ${folder.name}`}>
-              {busy ? "Wait" : "Unlink"}
-            </button>
-          )}
-        </span>
-        {error && <p className="err" role="alert">{error}</p>}
-      </td>
+          {error && <p className="err" role="alert">{error}</p>}
+        </td>
+      )}
       <td>{folder.openChats > 0 ? <span className="pill">{plural(folder.openChats, "chat", "chats")}</span> : <span className="m">–</span>}</td>
       <td className={folder.recentChats ? undefined : "m"}>{folder.recentChats}</td>
       <td className={age === null ? "m" : undefined}>{age === null ? "Not known" : ago(age)}</td>

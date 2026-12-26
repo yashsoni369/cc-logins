@@ -208,6 +208,8 @@ export interface FolderScan {
   folders: Folder[];
   /** Used once, but not on this computer now. */
   missing: number;
+  /** Whether folders can be linked to an account on this system. */
+  canLink: boolean;
 }
 
 /** A distinct credential store — native Windows, a WSL distro, or a profile dir. */

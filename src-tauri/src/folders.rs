@@ -49,6 +49,8 @@ pub struct FolderScan {
     pub folders: Vec<Folder>,
     /// Used once, but not on this computer now (deleted, moved, unplugged).
     pub missing: u32,
+    /// Whether folders can be linked to an account on this system.
+    pub can_link: bool,
 }
 
 /// Where to look, and what to leave out.
@@ -224,7 +226,11 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             .then(b.last_used.cmp(&a.last_used))
             .then_with(|| a.path.cmp(&b.path))
     });
-    FolderScan { folders, missing }
+    FolderScan {
+        folders,
+        missing,
+        can_link: crate::links::SUPPORTED,
+    }
 }
 
 // ─── the three sources ───────────────────────────────────────────────────────

@@ -18,6 +18,9 @@ use crate::model::{mask_email, AccountKind};
 use crate::paths;
 use crate::switcher::{self, GuiStoreHost, SwitchError};
 
+/// Windows needs its own launcher.
+pub const SUPPORTED: bool = cfg!(unix);
+
 /// Written last when a home is set up: from then on the login lives there.
 const MARKER: &str = ".cc-logins-home";
 const RC_NOTE: &str = "# Added by CC Logins for linked folders";
@@ -80,7 +83,7 @@ pub fn read_links() -> Result<Vec<Link>, SwitchError> {
 
 /// Make `folder` use account `number`, or the account in use again (`None`).
 pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
-    if !cfg!(unix) {
+    if !SUPPORTED {
         return Err(SwitchError::InvalidInput(
             "linking folders works on Mac and Linux only for now".into(),
         ));

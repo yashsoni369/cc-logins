@@ -151,6 +151,7 @@ export function mockFolders(now = Date.now()): FolderScan {
       copies,
     })),
     missing: 2,
+    canLink: true,
   };
 }
 
