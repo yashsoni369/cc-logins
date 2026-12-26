@@ -230,7 +230,7 @@ option { background: var(--panel); color: var(--ink); }
 .ft { table-layout: fixed; }
 .ft th:nth-child(2) { width: 250px; }
 .ft th:nth-child(3) { width: 90px; }
-.ft th:nth-child(4) { width: 70px; }
+.ft th:nth-child(4) { width: 115px; }
 .ft th:nth-child(5) { width: 110px; }
 .flink { display: flex; align-items: center; gap: 4px; }
 .flink .pick { margin-left: 0; }

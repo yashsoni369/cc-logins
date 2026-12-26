@@ -92,7 +92,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
           {header("name", "Folder")}
           <th scope="col">Account</th>
           <th scope="col">Open now</th>
-          <th scope="col">7 days</th>
+          <th scope="col">Chats, 7 days</th>
           {header("used", "Last used")}
         </tr>
       </thead>
