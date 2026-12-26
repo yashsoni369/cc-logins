@@ -11,6 +11,10 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+## [0.5.0]
+
+A Folders page, and each folder can have its own account.
+
 ### Added
 
 - **A Folders page** that lists every folder you use Claude Code in, found automatically: which ones have
@@ -20,8 +24,8 @@ A breaking change to any of those bumps the minor version, since major is pinned
 - **Link a folder to one account** (Mac and Linux). Pick an account for a folder on the Folders page and
   Claude Code always uses it there, in its subfolders and in its git worktrees; every other folder keeps
   following the account in use. Change or unlink it in the same place, with no second sign-in. A linked
-  account is kept out of switching and auto-switch. Works in zsh and bash, from new terminals. Not yet
-  for API keys, or for the account in use: switch to another one first.
+  account is kept out of switching and auto-switch, and its usage stays up to date. Works in zsh
+  and bash, from new terminals. Not yet for API keys, or for the account in use: switch to another one first.
 - **Adding the sign-in already on this computer now says whose it is**: the email before you add it and the
   account's name after. Adding an account that is already in your list now saves its newest sign-in
   instead of stopping with an error.
