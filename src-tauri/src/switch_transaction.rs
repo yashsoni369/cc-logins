@@ -307,6 +307,7 @@ pub(crate) fn execute_locked<H: StoreHost>(
         Map::new()
     };
     config.insert("oauthAccount".to_string(), plan.target_oauth.clone());
+    let key_place = store.carry_key_fields(&mut config, &plan.target_credentials);
     let config_after = serde_json::to_vec_pretty(&Value::Object(config))?;
     let target_number = plan
         .target
@@ -440,6 +441,11 @@ pub(crate) fn execute_locked<H: StoreHost>(
         }
 
         store.write_credentials(&prepared_credentials)?;
+        if key_place.is_some() && key_place != store.last_active_credentials_backend() {
+            return Err(TransactionError::Verification(
+                "the Keychain did not take the API key; try again".to_string(),
+            ));
+        }
         faults.hit(FaultPoint::AfterActiveCredentialInstall)?;
         journal_store.advance(&mut journal, JournalPhase::ActiveCredentialInstalled)?;
         faults.hit(FaultPoint::AfterCredentialPhaseSync)?;

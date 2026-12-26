@@ -26,6 +26,16 @@ A breaking change to any of those bumps the minor version, since major is pinned
 - Adding that sign-in could file it under another account's name when Claude Code's settings still named
   the previous account. The app now checks whose sign-in it is, and adds nothing if the
   two don't match or if the account changes while it is being added.
+- Adding the same person's second organisation could overwrite the sign-in saved for the first. Each
+  organisation now has its own place in the list.
+- If the app's account list was damaged, adding an account could replace the whole list with just that
+  one. It now stops and leaves the file alone.
+- Switching to an API key on Windows and Linux could fail and block further switches, and an old key could
+  come back after switching to a normal sign-in.
+- Automatic switching could go quiet for hours once an account reached 100%, or stay on it because the
+  other account had only just been left. It now keeps checking at least every 10 minutes, leaves an empty
+  account without waiting, keeps its pace near the limit when the window is hidden, and tries another
+  account when a switch fails.
 
 ## [0.4.0] - 2026-12-25
 

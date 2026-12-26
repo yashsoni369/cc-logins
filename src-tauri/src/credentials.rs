@@ -387,6 +387,48 @@ pub fn merge_shared_credential_fields(
         .unwrap_or_else(|_| target_credentials.to_string())
 }
 
+/// Record `api_key` in Claude Code's settings: always as approved, and as
+/// `primaryApiKey` unless the Keychain holds it.
+fn set_managed_key(cfg: &mut Map<String, Value>, api_key: &str, in_keychain: bool) {
+    let approved = approved_form(api_key);
+    if !matches!(cfg.get("customApiKeyResponses"), Some(Value::Object(_))) {
+        cfg.insert(
+            "customApiKeyResponses".to_string(),
+            Value::Object(Map::new()),
+        );
+    }
+    let responses = cfg
+        .get_mut("customApiKeyResponses")
+        .and_then(Value::as_object_mut)
+        .expect("just inserted or already an object");
+
+    if !matches!(responses.get("approved"), Some(Value::Array(_))) {
+        responses.insert("approved".to_string(), Value::Array(Vec::new()));
+    }
+    let approved_list = responses
+        .get_mut("approved")
+        .and_then(Value::as_array_mut)
+        .expect("just inserted or already an array");
+    if !approved_list
+        .iter()
+        .any(|v| v.as_str() == Some(approved.as_str()))
+    {
+        approved_list.push(Value::String(approved));
+    }
+    responses
+        .entry("rejected".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+
+    if in_keychain {
+        cfg.shift_remove("primaryApiKey");
+    } else {
+        cfg.insert(
+            "primaryApiKey".to_string(),
+            Value::String(api_key.to_string()),
+        );
+    }
+}
+
 /// The value Claude Code stores in `customApiKeyResponses.approved`.
 ///
 /// Mirrors Claude Code's `normalizeApiKeyForConfig`
@@ -1580,6 +1622,27 @@ impl<H: StoreHost> CredentialStore<H> {
         self.write_oauth_credentials(credentials)
     }
 
+    /// Give settings that are about to be installed the same key fields
+    /// [`Self::write_credentials`] writes, so installing them can't undo it.
+    /// Returns the place a key is expected to end up in.
+    pub(crate) fn carry_key_fields(
+        &mut self,
+        cfg: &mut Map<String, Value>,
+        credentials: &str,
+    ) -> Option<Backend> {
+        if !looks_like_api_key(Some(credentials)) {
+            cfg.shift_remove("primaryApiKey");
+            return None;
+        }
+        let in_keychain = self.use_keychain();
+        set_managed_key(cfg, credentials.trim(), in_keychain);
+        Some(if in_keychain {
+            Backend::Keychain
+        } else {
+            Backend::File
+        })
+    }
+
     /// Activate a managed API key, then clear OAuth (mutual exclusion).
     ///
     /// Always records `key[-20:]` in `customApiKeyResponses.approved`
@@ -1604,48 +1667,7 @@ impl<H: StoreHost> CredentialStore<H> {
             }
         }
 
-        let approved = approved_form(api_key);
-        let mutate = |cfg: &mut Map<String, Value>| {
-            if !matches!(cfg.get("customApiKeyResponses"), Some(Value::Object(_))) {
-                cfg.insert(
-                    "customApiKeyResponses".to_string(),
-                    Value::Object(Map::new()),
-                );
-            }
-            let responses = cfg
-                .get_mut("customApiKeyResponses")
-                .and_then(Value::as_object_mut)
-                .expect("just inserted or already an object");
-
-            if !matches!(responses.get("approved"), Some(Value::Array(_))) {
-                responses.insert("approved".to_string(), Value::Array(Vec::new()));
-            }
-            let approved_list = responses
-                .get_mut("approved")
-                .and_then(Value::as_array_mut)
-                .expect("just inserted or already an array");
-            if !approved_list
-                .iter()
-                .any(|v| v.as_str() == Some(approved.as_str()))
-            {
-                approved_list.push(Value::String(approved.clone()));
-            }
-            responses
-                .entry("rejected".to_string())
-                .or_insert_with(|| Value::Array(Vec::new()));
-
-            if wrote_to_keychain {
-                // Keychain holds the key; keep it out of plaintext config.
-                cfg.shift_remove("primaryApiKey");
-            } else {
-                cfg.insert(
-                    "primaryApiKey".to_string(),
-                    Value::String(api_key.to_string()),
-                );
-            }
-        };
-
-        self.update_global_config(mutate)
+        self.update_global_config(|cfg| set_managed_key(cfg, api_key, wrote_to_keychain))
             .map_err(|e| CredentialError::Write(format!("Failed to write managed API key: {e}")))?;
 
         // Mutual exclusion: drop the OAuth credential so it can't shadow the key.

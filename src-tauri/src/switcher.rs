@@ -305,6 +305,17 @@ fn read_sequence_data_at(root: &Path) -> Option<Map<String, Value>> {
     }
 }
 
+/// The registry to add an account to: empty only when there is no file yet.
+/// A file that can't be read is an error, or saving would drop every account.
+fn read_sequence_data_to_extend() -> Result<Map<String, Value>, SwitchError> {
+    let text = match std::fs::read_to_string(accounts_file()) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(serde_json::from_str(&text)?)
+}
+
 fn write_sequence_data(data: &Map<String, Value>) -> Result<(), SwitchError> {
     let body = serde_json::to_string_pretty(&Value::Object(data.clone()))?;
     atomic_write(&accounts_file(), body.as_bytes())?;
@@ -2321,7 +2332,8 @@ fn identity_from_record(record: &Map<String, Value>) -> ResolvedIdentity {
 /// Whether `new` and `existing` denote the same Claude account, using the
 /// most specific signal both sides actually have:
 ///
-/// 1. Account `uuid`, when both sides have one.
+/// 1. Account `uuid`, when both sides have one. One person's accounts in two
+///    organisations share it, so two known organisations must agree too.
 /// 2. Else `organization_uuid` + email (case-insensitive, trimmed), when both
 ///    sides have an `organization_uuid`.
 ///
@@ -2331,7 +2343,10 @@ fn identity_from_record(record: &Map<String, Value>) -> ResolvedIdentity {
 /// unknown" as a match.
 fn identity_matches(new: &ResolvedIdentity, existing: &ResolvedIdentity) -> bool {
     if let (Some(a), Some(b)) = (new.uuid.as_deref(), existing.uuid.as_deref()) {
-        return a == b;
+        let other_org = new.organization_uuid.is_some()
+            && existing.organization_uuid.is_some()
+            && new.organization_uuid != existing.organization_uuid;
+        return a == b && !other_org;
     }
     if let (Some(a), Some(b)) = (
         new.organization_uuid.as_deref(),
@@ -2625,7 +2640,7 @@ fn add_current_account_with_timeout(
         email: owner.email.or(named.email),
     };
 
-    let mut data = read_sequence_data().unwrap_or_default();
+    let mut data = read_sequence_data_to_extend()?;
     ensure_accounts_object(&mut data);
 
     let accounts_snapshot = data
@@ -2843,7 +2858,7 @@ fn add_token_with_timeout(
     let _lock = crate::locking::acquire_or_err(vault_lock_path(), timeout)?;
     refuse_pending_recovery()?;
 
-    let mut data = read_sequence_data().unwrap_or_default();
+    let mut data = read_sequence_data_to_extend()?;
     ensure_accounts_object(&mut data);
 
     let mut store = CredentialStore::new(GuiStoreHost);
@@ -3168,7 +3183,7 @@ fn add_oauth_credential_with_timeout(
     let _lock = crate::locking::acquire_or_err(vault_lock_path(), timeout)?;
     refuse_pending_recovery()?;
 
-    let mut data = read_sequence_data().unwrap_or_default();
+    let mut data = read_sequence_data_to_extend()?;
     ensure_accounts_object(&mut data);
 
     let mut store = CredentialStore::new(GuiStoreHost);
