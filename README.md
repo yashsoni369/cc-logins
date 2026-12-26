@@ -270,7 +270,8 @@ terminal, and `claude` uses it there, in its subfolders and in its git worktrees
 follows the account in use. What it does on your computer:
 
 - The account's sign-in moves out of the app's account vault into a Claude folder of its own, so it is
-  never in two places and only Claude Code renews it. Switching and auto-switch leave that account alone.
+  never in two places. While a chat is open on it only Claude Code renews it; otherwise the app does, so its
+  usage stays up to date. Switching and auto-switch leave that account alone.
 - Your settings, skills, commands and chats are shared with it. Plugins are not yet.
 - One line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or `.bash_profile`) so
   `claude` can check the folder first. It is removed when you unlink the last folder.

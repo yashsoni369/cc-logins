@@ -145,9 +145,19 @@ pub trait GenerationStore: Send + Sync {
         Err("this store keeps no replacement logins".to_string())
     }
 
-    /// A linked account's login is renewed by Claude alone; here it is only read.
+    /// Whether Claude is running on this saved login, so it does the renewing
+    /// and here it is only read.
     fn only_claude_renews(&self, _identity: &AccountIdentity) -> bool {
         false
+    }
+
+    /// Keep Claude from renewing this login while it is renewed here. `None`
+    /// when Claude is running on it.
+    fn hold_for_renewal(
+        &self,
+        _identity: &AccountIdentity,
+    ) -> Result<Option<Box<dyn Send>>, String> {
+        Ok(Some(Box::new(())))
     }
 
     /// Whether Claude Code is using this same login right now. `None` when the
@@ -362,11 +372,22 @@ impl RefreshCoordinator {
             .await?;
         let first = self.current(identity).await?;
         let token = access_token(&first.credentials)?;
+        // Claude renews it on its next message; asking before that only fails.
+        if credential_is_expired(&first.credentials, self.clock.now_ms())?
+            && self
+                .on_store(identity, |store, identity| {
+                    Ok(store.only_claude_renews(identity))
+                })
+                .await?
+        {
+            return Err(RefreshCoordinatorError::RefreshFailed(Some(
+                RefreshError::Transient,
+            )));
+        }
         match oauth::fetch_usage_for(self.network.as_ref(), &first.credentials).await {
             Ok(data) => normalize_usage(data),
             Err(UsageFetchError::Http { status: 401, .. })
-                if !oauth::is_setup_token(&first.credentials)
-                    && !self.store.only_claude_renews(identity) =>
+                if !oauth::is_setup_token(&first.credentials) =>
             {
                 let refreshed = self.freshen(identity, Some(token)).await?;
                 let token = access_token(&refreshed.credentials)?;
@@ -462,6 +483,14 @@ impl RefreshCoordinator {
             .acquire(&identity.refresh_key())
             .await
             .map_err(RefreshCoordinatorError::Lease)?;
+        let Some(_held) = self
+            .on_store(identity, |store, identity| store.hold_for_renewal(identity))
+            .await?
+        else {
+            return Err(RefreshCoordinatorError::RefreshFailed(Some(
+                RefreshError::Transient,
+            )));
+        };
 
         for _ in 0..3 {
             let adopted = self

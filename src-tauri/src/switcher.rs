@@ -1288,11 +1288,26 @@ impl GuiGenerationStore {
 
 impl GenerationStore for GuiGenerationStore {
     fn only_claude_renews(&self, identity: &AccountIdentity) -> bool {
-        crate::links::login_home(&identity.number, &identity.email).is_some()
+        crate::links::login_home(&identity.number, &identity.email)
+            .is_some_and(|home| crate::links::has_open_chat(&home))
+    }
+
+    fn hold_for_renewal(
+        &self,
+        identity: &AccountIdentity,
+    ) -> Result<Option<Box<dyn Send>>, String> {
+        match crate::links::login_home(&identity.number, &identity.email) {
+            Some(home) => crate::links::hold_for_renewal(&home, self.timeout),
+            None => Ok(Some(Box::new(()))),
+        }
     }
 
     fn read(&self, identity: &AccountIdentity) -> Result<Option<StoredGeneration>, String> {
         self.with_current(identity, |store, account| {
+            let home = crate::links::login_home(&account.number.to_string(), &account.email);
+            if home.is_some_and(|home| !crate::links::holds_own_login(&home, account)) {
+                return Err("another account was signed in to in its folder".to_string());
+            }
             let credentials = store
                 .read_account_credentials_checked(&account.number.to_string(), &account.email)
                 .map_err(|error| error.to_string())?;

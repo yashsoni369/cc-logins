@@ -2,7 +2,8 @@
 //!
 //! A linked account's login moves out of the vault into that account's own
 //! Claude folder (its "home"), so one login is never in two places: renewing
-//! one copy can sign the other out. While it is there only Claude renews it.
+//! one copy can sign the other out. While a chat is open there only Claude
+//! renews it; otherwise the app does, like any other saved login.
 //! A `claude` function in the shell reads the list and starts Claude with
 //! `CLAUDE_CONFIG_DIR` set to that home.
 //!
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::credentials::{self, CredentialStore};
-use crate::model::{mask_email, AccountKind};
+use crate::model::{mask_email, Account, AccountKind};
 use crate::paths;
 use crate::switcher::{self, GuiStoreHost, SwitchError};
 
@@ -203,7 +204,7 @@ fn move_out_unused(links: &[Link]) {
         if has_open_chat(&home) {
             continue;
         }
-        if let Err(error) = move_out(&num, &account.email, &home) {
+        if let Err(error) = move_out(&num, account, &home) {
             log::warn!("account {num} is still linked: {error}");
         }
     }
@@ -211,16 +212,11 @@ fn move_out_unused(links: &[Link]) {
 
 /// Home to vault: saved and read back before the home stops counting. The rest
 /// of the home stays: it can hold rewind history, plugins and MCP servers.
-fn move_out(num: &str, email: &str, home: &Path) -> Result<(), SwitchError> {
+fn move_out(num: &str, account: &Account, home: &Path) -> Result<(), SwitchError> {
+    let email = account.email.as_str();
     let mut store = CredentialStore::new(GuiStoreHost);
     if let Some(login) = credentials::read_home_login(home)? {
-        let text = std::fs::read_to_string(home.join(".claude.json"))?;
-        let config: Value = serde_json::from_str(&text)?;
-        let named = config.pointer("/oauthAccount/emailAddress");
-        if !named
-            .and_then(Value::as_str)
-            .is_some_and(|named| named.trim().eq_ignore_ascii_case(email.trim()))
-        {
+        if !holds_own_login(home, account) {
             return Err(SwitchError::InvalidInput(
                 "another account was signed in there".into(),
             ));
@@ -240,8 +236,42 @@ fn move_out(num: &str, email: &str, home: &Path) -> Result<(), SwitchError> {
     Ok(())
 }
 
+/// Whether the home is still signed in to its own account: someone may have
+/// signed in to another one there.
+pub fn holds_own_login(home: &Path, account: &Account) -> bool {
+    let config = std::fs::read_to_string(home.join(".claude.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_default();
+    let named = |key: &str| {
+        let value = config.pointer(key).and_then(Value::as_str);
+        value.unwrap_or_default().trim().to_ascii_lowercase()
+    };
+    let known = account.organization_uuid.as_deref().unwrap_or_default();
+    let (known, org) = (
+        known.trim().to_ascii_lowercase(),
+        named("/oauthAccount/organizationUuid"),
+    );
+    named("/oauthAccount/emailAddress") == account.email.trim().to_ascii_lowercase()
+        && (known.is_empty() || org.is_empty() || known == org)
+}
+
+/// Hold Claude's own renewal locks for this home, so a chat that starts now
+/// waits and then reads the new login. `None` when a chat is already open.
+pub fn hold_for_renewal(
+    home: &Path,
+    timeout: std::time::Duration,
+) -> Result<Option<Box<dyn Send>>, String> {
+    if has_open_chat(home) {
+        return Ok(None);
+    }
+    let locks = crate::claude_locks::acquire_home_locks(home, timeout)
+        .map_err(|error| error.to_string())?;
+    Ok((!has_open_chat(home)).then(|| Box::new(locks) as Box<dyn Send>))
+}
+
 /// Whether Claude runs in this home. A file that can't be read counts as yes.
-fn has_open_chat(home: &Path) -> bool {
+pub fn has_open_chat(home: &Path) -> bool {
     let entries = match std::fs::read_dir(home.join("sessions")) {
         Ok(entries) => entries,
         Err(error) => return error.kind() != std::io::ErrorKind::NotFound,

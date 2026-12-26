@@ -165,16 +165,30 @@ pub struct ClaudeCredentialLocks {
 pub fn acquire_credential_locks(
     timeout: Duration,
 ) -> Result<ClaudeCredentialLocks, ClaudeLockError> {
-    let primary = DirectoryLock::acquire(
+    acquire_both(
         crate::paths::oauth_refresh_lock_dir(),
-        timeout,
-        CREDENTIAL_STALENESS,
-    )?;
-    let legacy = DirectoryLock::acquire(
         crate::paths::credentials_lock_dir(),
         timeout,
-        CREDENTIAL_STALENESS,
-    )?;
+    )
+}
+
+/// The same two locks for a Claude started with `CLAUDE_CONFIG_DIR` set to `home`.
+pub fn acquire_home_locks(
+    home: &Path,
+    timeout: Duration,
+) -> Result<ClaudeCredentialLocks, ClaudeLockError> {
+    let mut legacy = home.as_os_str().to_owned();
+    legacy.push(".lock");
+    acquire_both(home.join(".oauth_refresh.lock"), legacy.into(), timeout)
+}
+
+fn acquire_both(
+    primary: PathBuf,
+    legacy: PathBuf,
+    timeout: Duration,
+) -> Result<ClaudeCredentialLocks, ClaudeLockError> {
+    let primary = DirectoryLock::acquire(primary, timeout, CREDENTIAL_STALENESS)?;
+    let legacy = DirectoryLock::acquire(legacy, timeout, CREDENTIAL_STALENESS)?;
     Ok(ClaudeCredentialLocks {
         _primary: primary,
         _legacy: legacy,
