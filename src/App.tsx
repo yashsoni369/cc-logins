@@ -7,6 +7,7 @@ import type { PaletteCommand } from "./components/CommandPalette";
 import SettingsScreen from "./components/SettingsScreen";
 import Toggle from "./components/Toggle";
 import Tooltip from "./components/Tooltip";
+import FoldersScreen from "./components/folders/FoldersScreen";
 import AccountSheet from "./components/home/AccountSheet";
 import HomeScreen, { type RowError } from "./components/home/HomeScreen";
 import { ToastProvider, useToast } from "./components/ui/ToastRegion";
@@ -50,13 +51,17 @@ import { displayName, type DaemonPhase, type Snapshot } from "./types";
 // Loaded the first time the palette opens, so `cmdk` stays out of the startup bundle.
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 
-type Screen = "home" | "history" | "settings";
+type Screen = "home" | "folders" | "history" | "settings";
 
 const NAV_ITEMS: Array<{ id: Screen; label: string; icon: IconName }> = [
   { id: "home", label: "Home", icon: "home" },
+  { id: "folders", label: "Folders", icon: "folder" },
   { id: "history", label: "Usage", icon: "chart" },
   { id: "settings", label: "Settings", icon: "sliders" },
 ];
+
+/** Screens with nothing to say before the first account. */
+const NEEDS_ACCOUNT: Screen[] = ["folders", "history"];
 
 /** Shared across every mutation below: the backend's single credential lock is held elsewhere. */
 const BUSY_MESSAGE =
@@ -577,7 +582,7 @@ function AppContent() {
       });
     }
     for (const item of NAV_ITEMS) {
-      if (item.id === "history" && !hasAccounts) continue;
+      if (NEEDS_ACCOUNT.includes(item.id) && !hasAccounts) continue;
       list.push({ id: `go-${item.id}`, group: "Go to", icon: item.icon, label: `Go to ${item.label}`, run: () => setScreen(item.id) });
     }
     for (const account of accountsNow) {
@@ -675,6 +680,8 @@ function AppContent() {
         loginPresent={loginPresent}
       />
     );
+  } else if (screen === "folders") {
+    content = <FoldersScreen inUse={active ? displayName(active) : null} hasWsl={environments.some((e) => e.kind === "wsl")} />;
   } else if (screen === "history" && displaySnapshot) {
     content = (
       <UsageScreen
@@ -726,7 +733,7 @@ function AppContent() {
           {displaySnapshot && !live && <SampleDataBanner />}
           {/* Settings, search and Quit stay in reach even with no account, or the app would be a trap. */}
           <nav className="nav" aria-label="Main">
-            {NAV_ITEMS.filter((item) => hasAccounts || item.id !== "history").map((item) => (
+            {NAV_ITEMS.filter((item) => hasAccounts || !NEEDS_ACCOUNT.includes(item.id)).map((item) => (
               <button
                 key={item.id}
                 type="button"

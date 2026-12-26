@@ -11,7 +11,12 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **A Folders page** that lists every folder you use Claude Code in, found automatically: which ones have
+  a chat open now, how many chats each had in the last 7 days, and when it was last used. Git worktrees
+  count as their main folder. It reads Claude Code's own files on this computer, never opens a sign-in,
+  and changes nothing. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
 
 ## [0.4.0] - 2026-12-25
 

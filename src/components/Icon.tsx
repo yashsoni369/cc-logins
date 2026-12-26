@@ -1,5 +1,6 @@
 const PATHS = {
   home: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z",
+  folder: "M4 6.5h5.5l2 2.5H20v9.5H4z",
   chart: "M4 20V10M10 20V4M16 20v-7M21 20H3",
   sliders: "M4 7h9M19 7h1M4 17h3M13 17h7M16 4.5v5M10 14.5v5",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",

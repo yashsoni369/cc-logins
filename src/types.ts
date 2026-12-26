@@ -181,6 +181,29 @@ export interface Billing {
   estimatedSince?: string;
 }
 
+/** A folder Claude Code is used in. Mirrors `folders::Folder`. */
+export interface Folder {
+  /** Absolute path, and the folder's identity. */
+  path: string;
+  name: string;
+  /** The path as shown, with the home folder as `~`. */
+  place: string;
+  /** Null when Claude Code lists the folder but nothing dates it. */
+  lastUsed: string | null;
+  /** Chats written to in the last 7 days. */
+  recentChats: number;
+  openChats: number;
+  /** Git worktrees of this folder that were used; they count as this folder. */
+  copies: number;
+}
+
+/** Mirrors `folders::FolderScan`. */
+export interface FolderScan {
+  folders: Folder[];
+  /** Used once, but not on this computer now. */
+  missing: number;
+}
+
 /** A distinct credential store — native Windows, a WSL distro, or a profile dir. */
 export interface Environment {
   id: string;

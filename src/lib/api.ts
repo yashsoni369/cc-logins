@@ -24,6 +24,7 @@ import type {
   DaemonStatus,
   DataLocations,
   DayStat,
+  FolderScan,
   MainView,
   NotchMode,
   NotchStatus,
@@ -35,7 +36,7 @@ import type {
   Snapshot,
 } from "@/types";
 import { stableKey } from "@/types";
-import { mockHistoryRanges, mockSnapshot, type HistoryRangeId } from "@/lib/mock";
+import { mockFolders, mockHistoryRanges, mockSnapshot, type HistoryRangeId } from "@/lib/mock";
 
 /**
  * Tagged error from the Rust side. Mirrors `commands::IpcError` exactly — one
@@ -201,6 +202,12 @@ export async function getSnapshot(): Promise<Sourced<Snapshot>> {
     return { data: mockSnapshot, live: false };
   }
   return { data: await call<Snapshot>("snapshot"), live: true };
+}
+
+/** Folders Claude Code is used in on this computer. Reads names and dates, never a login. */
+export async function getFolders(): Promise<Sourced<FolderScan>> {
+  if (!hasBackend()) return { data: mockFolders(), live: false };
+  return { data: await call<FolderScan>("folders"), live: true };
 }
 
 /** Outcome of a user-pressed Refresh. Mirrors `commands::RefreshResult`. */

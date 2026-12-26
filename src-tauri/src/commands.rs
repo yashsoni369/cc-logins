@@ -999,6 +999,14 @@ pub fn history_available(state: tauri::State<'_, AppState>) -> bool {
     state.history.is_some()
 }
 
+// ─── folders ─────────────────────────────────────────────────────────────────
+
+/// Folders Claude Code is used in on this computer. Read-only.
+#[tauri::command]
+pub async fn folders() -> IpcResult<crate::folders::FolderScan> {
+    off_runtime(crate::folders::scan).await
+}
+
 // ─── about ───────────────────────────────────────────────────────────────────
 
 /// Absolute paths to the files this app owns, for the About section. Resolved

@@ -16,6 +16,7 @@ pub mod commands;
 pub mod credentials;
 pub mod durable_fs;
 pub mod entry_points;
+pub mod folders;
 pub mod hex;
 pub mod history;
 pub mod linux;
@@ -365,6 +366,7 @@ pub fn run() {
             commands::update_settings,
             commands::snooze_auto_switch,
             commands::resume_auto_switch,
+            commands::folders,
             commands::data_locations,
             commands::claude_binary_status,
             commands::account_dialog_status,
