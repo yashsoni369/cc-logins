@@ -11,7 +11,9 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-## [0.5.0]
+Nothing yet.
+
+## [0.5.0] - 2026-12-26
 
 A Folders page, and each folder can have its own account.
 
@@ -378,7 +380,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yashsoni369/cc-logins/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yashsoni369/cc-logins/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/yashsoni369/cc-logins/compare/v0.2.5...v0.2.6
