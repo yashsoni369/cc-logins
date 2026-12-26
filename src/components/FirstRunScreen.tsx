@@ -2,7 +2,7 @@ import { useClockFormat } from "@/lib/clockFormat";
 import { useNow } from "@/lib/time";
 import type { Outlook } from "@/lib/useForecast";
 import { aboutClock, clockAt } from "@/lib/words";
-import type { Account } from "@/types";
+import { maskEmail, type Account, type CurrentLogin } from "@/types";
 import Icon, { type IconName } from "./Icon";
 import Relay, { EmptyRelay } from "./home/Relay";
 
@@ -21,11 +21,12 @@ interface FirstRunScreenProps {
   error: string | null;
   /** `undefined` means nobody could tell, which reads as "maybe", never as "no". */
   loginPresent?: boolean;
+  currentLogin?: CurrentLogin | null;
 }
 
 /** From no account to switching by itself, in three steps. The strip fills up along the way. */
 export default function FirstRunScreen(props: FirstRunScreenProps) {
-  const { accounts, outlook, auto, onAction, pending, error, loginPresent } = props;
+  const { accounts, outlook, auto, onAction, pending, error, loginPresent, currentLogin } = props;
   const now = useNow();
   const clock = useClockFormat();
   const step = accounts.length === 0 ? 1 : accounts.length === 1 ? 2 : auto ? 4 : 3;
@@ -86,7 +87,9 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
               1,
               "pc",
               "Use the Claude sign-in on this computer",
-              loginPresent === true ? "Found in Claude Code. No new sign-in needed." : "Adds the account Claude Code uses now.",
+              currentLogin
+                ? `Signed in as ${maskEmail(currentLogin.email)}. No new sign-in needed.`
+                : loginPresent === true ? "Found in Claude Code. No new sign-in needed." : "Adds the account Claude Code uses now.",
               "Use this one",
               "addCurrent",
             )}

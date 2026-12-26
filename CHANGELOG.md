@@ -17,6 +17,15 @@ A breaking change to any of those bumps the minor version, since major is pinned
   a chat open now, how many chats each had in the last 7 days, and when it was last used. Git worktrees
   count as their main folder. It reads Claude Code's own files on this computer, never opens a sign-in,
   and changes nothing. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
+- **Adding the sign-in already on this computer now says whose it is**: the email before you add it and the
+  account's name after. Adding an account that is already in your list now saves its newest sign-in
+  instead of stopping with an error.
+
+### Fixed
+
+- Adding that sign-in could file it under another account's name when Claude Code's settings still named
+  the previous account. The app now checks whose sign-in it is, and adds nothing if the
+  two don't match or if the account changes while it is being added.
 
 ## [0.4.0] - 2026-12-25
 

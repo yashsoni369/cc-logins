@@ -430,6 +430,33 @@ fn labelled_account_number(data: &Map<String, Value>) -> Option<String> {
     None
 }
 
+/// Who Claude Code is signed in as, by name only.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentLogin {
+    pub email: String,
+    /// The account in this app's list with that name, if it is there.
+    pub account_number: Option<u32>,
+}
+
+/// Reads the name in `~/.claude.json`, never the login, so macOS asks nothing.
+pub fn current_login() -> Option<CurrentLogin> {
+    if paths::claude_login_present() == Some(false) {
+        return None;
+    }
+    let text = std::fs::read_to_string(paths::global_config_path()).ok()?;
+    let config: Value = serde_json::from_str(&text).ok()?;
+    let email = config.get("oauthAccount")?.get("emailAddress")?.as_str()?;
+    if email.trim().is_empty() {
+        return None;
+    }
+    let data = read_sequence_data().unwrap_or_default();
+    Some(CurrentLogin {
+        email: email.to_string(),
+        account_number: labelled_account_number(&data).and_then(|num| num.parse().ok()),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Account enumeration (no network) — mirrors the account-row half of
 // `_build_list_payload` / `account_row`, without the usage fetch.
@@ -2405,11 +2432,10 @@ fn default_identity_resolver(access_token: &str) -> Option<oauth::TokenAccount> 
 /// slot number.
 ///
 /// Refuses via [`SwitchError::NoLiveCredential`] if there is no live
-/// credential (or it reads empty), and via [`SwitchError::AlreadyRegistered`]
-/// if the live login denotes the same Claude account as an already
-/// registered slot (see [`find_registered_slot_by_identity`]) — registering
-/// the same login twice would leave two slots fighting over one credential
-/// on every future switch.
+/// credential (or it reads empty). If the live login denotes the same Claude
+/// account as an already registered slot (see
+/// [`find_registered_slot_by_identity`]), that slot's saved login is refreshed
+/// instead of adding a second one, see [`refresh_registered_slot`].
 ///
 /// Duplicate detection prefers account identity (`uuid`, then
 /// `organizationUuid` + email) resolved via [`oauth::fetch_oauth_profile`],
@@ -2438,28 +2464,144 @@ pub fn add_current_account(alias: Option<&str>) -> Result<u32, SwitchError> {
     )
 }
 
+/// The account `~/.claude.json` names.
+fn named_identity(config: &Value) -> ResolvedIdentity {
+    let text = |key: &str| {
+        let value = config.get("oauthAccount")?.get(key)?.as_str()?.trim();
+        (!value.is_empty()).then(|| value.to_string())
+    };
+    ResolvedIdentity {
+        uuid: text("accountUuid"),
+        organization_uuid: text("organizationUuid"),
+        email: text("emailAddress"),
+    }
+}
+
+/// Whether the login's owner is known and is not the account the settings
+/// name: by id, else by email, and by organisation either way.
+fn owner_contradicts(named: &ResolvedIdentity, owner: &ResolvedIdentity) -> bool {
+    let other_account = match (&named.uuid, &owner.uuid) {
+        (Some(named), Some(owner)) => named != owner,
+        _ => match (&named.email, &owner.email) {
+            (Some(named), Some(owner)) => !named.eq_ignore_ascii_case(owner.trim()),
+            _ => false,
+        },
+    };
+    let other_org =
+        owner.organization_uuid.is_some() && owner.organization_uuid != named.organization_uuid;
+    other_account || other_org
+}
+
+/// Adding an account that is already here saves its newest login in place, as
+/// `cswap add` does. An owner nobody could confirm never replaces a saved login.
+#[allow(clippy::too_many_arguments)]
+fn refresh_registered_slot(
+    store: &mut CredentialStore<GuiStoreHost>,
+    mut data: Map<String, Value>,
+    num: &str,
+    live_creds: &str,
+    config_text: &str,
+    alias: Option<&str>,
+    uuid: Option<String>,
+    verified: bool,
+) -> Result<u32, SwitchError> {
+    let slot: u32 = num
+        .parse()
+        .map_err(|_| SwitchError::UnknownAccount(num.to_string()))?;
+    let record = data
+        .get_mut("accounts")
+        .and_then(Value::as_object_mut)
+        .and_then(|accounts| accounts.get_mut(num))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| SwitchError::UnknownAccount(num.to_string()))?;
+    let text = |record: &Map<String, Value>, key: &str| {
+        let value = record.get(key).and_then(Value::as_str);
+        value.unwrap_or_default().to_string()
+    };
+    let (email, org) = (text(record, "email"), text(record, "organizationUuid"));
+    if !verified && !same_oauth_lineage(&store.read_account_credentials(num, &email), live_creds) {
+        return Err(SwitchError::AlreadyRegistered(num.to_string()));
+    }
+
+    store.write_account_credentials(num, &email, live_creds)?;
+    write_account_config(num, &email, config_text)?;
+    if let (true, Some(uuid)) = (text(record, "uuid").is_empty(), uuid) {
+        record.insert("uuid".to_string(), Value::String(uuid));
+    }
+    if let Some(alias) = alias.map(str::trim).filter(|s| !s.is_empty()) {
+        record.insert("alias".to_string(), Value::String(alias.to_string()));
+    }
+    data.insert("activeAccountNumber".to_string(), Value::from(slot));
+    data.insert(
+        "lastUpdated".to_string(),
+        Value::String(chrono::Utc::now().to_rfc3339()),
+    );
+    write_sequence_data(&data)?;
+    clear_replaced_quarantine(&email, Some(&org), live_creds);
+    Ok(slot)
+}
+
 fn add_current_account_with_timeout(
     alias: Option<&str>,
     timeout: Duration,
     resolve_identity: &dyn Fn(&str) -> Option<oauth::TokenAccount>,
 ) -> Result<u32, SwitchError> {
-    // Read the live login and resolve its identity BEFORE taking any lock —
-    // rule 2 (never hold a lock across a network call). `resolve_identity`
-    // is advisory: a failure here only degrades the duplicate check below,
-    // it never blocks the add.
+    // Rule 2: the identity lookup below goes over the network, so it runs
+    // before any lock and everything it relied on is read again under the lock.
     let mut store = CredentialStore::new(GuiStoreHost);
-    let live_creds = store.read_active_credentials().value.unwrap_or_default();
+    let live_creds = store.read_active_credentials_certain().ok_or_else(|| {
+        SwitchError::InvalidCredential(
+            "the sign-in can't be read right now; unlock this computer, then try again".into(),
+        )
+    })?;
     if live_creds.is_empty() {
         return Err(SwitchError::NoLiveCredential);
     }
-    let live_fingerprint = oauth::credential_fingerprint(&live_creds);
-    let resolved_account = oauth::extract_access_token(&live_creds)
+    if credentials::looks_like_api_key(Some(&live_creds)) {
+        return Err(SwitchError::InvalidCredential(
+            "Claude Code uses an API key here; add it with \"Paste a key or token\"".into(),
+        ));
+    }
+    let has_token = oauth::extract_oauth_data(&live_creds).is_some_and(|oauth| {
+        ["accessToken", "refreshToken"].iter().any(|key| {
+            oauth
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|token| !token.is_empty())
+        })
+    });
+    if !has_token {
+        return Err(SwitchError::InvalidCredential(
+            "Claude Code's sign-in has ended; sign in to Claude Code again, then add it".into(),
+        ));
+    }
+    let named = named_identity(&serde_json::from_str(&std::fs::read_to_string(
+        paths::global_config_path(),
+    )?)?);
+    let resolved = oauth::extract_access_token(&live_creds)
         .as_deref()
-        .and_then(resolve_identity);
-    let identity_resolved = resolved_account.is_some();
-    let new_identity: ResolvedIdentity = resolved_account
-        .map(ResolvedIdentity::from)
-        .unwrap_or_default();
+        .and_then(resolve_identity)
+        .map(ResolvedIdentity::from);
+    let (login_uuid, login_org) = oauth::login_ids(&live_creds);
+    let owner = ResolvedIdentity {
+        uuid: login_uuid.or_else(|| resolved.as_ref()?.uuid.clone()),
+        organization_uuid: login_org.or_else(|| resolved.as_ref()?.organization_uuid.clone()),
+        email: resolved.as_ref().and_then(|found| found.email.clone()),
+    };
+    if owner_contradicts(&named, &owner) {
+        return Err(SwitchError::InvalidCredential(
+            "Claude Code's settings name a different account than its login; \
+             sign in to Claude Code again, then add the account"
+                .to_string(),
+        ));
+    }
+    let verified = owner.uuid.is_some() || owner.email.is_some();
+    if !verified {
+        log::warn!(
+            "add_current_account: could not verify whose login this is (offline, or the \
+             profile lookup failed); using the name in Claude Code's settings"
+        );
+    }
 
     // Only our own vault is written here (the live login is read, never
     // written) — no Claude Code lock needed, see the module-level locking
@@ -2467,53 +2609,52 @@ fn add_current_account_with_timeout(
     let _lock = crate::locking::acquire_or_err(vault_lock_path(), timeout)?;
     refuse_pending_recovery()?;
 
+    let config_text = std::fs::read_to_string(paths::global_config_path())?;
+    let config_value: Value = serde_json::from_str(&config_text)?;
+    let moved = store
+        .read_active_credentials_certain()
+        .is_some_and(|now| !now.is_empty() && !same_oauth_lineage(&now, &live_creds));
+    if moved || named_identity(&config_value) != named {
+        return Err(SwitchError::InvalidCredential(
+            "the signed-in account changed just now, so nothing was added; try again".into(),
+        ));
+    }
+    let new_identity = ResolvedIdentity {
+        uuid: owner.uuid.or(named.uuid),
+        organization_uuid: owner.organization_uuid.or(named.organization_uuid),
+        email: owner.email.or(named.email),
+    };
+
     let mut data = read_sequence_data().unwrap_or_default();
     ensure_accounts_object(&mut data);
 
-    {
-        // Cloned rather than borrowed: `store` needs `&mut self` inside the
-        // lookup, and `data` is mutated further down — decoupling here avoids
-        // holding an immutable borrow of `data` across that later mutation.
-        let accounts_snapshot = data
-            .get("accounts")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(existing_num) = find_registered_slot_by_identity(
+    let accounts_snapshot = data
+        .get("accounts")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(num) = find_registered_slot_by_identity(
+        &mut store,
+        &accounts_snapshot,
+        &new_identity,
+        oauth::credential_fingerprint(&live_creds).as_deref(),
+    ) {
+        return refresh_registered_slot(
             &mut store,
-            &accounts_snapshot,
-            &new_identity,
-            live_fingerprint.as_deref(),
-        ) {
-            return Err(SwitchError::AlreadyRegistered(existing_num));
-        }
-    }
-    if !identity_resolved {
-        log::warn!(
-            "add_current_account: could not resolve account identity via the OAuth profile \
-             lookup (offline, or the endpoint failed); duplicate check degraded to \
-             credential-fingerprint comparison only"
+            data,
+            &num,
+            &live_creds,
+            &config_text,
+            alias,
+            new_identity.uuid,
+            verified,
         );
     }
 
-    let config_text = std::fs::read_to_string(paths::global_config_path())?;
-    let config_value: Value = serde_json::from_str(&config_text)?;
     let oauth_account = config_value
         .get("oauthAccount")
         .cloned()
         .unwrap_or_else(|| Value::Object(Map::new()));
-    // The name comes from the settings and the login from the store. Saving
-    // them together when they are two accounts would mislabel the login.
-    let named = oauth_account.get("accountUuid").and_then(Value::as_str);
-    if let (Some(named), (Some(actual), _)) = (named, oauth::login_ids(&live_creds)) {
-        if !named.trim().is_empty() && named.trim() != actual {
-            return Err(SwitchError::InvalidCredential(
-                "Claude Code's settings name a different account than its login; \
-                 sign in to Claude Code again, then add the account"
-                    .to_string(),
-            ));
-        }
-    }
     let email = oauth_account
         .get("emailAddress")
         .and_then(Value::as_str)
@@ -5949,12 +6090,15 @@ mod tests {
         )
         .unwrap();
 
-        let err =
+        let slot =
             add_current_account_with_timeout(None, crate::locking::DEFAULT_TIMEOUT, &no_identity)
-                .unwrap_err();
-        assert!(matches!(err, SwitchError::AlreadyRegistered(ref n) if n == "1"));
+                .unwrap();
+        assert_eq!(
+            slot, 1,
+            "the account already here is refreshed, not added twice"
+        );
 
-        // Must be a strict no-op: no second slot created.
+        // No second slot created.
         let seq_after: Value =
             serde_json::from_str(&std::fs::read_to_string(accounts_file()).unwrap()).unwrap();
         assert_eq!(seq_after["accounts"].as_object().unwrap().len(), 1);
@@ -6016,17 +6160,20 @@ mod tests {
             })
         };
 
-        let err =
+        let slot =
             add_current_account_with_timeout(None, crate::locking::DEFAULT_TIMEOUT, &resolver)
-                .unwrap_err();
-        assert!(matches!(err, SwitchError::AlreadyRegistered(ref n) if n == "1"));
+                .unwrap();
+        assert_eq!(
+            slot, 1,
+            "the account already here is refreshed, not added twice"
+        );
 
         let seq_after: Value =
             serde_json::from_str(&std::fs::read_to_string(accounts_file()).unwrap()).unwrap();
         assert_eq!(
             seq_after["accounts"].as_object().unwrap().len(),
             1,
-            "must be a strict no-op: no second slot created"
+            "no second slot created"
         );
     }
 
@@ -6072,10 +6219,13 @@ mod tests {
             })
         };
 
-        let err =
+        let slot =
             add_current_account_with_timeout(None, crate::locking::DEFAULT_TIMEOUT, &resolver)
-                .unwrap_err();
-        assert!(matches!(err, SwitchError::AlreadyRegistered(ref n) if n == "1"));
+                .unwrap();
+        assert_eq!(
+            slot, 1,
+            "the account already here is refreshed, not added twice"
+        );
     }
 
     #[test]

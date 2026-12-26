@@ -38,6 +38,7 @@ import { amountText } from "./lib/headline";
 import { canSwitchTo, isOutdated } from "./lib/limits";
 import { useQuotaNotifications, useSignInNotices } from "./lib/notifications";
 import { useNow } from "./lib/time";
+import { useCurrentLogin } from "./lib/useCurrentLogin";
 import { useDaemonStatus } from "./lib/useDaemonStatus";
 import { useForecast } from "./lib/useForecast";
 import { useSettings } from "./lib/useSettings";
@@ -383,9 +384,13 @@ function AppContent() {
     (result: Snapshot) => {
       setSnapshotOverride(result);
       setAddStep(null);
-      toast.show({ message: "Account added." });
+      const before = new Set(accountsNow.map((a) => a.number));
+      const accounts = result.environments.flatMap((e) => e.accounts);
+      const fresh = accounts.find((a) => !before.has(a.number));
+      const here = accounts.find((a) => a.active);
+      toast.show({ message: fresh ? `Added ${displayName(fresh)}.` : here ? `${displayName(here)} was already here. Its saved sign-in is up to date now.` : "Account added." });
     },
-    [toast],
+    [toast, accountsNow],
   );
 
   // The ONLY call site for `addCurrentAccount`.
@@ -627,6 +632,8 @@ function AppContent() {
       ? false
       : undefined;
 
+  const currentLogin = useCurrentLogin(displaySnapshot, addStep);
+
   const errors = [switchError, enableError, reloginError].filter((e): e is RowError => e !== null);
   const sheetAccount = accountsNow.find((a) => a.number === sheet) ?? null;
   const renewingAccount = accountsNow.find((a) => a.number === renewing) ?? null;
@@ -678,6 +685,7 @@ function AppContent() {
         pending={pendingInteractiveLogin ? "signIn" : pendingAddAccount ? "addCurrent" : null}
         error={interactiveLoginError ?? addAccountError ?? autoSwitchError}
         loginPresent={loginPresent}
+        currentLogin={currentLogin}
       />
     );
   } else if (screen === "folders") {
@@ -809,6 +817,7 @@ function AppContent() {
           step={addStep}
           renewing={renewingAccount ? displayName(renewingAccount) : null}
           loginPresent={loginPresent}
+          currentLogin={currentLogin}
           pending={pendingAddAccount ? "current" : pendingAddToken ? "token" : null}
           error={renewing !== null ? (reloginError?.message ?? null) : addStep === "key" ? addTokenError : (interactiveLoginError ?? addAccountError)}
           onStep={setAddStep}

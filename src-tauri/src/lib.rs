@@ -367,6 +367,7 @@ pub fn run() {
             commands::snooze_auto_switch,
             commands::resume_auto_switch,
             commands::folders,
+            commands::current_login,
             commands::data_locations,
             commands::claude_binary_status,
             commands::account_dialog_status,

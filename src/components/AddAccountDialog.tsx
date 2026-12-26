@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 
+import { maskEmail, type CurrentLogin } from "@/types";
 import Icon, { type IconName } from "./Icon";
 import Dialog from "./ui/Dialog";
 import WaterLoader from "./WaterLoader";
@@ -13,6 +14,7 @@ interface AddAccountDialogProps {
   renewing: string | null;
   /** `undefined` means nobody could tell, which reads as "maybe". */
   loginPresent: boolean | undefined;
+  currentLogin?: CurrentLogin | null;
   pending: "current" | "token" | null;
   error: string | null;
   onStep: (step: AddStep) => void;
@@ -25,7 +27,7 @@ interface AddAccountDialogProps {
 
 /** Add an account, or sign in to one again. */
 export default function AddAccountDialog(props: AddAccountDialogProps) {
-  const { step, renewing, loginPresent, pending, error, onClose } = props;
+  const { step, renewing, loginPresent, currentLogin, pending, error, onClose } = props;
   const title = renewing ? `Sign in to ${renewing}` : "Add an account";
 
   const option = (icon: IconName, name: string, text: string, run: () => void) => (
@@ -41,7 +43,9 @@ export default function AddAccountDialog(props: AddAccountDialogProps) {
   const current = option(
     "pc",
     pending === "current" ? "Adding…" : "Use the sign-in already on this computer",
-    loginPresent === true ? "Found in Claude Code. No new sign-in needed." : loginPresent === false ? "Claude Code isn't signed in here right now." : "Adds the account Claude Code uses now.",
+    currentLogin
+      ? `Signed in as ${maskEmail(currentLogin.email)}. ${currentLogin.accountNumber === null ? "No new sign-in needed." : "Already in your list, this updates it."}`
+      : loginPresent === true ? "Found in Claude Code. No new sign-in needed." : loginPresent === false ? "Claude Code isn't signed in here right now." : "Adds the account Claude Code uses now.",
     props.onAddCurrent,
   );
 

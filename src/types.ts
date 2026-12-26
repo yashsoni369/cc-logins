@@ -377,6 +377,13 @@ export function quotaState(pct: number | null | undefined): QuotaState {
   return "ok";
 }
 
+/** Who Claude Code is signed in as now. Mirrors `switcher::CurrentLogin`. */
+export interface CurrentLogin {
+  email: string;
+  /** Its number in the list, or null when it isn't added yet. */
+  accountNumber: number | null;
+}
+
 /** Mask an email for display. People screenshot this app. */
 export function maskEmail(email: string): string {
   const at = email.indexOf("@");

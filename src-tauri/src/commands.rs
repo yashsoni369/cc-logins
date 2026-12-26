@@ -446,11 +446,10 @@ pub async fn switch_account_for(
 /// Register the currently active Claude Code login as a new managed slot.
 ///
 /// The user is expected to have logged in with Claude Code normally first —
-/// this call takes no credentials of its own and makes no network call, it
-/// only captures whatever is live right now. Refuses if nothing is live
-/// ([`IpcError::Credential`]) or if that login is already registered under a
-/// different slot, compared by credential identity rather than email so a
-/// rotated access token can't fool the check ([`IpcError::Internal`]).
+/// this call takes no credentials of its own, it only captures whatever is
+/// live right now. An account that is already here gets its saved login
+/// refreshed. Refuses if nothing is live, or if the login isn't the account
+/// Claude Code's settings name ([`IpcError::Credential`]).
 #[tauri::command]
 pub async fn add_current_account(
     state: tauri::State<'_, AppState>,
@@ -997,6 +996,12 @@ pub fn history_samples(
 #[tauri::command]
 pub fn history_available(state: tauri::State<'_, AppState>) -> bool {
     state.history.is_some()
+}
+
+/// Who Claude Code is signed in as now. Read-only.
+#[tauri::command]
+pub async fn current_login() -> IpcResult<Option<switcher::CurrentLogin>> {
+    off_runtime(switcher::current_login).await
 }
 
 // ─── folders ─────────────────────────────────────────────────────────────────

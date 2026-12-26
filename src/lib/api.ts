@@ -21,6 +21,7 @@
 import type {
   AccountDialogStatus,
   ClaudeBinaryStatus,
+  CurrentLogin,
   DaemonStatus,
   DataLocations,
   DayStat,
@@ -208,6 +209,12 @@ export async function getSnapshot(): Promise<Sourced<Snapshot>> {
 export async function getFolders(): Promise<Sourced<FolderScan>> {
   if (!hasBackend()) return { data: mockFolders(), live: false };
   return { data: await call<FolderScan>("folders"), live: true };
+}
+
+/** Who Claude Code is signed in as now, or null when nobody is or it can't be told. */
+export async function getCurrentLogin(): Promise<CurrentLogin | null> {
+  if (!hasBackend()) return null;
+  return call<CurrentLogin | null>("current_login");
 }
 
 /** Outcome of a user-pressed Refresh. Mirrors `commands::RefreshResult`. */
