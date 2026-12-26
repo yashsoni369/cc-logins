@@ -32,6 +32,11 @@ A Folders page, and each folder can have its own account.
   account's name after. Adding an account that is already in your list now saves its newest sign-in
   instead of stopping with an error.
 
+### Changed
+
+- **A new logo.** Two C's in the app's blue: the shape around the widget is one, the white arc inside is
+  the other. The app icon, the installers and the GitHub picture all use it.
+
 ### Fixed
 
 - Adding that sign-in could file it under another account's name when Claude Code's settings still named
