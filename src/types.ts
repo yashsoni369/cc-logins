@@ -197,6 +197,8 @@ export interface Folder {
   openChats: number;
   /** The account this folder always uses. Null follows the account in use. */
   linkedAccount: number | null;
+  /** A linked folder that was deleted, moved or renamed. */
+  gone: boolean;
   /** Git worktrees of this folder that were used; they count as this folder. */
   copies: number;
 }

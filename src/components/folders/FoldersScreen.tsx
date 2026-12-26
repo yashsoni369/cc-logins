@@ -58,7 +58,8 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
   const inUse = active ? displayName(active) : null;
   const linked = rows.filter((f) => f.linkedAccount !== null);
   const others = rows.filter((f) => f.linkedAccount === null);
-  const anyLinked = folders.some((f) => f.linkedAccount !== null);
+  const linkedCount = folders.filter((f) => f.linkedAccount !== null).length;
+  const count = (shown: number, all: number) => (wanted ? `${shown} of ${all}` : all);
 
   const link = (path: string, account: number | null) => {
     setPending(path);
@@ -122,14 +123,14 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
           <p>
             {folders.length === 0
               ? "Use Claude Code in any folder and it shows up here by itself."
-              : `Found automatically on this computer. ${anyLinked ? "The ones that aren't linked" : "They all"} use ${inUse ?? "the account that is signed in"}.`}
+              : `Found automatically on this computer. ${linkedCount > 0 ? "The ones that aren't linked" : "They all"} use ${inUse ?? "the account that is signed in"}.`}
           </p>
         </div>
       </div>
 
       <div className="fbar">
-        {folders.length > 0 && <h2>{linked.length > 0 ? "Linked" : "Not linked"}</h2>}
-        {folders.length > 0 && <span className="m">{linked.length > 0 ? linked.length : wanted ? `${rows.length} of ${folders.length}` : folders.length}</span>}
+        {rows.length > 0 && <h2>{linked.length > 0 ? "Linked" : "Not linked"}</h2>}
+        {rows.length > 0 && <span className="m">{linked.length > 0 ? count(linked.length, linkedCount) : count(others.length, folders.length - linkedCount)}</span>}
         <span className="sp" />
         <button type="button" className="btn q s" onClick={rescan} disabled={scanning} aria-label={scanning ? "Checking" : `Look for folders again. Last checked: ${read}`}>
           <Icon name="refresh" className={scanning ? "spin" : undefined} />
@@ -148,7 +149,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
       {linked.length > 0 && others.length > 0 && (
         <div className="fbar">
           <h2>Not linked</h2>
-          <span className="m">{others.length}</span>
+          <span className="m">{count(others.length, folders.length - linkedCount)}</span>
         </div>
       )}
       {others.length > 0 && table(others)}
@@ -178,6 +179,7 @@ function whyNot(account: Account): string {
 function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowProps) {
   const age = ageSeconds(folder.lastUsed ?? undefined, now);
   const linked = folder.linkedAccount;
+  const linkedTo = accounts.find((a) => a.number === linked);
   return (
     <tr>
       <td>
@@ -189,6 +191,7 @@ function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowP
             <b>{folder.name}</b>
             <span className="s m">
               {folder.place}
+              {folder.gone && ", not found: moved, renamed or deleted"}
               {folder.copies > 0 && `, and ${plural(folder.copies, "git copy", "git copies")}`}
             </span>
           </span>
@@ -199,6 +202,7 @@ function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowP
           <span className="pick">
             <select
               aria-label={`Account for ${folder.name}`}
+              title={linkedTo ? displayName(linkedTo) : undefined}
               value={linked ?? ""}
               disabled={locked}
               onChange={(e) => onLink(e.target.value ? Number(e.target.value) : null)}

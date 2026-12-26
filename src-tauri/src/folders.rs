@@ -37,6 +37,8 @@ pub struct Folder {
     pub open_chats: u32,
     /// The account this folder always uses.
     pub linked_account: Option<u32>,
+    /// A linked folder that was deleted, moved or renamed.
+    pub gone: bool,
     /// Git worktrees of this folder that were used; they count as this folder.
     pub copies: u32,
 }
@@ -130,13 +132,11 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
     for home in &places.linked_homes {
         traces.extend(open_traces(home));
     }
-    // A linked folder is listed even when nothing else mentions it.
-    let mut linked: HashMap<String, u32> = HashMap::new();
-    for link in &places.links {
-        linked.insert(key(&tidy(&link.folder)), link.account);
-        let path = link.folder.to_string_lossy().into_owned();
-        traces.push((path, Trace::default()));
-    }
+    let mut linked: HashMap<String, &crate::links::Link> = places
+        .links
+        .iter()
+        .map(|link| (key(&tidy(&link.folder)), link))
+        .collect();
 
     // Many chats share a folder: resolve each folder on disk once, in a fixed
     // order so a row keeps the same spelling from one scan to the next.
@@ -165,7 +165,7 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
         }
         // A deleted worktree inside a repository was still work on it.
         if !root.is_dir() {
-            missing += 1;
+            missing += u32::from(!linked.contains_key(&root_key));
             continue;
         }
         let row = found.entry(root_key).or_insert_with(|| Found {
@@ -198,10 +198,26 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             last_used: row.last_used,
             recent_chats: row.recent_chats,
             open_chats: row.open_chats,
-            linked_account: linked.get(&key(&row.path)).copied(),
+            linked_account: linked.remove(&key(&row.path)).map(|link| link.account),
+            gone: false,
             copies: row.copies.len() as u32,
         })
         .collect();
+    // A linked folder is always listed, or a deleted one could not be unlinked.
+    folders.extend(linked.into_values().map(|link| {
+        let name = link.folder.file_name().unwrap_or_default();
+        Folder {
+            path: link.folder.to_string_lossy().into_owned(),
+            name: name.to_string_lossy().into_owned(),
+            place: shown(&link.folder, &places.home),
+            last_used: None,
+            recent_chats: 0,
+            open_chats: 0,
+            linked_account: Some(link.account),
+            gone: !link.folder.is_dir(),
+            copies: 0,
+        }
+    }));
     folders.sort_by(|a, b| {
         (b.open_chats > 0)
             .cmp(&(a.open_chats > 0))

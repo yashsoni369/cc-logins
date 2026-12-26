@@ -96,6 +96,11 @@ pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
         if !folder.is_dir() {
             return Err(SwitchError::InvalidInput("that folder is gone".into()));
         }
+        if !matches!(shell().as_str(), "zsh" | "bash") {
+            return Err(SwitchError::InvalidInput(
+                "linking folders needs zsh or bash as your shell for now".into(),
+            ));
+        }
         let account = switcher::read_accounts()?
             .into_iter()
             .find(|account| account.number == number)
@@ -160,7 +165,9 @@ fn move_in(num: &str, email: &str) -> Result<(), SwitchError> {
         .get("oauthAccount")
         .cloned()
         .ok_or_else(|| SwitchError::InvalidBackupConfig(num.to_string()))?;
-    let text = std::fs::read_to_string(paths::global_config_path())?;
+    // Linked before: keep what was set up there, such as its MCP servers.
+    let text = std::fs::read_to_string(home.join(".claude.json"))
+        .or_else(|_| std::fs::read_to_string(paths::global_config_path()))?;
     let mut config: Map<String, Value> = serde_json::from_str(&text)?;
     config.insert("oauthAccount".into(), named);
     config.insert("hasCompletedOnboarding".into(), Value::Bool(true));
@@ -199,10 +206,10 @@ fn move_out_unused(links: &[Link]) {
     }
 }
 
-/// Home to vault: saved and read back before the home stops counting.
+/// Home to vault: saved and read back before the home stops counting. The rest
+/// of the home stays: it can hold rewind history, plugins and MCP servers.
 fn move_out(num: &str, email: &str, home: &Path) -> Result<(), SwitchError> {
     let mut store = CredentialStore::new(GuiStoreHost);
-    // Nothing there means the user signed out in that folder.
     if let Some(login) = credentials::read_home_login(home)? {
         let text = std::fs::read_to_string(home.join(".claude.json"))?;
         let config: Value = serde_json::from_str(&text)?;
@@ -221,13 +228,12 @@ fn move_out(num: &str, email: &str, home: &Path) -> Result<(), SwitchError> {
                 "its sign-in could not be saved back".into(),
             ));
         }
+    } else {
+        // Signed out in that folder: an older copy must not come back.
+        store.delete_vault_credentials(num, email);
     }
     std::fs::remove_file(home.join(MARKER))?;
     credentials::delete_home_login(home);
-    // Only links to the shared chats, never the chats themselves.
-    if home.join("projects").is_symlink() {
-        std::fs::remove_dir_all(home)?;
-    }
     Ok(())
 }
 
@@ -281,9 +287,7 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
     std::fs::create_dir_all(homes_dir())?;
     let accounts = switcher::read_accounts()?;
     let mut rows: Vec<String> = Vec::new();
-    let mut sorted: Vec<&Link> = links.iter().collect();
-    sorted.sort_by_key(|link| std::cmp::Reverse(link.folder.as_os_str().len()));
-    for link in sorted {
+    for link in links {
         let Some(account) = accounts.iter().find(|a| a.number == link.account) else {
             continue;
         };
@@ -303,6 +307,8 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
         }
         rows.push(row.join("\t") + "\n");
     }
+    // The shell takes the first match, so the nearest folder comes first.
+    rows.sort_by_key(|row| std::cmp::Reverse(row.find('\t')));
     if !links.is_empty() {
         let script = include_str!("claude_launcher.sh")
             .replace("@LIST@", &shell_quote(&homes_dir().join("links.tsv")));
@@ -322,40 +328,83 @@ fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
-/// Add or remove one line at the end of the shell's start file. Nothing else
-/// in it changes, and a symlinked file stays a symlink.
+/// The user's shell, by name.
+fn shell() -> String {
+    let set = std::env::var("SHELL").unwrap_or_default();
+    match set.rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ if cfg!(target_os = "macos") => "zsh".to_string(),
+        _ => "bash".to_string(),
+    }
+}
+
+/// The files a new terminal reads, and which of them to create if missing.
+fn start_files() -> Vec<(PathBuf, bool)> {
+    let home = paths::home_dir();
+    let shell = shell();
+    let moved = std::env::var_os("ZDOTDIR").filter(|dir| !dir.is_empty());
+    let zsh = moved.map_or_else(|| home.clone(), PathBuf::from);
+    let mut files = vec![
+        (zsh.join(".zshrc"), shell == "zsh"),
+        (
+            home.join(".bashrc"),
+            shell == "bash" && !cfg!(target_os = "macos"),
+        ),
+    ];
+    if cfg!(target_os = "macos") {
+        // Mac terminals start bash as a login shell, which reads only the first
+        // of these. Making a new first one would hide the others.
+        let login = [".bash_profile", ".bash_login", ".profile"].map(|name| home.join(name));
+        let first = login.iter().find(|path| path.exists());
+        if shell == "bash" || first.is_some_and(|path| !path.ends_with(".profile")) {
+            files.push((first.unwrap_or(&login[0]).clone(), shell == "bash"));
+        }
+    }
+    files
+}
+
+/// Add or remove one line at the end of the shell's start files. Nothing else
+/// in them changes, and a symlinked file stays a symlink.
 fn set_shell_line(on: bool) -> std::io::Result<()> {
     let script = shell_quote(&homes_dir().join("claude.sh"));
     let line = format!("[ ! -r {script} ] || . {script} {RC_NOTE}\n");
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    for (name, file) in [("zsh", ".zshrc"), ("bash", ".bashrc")] {
-        // zsh reads its start file from here when this is set.
-        let moved = std::env::var_os("ZDOTDIR").filter(|dir| name == "zsh" && !dir.is_empty());
-        let path = moved.map_or_else(paths::home_dir, PathBuf::from).join(file);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !on || !shell.ends_with(name) {
-                    continue;
-                }
-                String::new()
-            }
-            Err(error) => return Err(error),
+    for (path, create) in start_files() {
+        let (path, text) = if std::fs::symlink_metadata(&path).is_ok() {
+            let path = std::fs::canonicalize(&path)?;
+            let text = std::fs::read_to_string(&path)?;
+            (path, text)
+        } else if on && create {
+            (path, String::new())
+        } else {
+            continue;
         };
+        if on && text.contains(line.as_str()) {
+            continue;
+        }
         let ours = |row: &&str| row.contains(RC_NOTE) && row.contains(script.as_str());
         let mut wanted: String = text.split_inclusive('\n').filter(|r| !ours(r)).collect();
         if on {
-            if text.contains(line.as_str()) {
-                continue;
-            }
             if !wanted.is_empty() && !wanted.ends_with('\n') {
                 wanted.push('\n');
             }
             wanted.push_str(&line);
         }
         if wanted != text {
-            std::fs::write(&path, wanted)?;
+            // Replaced in one step, so a full disk can't leave it empty.
+            crate::durable_fs::stage_sibling(&path, wanted.as_bytes(), Some(mode_of(&path)))?
+                .commit()?;
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).map_or(0o644, |found| found.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(_path: &Path) -> u32 {
+    0o644
 }

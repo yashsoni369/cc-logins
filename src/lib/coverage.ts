@@ -16,7 +16,7 @@ export type Strategy = Settings["strategy"];
  * account in use, only an `ok` reading, and only with known, positive headroom.
  */
 export function isAutomaticTarget(account: Account): boolean {
-  if (account.active || account.usageStatus !== "ok") return false;
+  if (account.active || account.linked || account.usageStatus !== "ok") return false;
   const h = headroom(account.usage);
   return h !== null && h > 0;
 }

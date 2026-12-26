@@ -2126,6 +2126,8 @@ fn switch_to_validated_with_timeout(
         .map(str::to_string)
         .ok_or_else(|| SwitchError::UnknownAccount(num.clone()))?;
 
+    // It may have been linked while the login was being checked.
+    refuse_linked(&num, &email)?;
     let mut store = CredentialStore::new(GuiStoreHost);
 
     // Validate every target artifact, including the exact credential
