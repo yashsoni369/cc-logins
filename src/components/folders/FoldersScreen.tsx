@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useNow } from "@/lib/time";
 import { useFolders } from "@/lib/useFolders";
 import { ago, ageSeconds } from "@/lib/words";
-import type { Folder } from "@/types";
+import { displayName, isApiAccount, type Account, type Folder } from "@/types";
 import Icon from "../Icon";
 import { LoadingPane } from "../Loading";
 
@@ -12,18 +12,23 @@ type Sort = "used" | "name";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 interface FoldersScreenProps {
-  /** Name of the account in use, which every folder follows. */
-  inUse: string | null;
+  accounts: Account[];
+  /** Another change is under way: they all share one lock. */
+  locked: boolean;
+  /** Link a folder to an account, or (`null`) unlink it. Rejects with a readable Error. */
+  onLink: (path: string, account: number | null) => Promise<void>;
   /** WSL keeps its own chats, which are not read here. */
   hasWsl: boolean;
 }
 
 /** Every folder Claude Code is used in on this computer, found without asking. */
-export default function FoldersScreen({ inUse, hasWsl }: FoldersScreenProps) {
+export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: FoldersScreenProps) {
   const now = useNow();
   const { scan, at, scanning, failed, rescan } = useFolders();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("used");
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<{ path: string; message: string } | null>(null);
 
   if (!scan) {
     if (!failed) return <LoadingPane label="Looking for your folders" />;
@@ -49,6 +54,21 @@ export default function FoldersScreen({ inUse, hasWsl }: FoldersScreenProps) {
   // The scan already comes with open folders first, then the latest used.
   if (sort === "name") rows.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 
+  const active = accounts.find((a) => a.active);
+  const inUse = active ? displayName(active) : null;
+  const linked = rows.filter((f) => f.linkedAccount !== null);
+  const others = rows.filter((f) => f.linkedAccount === null);
+  const anyLinked = folders.some((f) => f.linkedAccount !== null);
+
+  const link = (path: string, account: number | null) => {
+    setPending(path);
+    setError(null);
+    onLink(path, account)
+      .then(rescan)
+      .catch((err: unknown) => setError({ path, message: err instanceof Error ? err.message : "Couldn't change that folder." }))
+      .finally(() => setPending(null));
+  };
+
   const age = at === null ? null : Math.max(0, (now - at) / 1000);
   const read = failed ? "Couldn't check" : age === null ? "Check now" : ago(age);
   const notes = [
@@ -65,6 +85,35 @@ export default function FoldersScreen({ inUse, hasWsl }: FoldersScreenProps) {
     </th>
   );
 
+  const table = (list: Folder[]) => (
+    <table className="ft">
+      <thead>
+        <tr>
+          {header("name", "Folder")}
+          <th scope="col">Account</th>
+          <th scope="col">Open now</th>
+          <th scope="col">7 days</th>
+          {header("used", "Last used")}
+        </tr>
+      </thead>
+      <tbody>
+        {list.map((folder) => (
+          <Row
+            key={folder.path}
+            folder={folder}
+            now={now}
+            accounts={accounts}
+            inUse={inUse}
+            locked={locked || pending !== null}
+            busy={pending === folder.path}
+            error={error?.path === folder.path ? error.message : null}
+            onLink={(account) => link(folder.path, account)}
+          />
+        ))}
+      </tbody>
+    </table>
+  );
+
   return (
     <>
       <div className="top">
@@ -73,14 +122,14 @@ export default function FoldersScreen({ inUse, hasWsl }: FoldersScreenProps) {
           <p>
             {folders.length === 0
               ? "Use Claude Code in any folder and it shows up here by itself."
-              : `Found automatically on this computer. They all use ${inUse ?? "the account that is signed in"}.`}
+              : `Found automatically on this computer. ${anyLinked ? "The ones that aren't linked" : "They all"} use ${inUse ?? "the account that is signed in"}.`}
           </p>
         </div>
       </div>
 
       <div className="fbar">
-        {folders.length > 0 && <h2>Not linked</h2>}
-        {folders.length > 0 && <span className="m">{wanted ? `${rows.length} of ${folders.length}` : folders.length}</span>}
+        {folders.length > 0 && <h2>{linked.length > 0 ? "Linked" : "Not linked"}</h2>}
+        {folders.length > 0 && <span className="m">{linked.length > 0 ? linked.length : wanted ? `${rows.length} of ${folders.length}` : folders.length}</span>}
         <span className="sp" />
         <button type="button" className="btn q s" onClick={rescan} disabled={scanning} aria-label={scanning ? "Checking" : `Look for folders again. Last checked: ${read}`}>
           <Icon name="refresh" className={scanning ? "spin" : undefined} />
@@ -94,31 +143,41 @@ export default function FoldersScreen({ inUse, hasWsl }: FoldersScreenProps) {
         )}
       </div>
 
-      {rows.length > 0 && (
-        <table className="ft">
-          <thead>
-            <tr>
-              {header("name", "Folder")}
-              <th scope="col">Open now</th>
-              <th scope="col">Chats, last 7 days</th>
-              {header("used", "Last used")}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((folder) => (
-              <Row key={folder.path} folder={folder} now={now} />
-            ))}
-          </tbody>
-        </table>
+      {linked.length > 0 && table(linked)}
+      {linked.length > 0 && <p className="s m fnote">Open a new terminal and start Claude in the folder. Chats that are already open keep the account they started with.</p>}
+      {linked.length > 0 && others.length > 0 && (
+        <div className="fbar">
+          <h2>Not linked</h2>
+          <span className="m">{others.length}</span>
+        </div>
       )}
+      {others.length > 0 && table(others)}
       {folders.length > 0 && rows.length === 0 && <p className="fnone">No folder matches &ldquo;{query.trim()}&rdquo;.</p>}
       {notes.length > 0 && <p className="s m fnote">{notes.join(" ")}</p>}
     </>
   );
 }
 
-function Row({ folder, now }: { folder: Folder; now: number }) {
+interface RowProps {
+  folder: Folder;
+  now: number;
+  accounts: Account[];
+  inUse: string | null;
+  locked: boolean;
+  busy: boolean;
+  error: string | null;
+  onLink: (account: number | null) => void;
+}
+
+/** Why an account can't be picked for a folder, or nothing. */
+function whyNot(account: Account): string {
+  if (isApiAccount(account)) return " (API key)";
+  return account.active ? " (in use now)" : "";
+}
+
+function Row({ folder, now, accounts, inUse, locked, busy, error, onLink }: RowProps) {
   const age = ageSeconds(folder.lastUsed ?? undefined, now);
+  const linked = folder.linkedAccount;
   return (
     <tr>
       <td>
@@ -134,6 +193,32 @@ function Row({ folder, now }: { folder: Folder; now: number }) {
             </span>
           </span>
         </span>
+      </td>
+      <td>
+        <span className="flink">
+          <span className="pick">
+            <select
+              aria-label={`Account for ${folder.name}`}
+              value={linked ?? ""}
+              disabled={locked}
+              onChange={(e) => onLink(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">{inUse ? `In use: ${inUse}` : "The account in use"}</option>
+              {accounts.map((a) => (
+                <option key={a.number} value={a.number} disabled={whyNot(a) !== ""}>
+                  {displayName(a) + whyNot(a)}
+                </option>
+              ))}
+            </select>
+            <Icon name="down" />
+          </span>
+          {linked !== null && (
+            <button type="button" className="btn q s" disabled={locked} onClick={() => onLink(null)} aria-label={`Unlink ${folder.name}`}>
+              {busy ? "Wait" : "Unlink"}
+            </button>
+          )}
+        </span>
+        {error && <p className="err" role="alert">{error}</p>}
       </td>
       <td>{folder.openChats > 0 ? <span className="pill">{plural(folder.openChats, "chat", "chats")}</span> : <span className="m">–</span>}</td>
       <td className={folder.recentChats ? undefined : "m"}>{folder.recentChats}</td>

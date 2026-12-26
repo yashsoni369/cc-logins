@@ -131,7 +131,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
             type="button"
             className={`nbtn${isNext && !(face.left !== null && face.left <= 0) ? " p" : ""}`}
             aria-label={`Switch to ${name}`}
-            disabled={blocked || actions.pending !== null}
+            disabled={blocked || account.linked || actions.pending !== null}
             onClick={() => actions.switchTo(account.number)}
           >
             {busy ? "Wait" : "Switch"}

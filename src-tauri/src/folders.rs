@@ -35,6 +35,8 @@ pub struct Folder {
     /// Chats written to in the last 7 days.
     pub recent_chats: u32,
     pub open_chats: u32,
+    /// The account this folder always uses.
+    pub linked_account: Option<u32>,
     /// Git worktrees of this folder that were used; they count as this folder.
     pub copies: u32,
 }
@@ -53,6 +55,9 @@ struct Places {
     global_config: PathBuf,
     home: PathBuf,
     temp: Vec<PathBuf>,
+    links: Vec<crate::links::Link>,
+    /// The Claude folders of linked accounts, whose chats are open there.
+    linked_homes: Vec<PathBuf>,
 }
 
 impl Places {
@@ -78,6 +83,11 @@ impl Places {
             global_config: crate::paths::global_config_path(),
             home,
             temp,
+            links: crate::links::read_links().unwrap_or_else(|error| {
+                log::warn!("could not read linked folders: {error}");
+                Vec::new()
+            }),
+            linked_homes: crate::links::homes(),
         }
     }
 }
@@ -117,6 +127,16 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
     let mut traces = chat_traces(&places.config_home, seen);
     traces.extend(known_traces(&places.global_config));
     traces.extend(open_traces(&places.config_home));
+    for home in &places.linked_homes {
+        traces.extend(open_traces(home));
+    }
+    // A linked folder is listed even when nothing else mentions it.
+    let mut linked: HashMap<String, u32> = HashMap::new();
+    for link in &places.links {
+        linked.insert(key(&tidy(&link.folder)), link.account);
+        let path = link.folder.to_string_lossy().into_owned();
+        traces.push((path, Trace::default()));
+    }
 
     // Many chats share a folder: resolve each folder on disk once, in a fixed
     // order so a row keeps the same spelling from one scan to the next.
@@ -178,6 +198,7 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             last_used: row.last_used,
             recent_chats: row.recent_chats,
             open_chats: row.open_chats,
+            linked_account: linked.get(&key(&row.path)).copied(),
             copies: row.copies.len() as u32,
         })
         .collect();
@@ -306,6 +327,13 @@ fn open_traces(config_home: &Path) -> Vec<(String, Trace)> {
             })
         })
         .collect()
+}
+
+/// Whether the chat a session file belongs to is open; `None` if it can't be read.
+pub(crate) fn session_is_open(file: &Path) -> Option<bool> {
+    let session = read_json(file)?;
+    let pid = u32::try_from(session.get("pid")?.as_u64()?).ok()?;
+    Some(is_running(pid, millis(session.get("startedAt"))?))
 }
 
 /// Whether the process that wrote a session file still runs. One born after the

@@ -29,7 +29,7 @@ export function isAutomaticTarget(account: Account): boolean {
  */
 function payAsYouGoFallback(accounts: Account[]): Account | null {
   const usable = (a: Account) =>
-    a.active || (a.usageStatus !== "disabled" && a.usageStatus !== "reloginrequired");
+    a.active || (!a.linked && a.usageStatus !== "disabled" && a.usageStatus !== "reloginrequired");
   const subscriptions = accounts.filter((a) => !isApiAccount(a) && usable(a));
   if (subscriptions.length === 0) return null;
   const allSpent = subscriptions.every((a) => {

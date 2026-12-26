@@ -27,6 +27,7 @@ import {
   reorderAccounts,
   setAccountAlias,
   setAccountColour,
+  linkFolder,
   setAccountEnabled,
   switchAccount,
   wakeEnvironment,
@@ -479,6 +480,11 @@ function AppContent() {
     }
   }, []);
 
+  const handleLink = useCallback(
+    (path: string, accountNumber: number | null) => runEdit(() => linkFolder(path, accountNumber), "Couldn't change that folder."),
+    [runEdit],
+  );
+
   const handleRename = useCallback(
     (accountNumber: number, alias: string | null) => runEdit(() => setAccountAlias(accountNumber, alias), "Couldn't rename this account."),
     [runEdit],
@@ -689,7 +695,7 @@ function AppContent() {
       />
     );
   } else if (screen === "folders") {
-    content = <FoldersScreen inUse={active ? displayName(active) : null} hasWsl={environments.some((e) => e.kind === "wsl")} />;
+    content = <FoldersScreen accounts={accountsNow} locked={mutationInFlight} onLink={handleLink} hasWsl={environments.some((e) => e.kind === "wsl")} />;
   } else if (screen === "history" && displaySnapshot) {
     content = (
       <UsageScreen

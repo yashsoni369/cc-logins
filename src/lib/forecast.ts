@@ -150,7 +150,7 @@ interface Sim {
 }
 
 function toSim(account: Account, pace: Pace, countFable: boolean, now: number): Sim {
-  const usable = !isPaused(account) && (account.usageStatus === "ok" || account.usageStatus === "stale");
+  const usable = !isPaused(account) && !account.linked && (account.usageStatus === "ok" || account.usageStatus === "stale");
   const resetMs = (iso: string | undefined) => {
     const ms = iso ? Date.parse(iso) : Number.NaN;
     return Number.isFinite(ms) ? ms : null;

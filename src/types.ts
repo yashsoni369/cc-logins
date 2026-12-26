@@ -124,6 +124,8 @@ export interface Account {
   isOrganization?: boolean;
   /** True for the one account whose credentials are currently live. */
   active: boolean;
+  /** Its sign-in is kept for the folders linked to it, so switching skips it. */
+  linked?: boolean;
   usageStatus: UsageStatus;
   usage?: Usage;
   /** ISO instant the usage was measured. */
@@ -193,6 +195,8 @@ export interface Folder {
   /** Chats written to in the last 7 days. */
   recentChats: number;
   openChats: number;
+  /** The account this folder always uses. Null follows the account in use. */
+  linkedAccount: number | null;
   /** Git worktrees of this folder that were used; they count as this folder. */
   copies: number;
 }

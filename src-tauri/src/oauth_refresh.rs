@@ -145,6 +145,11 @@ pub trait GenerationStore: Send + Sync {
         Err("this store keeps no replacement logins".to_string())
     }
 
+    /// A linked account's login is renewed by Claude alone; here it is only read.
+    fn only_claude_renews(&self, _identity: &AccountIdentity) -> bool {
+        false
+    }
+
     /// Whether Claude Code is using this same login right now. `None` when the
     /// live login can't be read for certain.
     fn live_login_holds(&self, _credentials: &str) -> Option<bool> {
@@ -360,7 +365,8 @@ impl RefreshCoordinator {
         match oauth::fetch_usage_for(self.network.as_ref(), &first.credentials).await {
             Ok(data) => normalize_usage(data),
             Err(UsageFetchError::Http { status: 401, .. })
-                if !oauth::is_setup_token(&first.credentials) =>
+                if !oauth::is_setup_token(&first.credentials)
+                    && !self.store.only_claude_renews(identity) =>
             {
                 let refreshed = self.freshen(identity, Some(token)).await?;
                 let token = access_token(&refreshed.credentials)?;

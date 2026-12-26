@@ -19,6 +19,7 @@ pub mod entry_points;
 pub mod folders;
 pub mod hex;
 pub mod history;
+pub mod links;
 pub mod linux;
 pub mod locking;
 pub mod login;
@@ -367,6 +368,7 @@ pub fn run() {
             commands::snooze_auto_switch,
             commands::resume_auto_switch,
             commands::folders,
+            commands::link_folder,
             commands::current_login,
             commands::data_locations,
             commands::claude_binary_status,

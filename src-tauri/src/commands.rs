@@ -1006,10 +1006,31 @@ pub async fn current_login() -> IpcResult<Option<switcher::CurrentLogin>> {
 
 // ─── folders ─────────────────────────────────────────────────────────────────
 
-/// Folders Claude Code is used in on this computer. Read-only.
+/// Folders Claude Code is used in on this computer. Also brings back logins
+/// whose folders are unlinked, once their chats have closed.
 #[tauri::command]
 pub async fn folders() -> IpcResult<crate::folders::FolderScan> {
-    off_runtime(crate::folders::scan).await
+    off_runtime(|| {
+        crate::links::tidy();
+        crate::folders::scan()
+    })
+    .await
+}
+
+/// Make a folder always use one account, or (`None`) the one in use again.
+#[tauri::command]
+pub async fn link_folder(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+    path: String,
+    account_number: Option<u32>,
+) -> IpcResult<Snapshot> {
+    refuse_if_recovery_required()?;
+    off_runtime(move || crate::links::set_link(std::path::Path::new(&path), account_number))
+        .await??;
+    let snap = snapshot_uncached(&state).await?;
+    crate::poller::publish_snapshot(&app, &snap);
+    Ok(snap)
 }
 
 // ─── about ───────────────────────────────────────────────────────────────────

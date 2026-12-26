@@ -228,9 +228,12 @@ option { background: var(--panel); color: var(--ink); }
 .find .i { position: absolute; left: 11px; color: var(--mute); }
 .find input[type="text"] { padding-left: 36px; }
 .ft { table-layout: fixed; }
-.ft th:nth-child(2) { width: 110px; }
-.ft th:nth-child(3) { width: 150px; }
-.ft th:nth-child(4) { width: 130px; }
+.ft th:nth-child(2) { width: 250px; }
+.ft th:nth-child(3) { width: 90px; }
+.ft th:nth-child(4) { width: 70px; }
+.ft th:nth-child(5) { width: 110px; }
+.flink { display: flex; align-items: center; gap: 4px; }
+.flink .pick { margin-left: 0; }
 .ft th button { color: inherit; font: inherit; display: inline-flex; align-items: center; gap: 3px; }
 .ft th button:hover, .ft th[aria-sort] { color: var(--ink); }
 .ft th .i { width: 14px; height: 14px; }

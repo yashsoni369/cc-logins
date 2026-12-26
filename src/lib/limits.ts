@@ -168,6 +168,6 @@ export function signInOf(account: Account, now: number): SignIn {
 
 /** Can be moved to by hand right now. */
 export function canSwitchTo(account: Account, countFable: boolean): boolean {
-  if (account.active || account.usageStatus === "reloginrequired" || account.usageStatus === "expired") return false;
+  if (account.active || account.linked || account.usageStatus === "reloginrequired" || account.usageStatus === "expired") return false;
   return !isEmpty(readingOf(account, countFable));
 }

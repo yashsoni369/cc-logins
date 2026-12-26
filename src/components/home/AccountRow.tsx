@@ -14,6 +14,7 @@ function statusLine(account: Account, signIn: SignIn): string | null {
   if (signIn.kind === "ended") return "Its sign-in ended";
   if (signIn.kind === "mismatch") return "Signed in as someone else";
   if (signIn.kind === "ending") return `Sign-in ${endsIn(signIn.days)}`;
+  if (account.linked) return "Kept for its linked folders";
   return isPaused(account) ? "Auto-switch skips this one" : null;
 }
 
@@ -56,6 +57,7 @@ function Tag({ account, reading, signIn, next }: { account: Account; reading: Re
   if (signIn.kind === "ended") return <span className="pill r">Signed out</span>;
   if (signIn.kind === "mismatch") return <span className="pill r">Wrong sign-in</span>;
   if (signIn.kind === "ending") return <span className="pill w">Renew</span>;
+  if (account.linked) return <span className="pill">Linked</span>;
   if (isPaused(account)) return <span className="pill">Paused</span>;
   const left = leftPct(reading);
   if (left !== null && left <= 0) return <span className="pill w">Empty</span>;

@@ -146,6 +146,7 @@ export function mockFolders(now = Date.now()): FolderScan {
       lastUsed: hoursAgo === null ? null : new Date(now - hoursAgo * 3_600_000).toISOString(),
       recentChats,
       openChats,
+      linkedAccount: path === "work/api-server" ? 2 : null,
       copies,
     })),
     missing: 2,

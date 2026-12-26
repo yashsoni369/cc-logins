@@ -181,6 +181,12 @@ pub trait StoreHost {
     /// not defaulted, so a new host cannot silently land in someone else's
     /// namespace.
     fn keychain_service(&self) -> &str;
+
+    /// The Claude folder an account's login lives in instead, when it is
+    /// linked to a folder (see [`crate::links`]).
+    fn login_home(&self, _account_num: &str, _email: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Which backend the most recent active-credential write landed on. Mirrors
@@ -427,6 +433,55 @@ fn set_managed_key(cfg: &mut Map<String, Value>, api_key: &str, in_keychain: boo
             Value::String(api_key.to_string()),
         );
     }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn home_keychain_service(home: &Path) -> String {
+    crate::switcher::profile_keychain_service(&home.to_string_lossy())
+}
+
+/// The login Claude Code uses with `CLAUDE_CONFIG_DIR` set to `home`. An error
+/// means it could not be read, `None` that there is none.
+pub(crate) fn read_home_login(home: &Path) -> Result<Option<String>, CredentialError> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let found = read_claude_keychain_item(&home_keychain_service(home))
+            .map_err(CredentialError::Snapshot)?;
+        if let Some(login) = found.filter(|login| !login.trim().is_empty()) {
+            return Ok(Some(login));
+        }
+    }
+    match std::fs::read_to_string(home.join(".credentials.json")) {
+        Ok(login) => Ok(Some(login).filter(|login| !login.trim().is_empty())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn write_home_login(home: &Path, login: &str) -> Result<(), CredentialError> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let account = macos_keychain::keychain_account_name();
+        macos_keychain::set_password(&home_keychain_service(home), &account, login)
+            .map_err(|error| CredentialError::Write(error.to_string()))
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        atomic_write(&home.join(".credentials.json"), login.as_bytes())?;
+        Ok(())
+    }
+}
+
+pub(crate) fn delete_home_login(home: &Path) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let account = macos_keychain::keychain_account_name();
+        if let Err(error) = macos_keychain::delete_password(&home_keychain_service(home), &account)
+        {
+            log::warn!("could not remove a linked account's Keychain entry: {error}");
+        }
+    }
+    let _ = std::fs::remove_file(home.join(".credentials.json"));
 }
 
 /// The value Claude Code stores in `customApiKeyResponses.approved`.
@@ -1928,6 +1983,24 @@ impl<H: StoreHost> CredentialStore<H> {
 
     /// The backup (`""` when none was found) and whether any read failed.
     fn read_account_credentials_inner(&mut self, account_num: &str, email: &str) -> (String, bool) {
+        if let Some(home) = self.host.login_home(account_num, email) {
+            return match read_home_login(&home) {
+                Ok(login) => (login.unwrap_or_default(), false),
+                Err(error) => {
+                    log::warn!("Failed to read a linked account's login: {error}");
+                    (String::new(), true)
+                }
+            };
+        }
+        self.read_vault_inner(account_num, email)
+    }
+
+    /// The vault's own copy, whether or not the account is linked.
+    pub(crate) fn read_vault_credentials(&mut self, account_num: &str, email: &str) -> String {
+        self.read_vault_inner(account_num, email).0
+    }
+
+    fn read_vault_inner(&mut self, account_num: &str, email: &str) -> (String, bool) {
         let mut failed = false;
         let enc_file = self.backup_enc_path(account_num, email);
         let enc_present = match enc_file.try_exists() {
@@ -1987,6 +2060,18 @@ impl<H: StoreHost> CredentialStore<H> {
         email: &str,
         credentials: &str,
     ) -> Result<(), CredentialError> {
+        if let Some(home) = self.host.login_home(account_num, email) {
+            return write_home_login(&home, credentials);
+        }
+        self.write_vault_credentials(account_num, email, credentials)
+    }
+
+    pub(crate) fn write_vault_credentials(
+        &mut self,
+        account_num: &str,
+        email: &str,
+        credentials: &str,
+    ) -> Result<(), CredentialError> {
         self.retain_previous_backup(account_num, email, credentials);
 
         if self.use_keychain() {
@@ -2027,6 +2112,10 @@ impl<H: StoreHost> CredentialStore<H> {
     /// Delete account credentials from backup (both backends on macOS,
     /// best-effort). Includes the legacy `account-None-{email}` alias.
     fn delete_account_credentials(&mut self, account_num: &str, email: &str) {
+        self.delete_vault_credentials(account_num, email);
+    }
+
+    pub(crate) fn delete_vault_credentials(&mut self, account_num: &str, email: &str) {
         let mut nums = vec![account_num.to_string()];
         if account_num != "None" {
             nums.push("None".to_string());

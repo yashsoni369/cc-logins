@@ -211,6 +211,12 @@ export async function getFolders(): Promise<Sourced<FolderScan>> {
   return { data: await call<FolderScan>("folders"), live: true };
 }
 
+/** Make a folder always use one account, or (`null`) the account in use again. */
+export async function linkFolder(path: string, accountNumber: number | null): Promise<Snapshot> {
+  if (!hasBackend()) throw new IpcError("internal", "Not running in the desktop app, so folders cannot be linked.");
+  return call<Snapshot>("link_folder", { path, accountNumber });
+}
+
 /** Who Claude Code is signed in as now, or null when nobody is or it can't be told. */
 export async function getCurrentLogin(): Promise<CurrentLogin | null> {
   if (!hasBackend()) return null;

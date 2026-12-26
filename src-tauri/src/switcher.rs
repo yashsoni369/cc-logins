@@ -130,7 +130,7 @@ fn credentials_dir() -> PathBuf {
 /// this app; no other process has a reason to touch this specific file. See
 /// `crate::switch_transaction` for how this relates to the live-state locks
 /// this module sometimes also takes.
-fn vault_lock_path() -> PathBuf {
+pub(crate) fn vault_lock_path() -> PathBuf {
     paths::backup_root().join(".lock")
 }
 
@@ -174,6 +174,9 @@ impl StoreHost for GuiStoreHost {
     }
     fn credentials_dir(&self) -> PathBuf {
         credentials_dir()
+    }
+    fn login_home(&self, account_num: &str, email: &str) -> Option<PathBuf> {
+        crate::links::login_home(account_num, email)
     }
     /// Our own Keychain namespace — see [`crate::credentials::GUI_SECURITY_SERVICE`].
     fn keychain_service(&self) -> &str {
@@ -281,7 +284,7 @@ pub enum SwitchError {
 // this is a small local copy rather than a cross-module reach-in).
 // ---------------------------------------------------------------------------
 
-fn atomic_write(target: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn atomic_write(target: &Path, contents: &[u8]) -> std::io::Result<()> {
     crate::durable_fs::stage_sibling(target, contents, Some(0o600))?
         .commit()
         .map_err(Into::into)
@@ -329,7 +332,7 @@ fn write_account_config(account_num: &str, email: &str, config_text: &str) -> st
     )
 }
 
-fn read_account_config(account_num: &str, email: &str) -> Option<String> {
+pub(crate) fn read_account_config(account_num: &str, email: &str) -> Option<String> {
     read_account_config_at(&paths::backup_root(), account_num, email)
 }
 
@@ -581,6 +584,7 @@ fn accounts_with_active(data: &Map<String, Value>, active_num: Option<String>) -
         };
 
         out.push(Account {
+            linked: crate::links::login_home(&num_str, &email).is_some(),
             number,
             email,
             uuid,
@@ -951,6 +955,13 @@ async fn fetch_active_usage_with_network(
             .await
             .map_err(ActiveUsageError::from);
     }
+    // Signed in by hand to an account whose own login lives in its folder: only
+    // look, or this login would be copied over that one.
+    if account.linked {
+        return fetch_normalized_usage(network, observed_live)
+            .await
+            .map_err(ActiveUsageError::from);
+    }
     let observed_is_recoverable_wipe = observed_live.is_empty()
         || (oauth::extract_oauth_data(observed_live).is_some() && !complete_oauth(observed_live));
     if !complete_oauth(observed_live)
@@ -1276,6 +1287,10 @@ impl GuiGenerationStore {
 }
 
 impl GenerationStore for GuiGenerationStore {
+    fn only_claude_renews(&self, identity: &AccountIdentity) -> bool {
+        crate::links::login_home(&identity.number, &identity.email).is_some()
+    }
+
     fn read(&self, identity: &AccountIdentity) -> Result<Option<StoredGeneration>, String> {
         self.with_current(identity, |store, account| {
             let credentials = store
@@ -1830,6 +1845,16 @@ pub async fn switch_to(target: &Account) -> Result<(), SwitchError> {
     switch_to_with_coordinator(target, &coordinator, timeout).await
 }
 
+/// A linked account's login lives in its own folder and stays there.
+fn refuse_linked(num: &str, email: &str) -> Result<(), SwitchError> {
+    if crate::links::login_home(num, email).is_none() {
+        return Ok(());
+    }
+    Err(SwitchError::InvalidInput(
+        "that account is linked to a folder; unlink it in Folders and close its chats first".into(),
+    ))
+}
+
 async fn switch_to_with_coordinator(
     target: &Account,
     coordinator: &RefreshCoordinator,
@@ -1840,6 +1865,7 @@ async fn switch_to_with_coordinator(
     // never activate the stale callback's bytes.
     for _ in 0..3 {
         let identity = target_identity_with_timeout(target.number, timeout)?;
+        refuse_linked(&identity.number, &identity.email)?;
         let validated = coordinator.freshen_for_activation(&identity).await?;
         let provenance = prefetch_live_provenance().await;
         match switch_to_validated_with_timeout(target, &validated, &provenance, timeout) {
@@ -1886,6 +1912,9 @@ fn classify_outgoing_destination(
     live: &str,
     provenance: &LiveProvenance,
 ) -> crate::switch_transaction::OutgoingDestination {
+    if crate::links::login_home(current_num, current_email).is_some() {
+        return crate::switch_transaction::OutgoingDestination::Unclaimed;
+    }
     let own_backup = store.read_account_credentials(current_num, current_email);
     if !own_backup.is_empty()
         && (own_backup == live
@@ -2209,7 +2238,7 @@ fn ensure_accounts_object(data: &mut Map<String, Value>) {
     }
 }
 
-fn refuse_pending_recovery() -> Result<(), SwitchError> {
+pub(crate) fn refuse_pending_recovery() -> Result<(), SwitchError> {
     if crate::switch_transaction::recovery_requirement().is_some() {
         Err(crate::switch_transaction::TransactionError::RecoveryRequired.into())
     } else {
@@ -2534,6 +2563,7 @@ fn refresh_registered_slot(
         value.unwrap_or_default().to_string()
     };
     let (email, org) = (text(record, "email"), text(record, "organizationUuid"));
+    refuse_linked(num, &email)?;
     if !verified && !same_oauth_lineage(&store.read_account_credentials(num, &email), live_creds) {
         return Err(SwitchError::AlreadyRegistered(num.to_string()));
     }
@@ -3601,6 +3631,7 @@ fn remove_account_with_timeout(number: u32, timeout: Duration) -> Result<(), Swi
     if current_account_number(&data).as_deref() == Some(num.as_str()) {
         return Err(SwitchError::CannotRemoveActive(num));
     }
+    refuse_linked(&num, &email)?;
 
     // 1. The registry, durably, so nothing references the files below.
     if let Some(accounts) = data.get_mut("accounts").and_then(Value::as_object_mut) {
@@ -4025,7 +4056,7 @@ fn seven_day_reset_ts(account: &Account) -> Option<f64> {
 /// The macOS Keychain service Claude Code uses for a `CLAUDE_CONFIG_DIR`:
 /// the plain service plus the first 8 hex of sha256 of the exact path.
 #[cfg_attr(not(all(target_os = "macos", not(test))), allow(dead_code))]
-fn profile_keychain_service(config_dir: &str) -> String {
+pub(crate) fn profile_keychain_service(config_dir: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(config_dir.as_bytes());
     format!(
