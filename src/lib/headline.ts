@@ -5,10 +5,10 @@ import { isEmpty, isPaused, leftPct, readingOf, signInOf } from "@/lib/limits";
 import type { DisplayMode } from "@/lib/displayMode";
 import type { ClockFormat } from "@/lib/time";
 import { aboutClock, clockAt, dayOrTime, dollars, duration, endsIn, shownPct } from "@/lib/words";
-import { displayName, isApiAccount, type Account, type DaemonPhase } from "@/types";
+import { displayName, isApiAccount, maskEmail, type Account, type DaemonPhase } from "@/types";
 
 export type HeadAction =
-  | { do: "add" | "restart" | "retry" | "stay" | "autoOn" | "resume"; label: string; main?: boolean }
+  | { do: "add" | "addCurrent" | "restart" | "retry" | "stay" | "autoOn" | "resume"; label: string; main?: boolean }
   | { do: "switch" | "use" | "signIn"; account: number; label: string; main?: boolean };
 
 export interface Headline {
@@ -30,6 +30,8 @@ export interface HeadlineInput {
   now: number;
   clock: ClockFormat;
   mode: DisplayMode;
+  /** The email Claude Code is signed in as, when it isn't in the list. */
+  unlisted?: string | null;
 }
 
 const ADD: HeadAction = { do: "add", label: "Add account" };
@@ -96,6 +98,14 @@ export function headline(input: HeadlineInput): Headline {
       text: `${from}CC Logins ${refused ? "tries again by itself" : "keeps trying"}, and auto-switch waits until it gets new ones.`,
       // Asking again sooner only makes the limit last longer.
       actions: refused ? [] : [{ do: "retry", label: "Try again", main: true }],
+    };
+  }
+
+  if (!active && input.unlisted) {
+    return {
+      title: `${maskEmail(input.unlisted)} isn't in your list yet`,
+      text: "Claude Code is signed in to it now. Add it to see how much is left, and to switch back to it later.",
+      actions: [ADD, { do: "addCurrent", label: "Add this one", main: true }],
     };
   }
 

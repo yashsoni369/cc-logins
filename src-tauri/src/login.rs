@@ -41,6 +41,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -55,6 +57,20 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Ten minutes matches the ceiling documented for the design this module
 /// implements.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// How long the silent `claude auth status` check may take.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Holds the process id of the macOS sign-in, so its end can be noticed.
+const PID_FILE: &str = ".cc-logins-pid";
+
+/// The newest sign-in. An older one gives up as soon as this moves on.
+static ATTEMPT: AtomicU64 = AtomicU64::new(0);
+
+/// Give up on the sign-in that is waiting, if any, and close its window.
+pub fn cancel() {
+    ATTEMPT.fetch_add(1, Ordering::SeqCst);
+}
 
 /// A "tracking" child that exits faster than this never really hosted the
 /// window (unsupported flag, or an undocumented hand-off), so its exit is not
@@ -177,6 +193,10 @@ pub enum LoginError {
     #[error("login was cancelled")]
     Cancelled,
 
+    /// macOS wouldn't let the app open Terminal.
+    #[error("macOS didn't let CC Logins open Terminal. Allow it in System Settings, Privacy & Security, Automation, then try again.")]
+    TerminalRefused,
+
     /// No valid credential appeared within [`LOGIN_TIMEOUT`].
     #[error("login timed out after 10 minutes")]
     TimedOut,
@@ -205,9 +225,7 @@ enum LaunchPlan {
     /// Windows: `cmd.exe` with a single raw command-line tail (bypassing
     /// Rust's own argv-quoting, which would otherwise mangle the
     /// `start "title" cmd /c "..."` idiom — see [`windows_command_line`]).
-    /// `cmd.exe /c start ...` hands off to a detached window and returns
-    /// almost immediately, so its own exit carries no information about
-    /// whether the user finished, cancelled, or is still typing.
+    /// `start /wait` keeps it running until the window closes.
     WindowsRaw { program: String, raw_args: String },
     /// macOS or Linux: a normal argv vector.
     Argv {
@@ -241,12 +259,13 @@ fn applescript_escape(s: &str) -> String {
 /// program name itself), reproducing:
 ///
 /// ```text
-/// cmd.exe /c start "Add Claude account" cmd /c "set "CLAUDE_CONFIG_DIR=<dir>" && claude auth login"
+/// cmd.exe /c start "Add Claude account" /wait cmd /c "set "CLAUDE_CONFIG_DIR=<dir>" && claude auth login || pause"
 /// ```
 ///
 /// `/c` (not `/k`) on both the outer `start` and the inner `cmd` so the
 /// window closes itself once `claude auth login` finishes, instead of
-/// leaving a dead shell prompt behind. The temp path is wrapped as
+/// leaving a dead shell prompt behind. `|| pause` keeps it open after a
+/// failure, so the reason can be read. The temp path is wrapped as
 /// `set "VAR=value"` (quoting the whole assignment, not just the value) —
 /// the standard idiom for a `set` value containing spaces without the
 /// quote characters themselves becoming part of the stored value.
@@ -261,7 +280,7 @@ fn windows_command_line(claude: &Path, config_dir: &Path) -> String {
     // absolute filename would get wrong.
     let bin_dir = windows_parent_dir(claude);
     format!(
-        "/c start \"Add Claude account\" cmd /c \"set \"CLAUDE_CONFIG_DIR={}\" && set \"PATH={};%PATH%\" && claude auth login\"",
+        "/c start \"Add Claude account\" /wait cmd /c \"set \"CLAUDE_CONFIG_DIR={}\" && set \"PATH={};%PATH%\" && claude auth login || pause\"",
         config_dir.display(),
         bin_dir
     )
@@ -305,9 +324,12 @@ fn windows_launch_plan(claude: &Path, config_dir: &Path) -> LaunchPlan {
 }
 
 /// The `osascript -e '<script>'` invocation for macOS, as an argv pair.
+///
+/// `osascript` returns at once, so the sign-in leaves its process id in
+/// [`PID_FILE`] for [`macos_sign_in_ended`].
 fn macos_launch_plan(claude: &Path, config_dir: &Path) -> LaunchPlan {
     let shell_cmd = format!(
-        "export CLAUDE_CONFIG_DIR={}; {} auth login",
+        "export CLAUDE_CONFIG_DIR={}; sh -c 'echo $$ > \"$CLAUDE_CONFIG_DIR/{PID_FILE}\"; exec \"$@\"' sh {} auth login",
         shell_quote_single(&config_dir.display().to_string()),
         shell_quote_single(&claude.display().to_string())
     );
@@ -333,7 +355,7 @@ fn linux_launch_plan(terminal: &str, claude: &Path, config_dir: &Path) -> Launch
         .find(|t| t.bin == terminal)
         .unwrap_or(UNKNOWN_LINUX_TERMINAL);
     let shell_cmd = format!(
-        "export CLAUDE_CONFIG_DIR={}; {} auth login",
+        "export CLAUDE_CONFIG_DIR={}; {} auth login || read -r -p 'Press Enter to close this window. ' _",
         shell_quote_single(&config_dir.display().to_string()),
         shell_quote_single(&claude.display().to_string())
     );
@@ -382,7 +404,7 @@ fn build_launch_plan(claude: &Path, config_dir: &Path) -> Result<LaunchPlan, Log
 
 /// Spawn `plan`, returning the child and whether its exit is meaningful for
 /// cancellation detection (mirrors [`LaunchPlan::Argv`]'s
-/// `tracks_window_lifetime`; always `false` for [`LaunchPlan::WindowsRaw`]).
+/// `tracks_window_lifetime`; always `true` for [`LaunchPlan::WindowsRaw`]).
 fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
     match plan {
         LaunchPlan::WindowsRaw { program, raw_args } => {
@@ -391,7 +413,10 @@ fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                cmd.raw_arg(raw_args);
+                // The outer `cmd` now stays until the window closes; without
+                // this it would show an empty console of its own meanwhile.
+                cmd.raw_arg(raw_args)
+                    .creation_flags(claude_cli::CREATE_NO_WINDOW);
             }
             #[cfg(not(windows))]
             {
@@ -402,7 +427,7 @@ fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
                 cmd.arg(raw_args);
             }
             let child = cmd.spawn()?;
-            Ok((child, false))
+            Ok((child, true))
         }
         LaunchPlan::Argv {
             program,
@@ -426,8 +451,11 @@ fn spawn_launch(plan: &LaunchPlan) -> io::Result<(std::process::Child, bool)> {
 /// a non-empty `claudeAiOauth.accessToken`. `None` on any read/parse/shape
 /// failure — including a partially-written file mid-flush, which is expected
 /// and simply means "keep polling", not an error.
+///
+/// On macOS Claude Code keeps the login in the Keychain, under a name made from
+/// the folder; the file is only its fallback there.
 fn try_read_valid_credential(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = crate::credentials::read_home_login(path.parent()?).ok()??;
     let token = crate::oauth::extract_access_token(&text)?;
     if token.is_empty() {
         return None;
@@ -437,8 +465,8 @@ fn try_read_valid_credential(path: &Path) -> Option<String> {
 
 /// Run `claude auth status` against `config_dir` as the authoritative
 /// success check (rather than trusting the credential file's existence
-/// alone, per this module's design). `false` on any spawn failure or non-zero
-/// exit.
+/// alone, per this module's design). `false` on any spawn failure, non-zero
+/// exit, or no answer within [`VERIFY_TIMEOUT`].
 fn verify_login_status(claude_path: &Path, config_dir: &Path) -> bool {
     let mut cmd = std::process::Command::new(claude_path);
     cmd.args(["auth", "status"])
@@ -449,12 +477,69 @@ fn verify_login_status(claude_path: &Path, config_dir: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(claude_cli::CREATE_NO_WINDOW);
     }
-    cmd.output()
-        .map(|out| out.status.success())
-        .unwrap_or(false)
+    #[cfg(unix)]
+    {
+        // `kill_tree` kills a process group.
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + VERIFY_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                log::warn!("claude auth status gave no answer; checking again");
+                claude_cli::kill_tree(&mut child);
+                return false;
+            }
+        }
+    }
+}
+
+/// The macOS sign-in's process id, once its shell has written it.
+#[cfg(target_os = "macos")]
+fn macos_sign_in_pid(config_dir: &Path) -> Option<libc::pid_t> {
+    let text = std::fs::read_to_string(config_dir.join(PID_FILE)).ok()?;
+    text.trim().parse().ok().filter(|pid| *pid > 1)
+}
+
+/// Whether the macOS sign-in has stopped: finished, failed, or its Terminal
+/// window was closed. `false` while that isn't known.
+#[cfg(target_os = "macos")]
+fn macos_sign_in_ended(config_dir: &Path) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    macos_sign_in_pid(config_dir).is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0)
+}
+
+/// Close the sign-in window, or on macOS stop the sign-in running in it.
+fn close_window(window: Option<std::process::Child>, _config_dir: &Path) {
+    if let Some(mut child) = window {
+        #[cfg(windows)]
+        claude_cli::kill_tree(&mut child);
+        #[cfg(not(windows))]
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(pid) = macos_sign_in_pid(_config_dir) {
+        // SAFETY: `kill` only sends a signal.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
 }
 
 /// Final determination once the terminal window has closed and no more
@@ -469,10 +554,8 @@ fn verify_login_status(claude_path: &Path, config_dir: &Path) -> bool {
 ///   plain cancellation.
 /// - A file appeared, validates, and `claude auth status` confirms it: `Ok`.
 fn classify_window_closed(claude_path: &Path, config_dir: &Path) -> Result<String, LoginError> {
-    let credentials_path = config_dir.join(".credentials.json");
-    let text = match std::fs::read_to_string(&credentials_path) {
-        Ok(t) if !t.trim().is_empty() => t,
-        _ => return Err(LoginError::Cancelled),
+    let Ok(Some(text)) = crate::credentials::read_home_login(config_dir) else {
+        return Err(LoginError::Cancelled);
     };
 
     let has_token = crate::oauth::extract_access_token(&text)
@@ -498,7 +581,8 @@ fn classify_window_closed(claude_path: &Path, config_dir: &Path) -> Result<Strin
 // ---------------------------------------------------------------------------
 
 /// Spawn the terminal and poll until a validated credential appears, the
-/// window closes with nothing valid captured, or [`LOGIN_TIMEOUT`] elapses.
+/// window closes with nothing valid captured, [`cancel`] is called (or a newer
+/// sign-in starts), or [`LOGIN_TIMEOUT`] elapses.
 ///
 /// Runs on a blocking thread (see [`interactive_login`]) — every step here
 /// (`spawn`, `try_wait`, `fs::read_to_string`, `Command::output`) is
@@ -508,19 +592,17 @@ fn run_login_blocking(
     claude_path: &Path,
     config_dir: &Path,
     plan: LaunchPlan,
+    attempt: u64,
 ) -> Result<String, LoginError> {
     let (child, tracks_window_lifetime) = spawn_launch(&plan)?;
 
-    // Only a genuine "this child *is* the terminal window" handle is worth
-    // polling for exit. The detached-launcher case (Windows `start`, macOS
-    // `osascript`) exits almost immediately regardless of user action; reap
-    // it so it doesn't linger as a zombie, but treat it as gone from here on.
-    let mut window_child = if tracks_window_lifetime {
-        Some(child)
+    // Only a genuine "this child *is* the terminal window" handle says when the
+    // window closed. A launcher that hands off (macOS `osascript`) is polled
+    // too, never waited for: macOS can hold it behind a permission question.
+    let (mut window_child, mut launcher) = if tracks_window_lifetime {
+        (Some(child), None)
     } else {
-        let mut child = child;
-        let _ = child.wait();
-        None
+        (None, Some(child))
     };
 
     let credentials_path = config_dir.join(".credentials.json");
@@ -528,6 +610,11 @@ fn run_login_blocking(
     let deadline = started + LOGIN_TIMEOUT;
 
     loop {
+        if ATTEMPT.load(Ordering::SeqCst) != attempt {
+            close_window(window_child.take().or(launcher.take()), config_dir);
+            return Err(LoginError::Cancelled);
+        }
+
         if let Some(creds) = try_read_valid_credential(&credentials_path) {
             if verify_login_status(claude_path, config_dir) {
                 return Ok(creds);
@@ -570,11 +657,21 @@ fn run_login_blocking(
             }
         }
 
-        if Instant::now() >= deadline {
-            if let Some(mut child) = window_child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+        if let Some(Ok(Some(status))) = launcher.as_mut().map(std::process::Child::try_wait) {
+            launcher = None;
+            if cfg!(target_os = "macos") && !status.success() {
+                return Err(LoginError::TerminalRefused);
             }
+        }
+
+        #[cfg(target_os = "macos")]
+        if macos_sign_in_ended(config_dir) {
+            std::thread::sleep(Duration::from_millis(300));
+            return classify_window_closed(claude_path, config_dir);
+        }
+
+        if Instant::now() >= deadline {
+            close_window(window_child.take().or(launcher.take()), config_dir);
             return Err(LoginError::TimedOut);
         }
 
@@ -641,6 +738,7 @@ pub fn sweep_stale_login_dirs(min_age: std::time::Duration) -> usize {
         if !old_enough {
             continue;
         }
+        crate::credentials::delete_home_login(&entry.path());
         if std::fs::remove_dir_all(entry.path()).is_ok() {
             log::info!("swept stale login dir {}", entry.path().display());
             removed += 1;
@@ -649,9 +747,20 @@ pub fn sweep_stale_login_dirs(min_age: std::time::Duration) -> usize {
     removed
 }
 
+/// Removes the sign-in's own copy of the login, which on macOS is outside its
+/// folder, on every way out.
+struct RemoveLogin(PathBuf);
+
+impl Drop for RemoveLogin {
+    fn drop(&mut self) {
+        crate::credentials::delete_home_login(&self.0);
+    }
+}
+
 pub async fn interactive_login(
     claude_binary_setting: Option<PathBuf>,
 ) -> Result<LoginOutcome, LoginError> {
+    let attempt = ATTEMPT.fetch_add(1, Ordering::SeqCst) + 1;
     let resolved =
         claude_cli::resolve(claude_binary_setting).map_err(LoginError::ClaudeNotInstalled)?;
     log::info!(
@@ -667,6 +776,7 @@ pub async fn interactive_login(
     // See `sweep_stale_login_dirs`.
     let temp_dir = tempfile::Builder::new().prefix(TEMP_DIR_PREFIX).tempdir()?;
     let temp_path = temp_dir.path().to_path_buf();
+    let _login = RemoveLogin(temp_path.clone());
     log::info!(
         "interactive login: isolated config dir {} (real ~/.claude untouched)",
         temp_path.display()
@@ -677,10 +787,15 @@ pub async fn interactive_login(
     let blocking_claude_path = claude_path.clone();
     let blocking_temp_path = temp_path.clone();
     let poll_result = tokio::task::spawn_blocking(move || {
-        run_login_blocking(&blocking_claude_path, &blocking_temp_path, plan)
+        run_login_blocking(&blocking_claude_path, &blocking_temp_path, plan, attempt)
     })
     .await;
 
+    let poll_result = match poll_result {
+        // Cancelled while the finished login was being checked.
+        Ok(Ok(_)) if ATTEMPT.load(Ordering::SeqCst) != attempt => Ok(Err(LoginError::Cancelled)),
+        other => other,
+    };
     let credentials = match poll_result {
         Ok(Ok(creds)) => creds,
         Ok(Err(e)) => {
@@ -728,6 +843,7 @@ fn login_outcome_kind(e: &LoginError) -> &'static str {
         LoginError::ClaudeNotInstalled(_) => "claude-not-installed",
         LoginError::NoTerminalAvailable => "no-terminal-available",
         LoginError::Cancelled => "cancelled",
+        LoginError::TerminalRefused => "terminal-refused",
         LoginError::TimedOut => "timed-out",
         LoginError::Io(_) => "io-error",
         LoginError::BadCredential(_) => "bad-credential",
@@ -763,7 +879,7 @@ mod tests {
         let line = windows_command_line(claude, dir);
         assert_eq!(
             line,
-            "/c start \"Add Claude account\" cmd /c \"set \"CLAUDE_CONFIG_DIR=C:\\Users\\me\\AppData\\Local\\Temp\\claude-login-abc123\" && set \"PATH=C:\\Users\\me\\.local\\bin;%PATH%\" && claude auth login\""
+            "/c start \"Add Claude account\" /wait cmd /c \"set \"CLAUDE_CONFIG_DIR=C:\\Users\\me\\AppData\\Local\\Temp\\claude-login-abc123\" && set \"PATH=C:\\Users\\me\\.local\\bin;%PATH%\" && claude auth login || pause\""
         );
         // Uses /c (not /k) on both the outer `start` and the inner `cmd` so
         // the window closes itself once login finishes.

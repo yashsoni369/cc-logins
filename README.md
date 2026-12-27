@@ -265,7 +265,7 @@ three things Claude Code keeps on this computer: its chat files (only up to the 
 folder), its list of known folders in `~/.claude.json`, and its list of running sessions. None of it
 leaves your computer. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
 
-On Mac and Linux you can **link a folder to one account**: pick the account next to the folder, open a new
+You can **link a folder to one account**: pick the account next to the folder, open a new
 terminal, and `claude` uses it there, in its subfolders and in its git worktrees. Every other folder
 follows the account in use. What it does on your computer:
 
@@ -273,10 +273,14 @@ follows the account in use. What it does on your computer:
   never in two places. While a chat is open on it only Claude Code renews it; otherwise the app does, so its
   usage stays up to date. Switching and auto-switch leave that account alone.
 - Your settings, skills, commands and chats are shared with it. Plugins are not yet.
-- One line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or `.bash_profile`) so
-  `claude` can check the folder first. It is removed when you unlink the last folder.
-- Links apply to `claude` typed in a terminal with zsh or bash. Editors and apps that start Claude Code
-  themselves don't follow them.
+- On Mac and Linux, one line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or
+  `.bash_profile`) so `claude` can check the folder first. It works in zsh and bash.
+- On Windows, a small program named `claude` is put first in your user `Path`. It picks the account and
+  starts the real Claude Code, in PowerShell, Command Prompt and Git Bash. An existing `.bashrc` gets one
+  line too. Windows only links single settings files in Developer Mode; without it they are copied
+  each time Claude starts there, and the prompt history stays separate.
+- All of it is removed when you unlink the last folder, and on Windows also when you uninstall the app. Editors and apps that start Claude Code from
+  their own copy don't follow links, and WSL doesn't either.
 
 **Unlink** moves the sign-in back once the chats using it are closed. If you use another account switcher
 too, don't let it hold a linked account: a sign-in works in one place only.

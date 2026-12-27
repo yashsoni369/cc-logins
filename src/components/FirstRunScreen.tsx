@@ -59,7 +59,7 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
         <span className="s">{detail}</span>
       </div>
       {step === n && (
-        <button type="button" className="btn p" disabled={pending !== null} onClick={() => onAction(action)}>
+        <button type="button" className="btn p" disabled={pending !== null && pending !== "signIn"} onClick={() => onAction(pending ?? action)}>
           {pending === action ? (action === "signIn" ? "Waiting…" : "Adding…") : button}
         </button>
       )}

@@ -325,6 +325,9 @@ pub struct Account {
     /// The colour the user picked, 1..=5.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub colour: Option<u8>,
+    /// Added from a `claude setup-token`: it can't be renewed, only replaced.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub token: bool,
 }
 
 impl Account {

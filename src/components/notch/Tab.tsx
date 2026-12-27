@@ -31,6 +31,8 @@ export interface TabProps {
   secondsLeft: number | null;
   needsRepair: boolean;
   state: "loading" | "empty" | "failed" | "ready";
+  /** Claude Code uses an account that isn't in the list. */
+  unlisted?: boolean;
   onExpand: () => void;
   onOpenAdd: () => void;
 }
@@ -47,7 +49,7 @@ function Meter({ account, mode, countFable }: { account: Account; mode: DisplayM
   );
 }
 
-export default function Tab({ accounts, active, mode, countFable, secondsLeft, needsRepair, state, onExpand, onOpenAdd }: TabProps) {
+export default function Tab({ accounts, active, mode, countFable, secondsLeft, needsRepair, state, unlisted, onExpand, onOpenAdd }: TabProps) {
   if (state === "empty") {
     return (
       <button type="button" className="ntab k1" aria-label="CC Logins. No accounts yet. Open the app to add one." onClick={onOpenAdd}>
@@ -58,7 +60,7 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
     );
   }
   if (state !== "ready" || !active) {
-    const words = state === "loading" ? "Loading" : state === "failed" ? "Can't load your accounts" : "No account is in use";
+    const words = state === "loading" ? "Loading" : state === "failed" ? "Can't load your accounts" : unlisted ? "Claude Code uses an account that isn't in your list" : "No account is in use";
     return (
       <button type="button" className="ntab k1" aria-label={`CC Logins. ${words}. Open`} title={words} onClick={onExpand}>
         {state === "loading" && <span role="status" className="sr-only">Loading</span>}

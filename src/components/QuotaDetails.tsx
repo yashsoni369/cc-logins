@@ -25,7 +25,7 @@ import { useNow } from "@/lib/time";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import { useSnapshot } from "@/lib/useSnapshot";
-import { displayName, type DaemonPhase, type MainView } from "@/types";
+import { displayName, maskEmail, type DaemonPhase, type MainView } from "@/types";
 
 export function SampleDataBanner() {
   return (
@@ -104,10 +104,12 @@ export function QuotaView({
   makeRoom = (_extra, then) => then(),
 }: QuotaViewProps) {
   const now = useNow();
-  const [openRow, setOpenRow] = useState<number | null>(null);
+  const [wantedRow, setOpenRow] = useState<number | null>(null);
   const [listHeight, setListHeight] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const { active, face, phase, accounts, next } = data;
+  // An open row that just became the account in use has left the list.
+  const openRow = accounts.some((a) => a.number === wantedRow && !a.active) ? wantedRow : null;
 
   // Every commit, before paint and while hidden: the window follows the content.
   useLayoutEffect(() => {
@@ -160,7 +162,7 @@ export function QuotaView({
     ? plain[data.state as keyof typeof plain].title
     : target !== null
       ? `Moving to ${next ? displayName(next) : `account ${target}`} ${secondsLeft ? `in ${secondsLeft}s` : "now"}`
-      : (actions.note ?? notice?.title ?? (active ? (data.mode === "left" ? "What's left" : "What's used") : "No account is in use"));
+      : (actions.note ?? notice?.title ?? (active ? (data.mode === "left" ? "What's left" : "What's used") : data.unlisted ? "Not in your list yet" : "No account is in use"));
 
   const items: MenuItem[] = [{ label: "Settings", act: () => show("settings") }];
   if (ready && data.auto && !blocked) {
@@ -238,6 +240,14 @@ export function QuotaView({
           )}
         </div>
       )}
+      {ready && !active && data.unlisted && (
+        <div className="nnote">
+          <p className="grow">Claude Code uses {maskEmail(data.unlisted)}. Add it to see its numbers.</p>
+          <button type="button" className="nbtn" onClick={() => show("home")}>
+            Add it
+          </button>
+        </div>
+      )}
       {actions.error && <p className="nerr" role="alert">{actions.error}</p>}
       <span className="sr-only" role="status">{actions.note}</span>
 
@@ -253,7 +263,7 @@ export function QuotaView({
               role="list"
               aria-label="Your other accounts"
               ref={listRef}
-              style={listHeight === null ? undefined : { height: listHeight, maxHeight: listHeight }}
+              style={listHeight === null || openRow === null ? undefined : { height: listHeight, maxHeight: listHeight }}
               onKeyDown={onListKey}
             >
               {others.map((account) => (

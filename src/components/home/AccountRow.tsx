@@ -134,7 +134,7 @@ export default function AccountRow({
         )}
       </button>
       {ended || signIn.kind === "ending" ? (
-        <button type="button" className="btn p" disabled={locked} onClick={onSignIn} aria-label={`${ended ? "Sign in to" : "Renew sign-in for"} ${name}`}>
+        <button type="button" className="btn p" disabled={locked && busy !== "signIn"} onClick={onSignIn} aria-label={`${ended ? "Sign in to" : "Renew sign-in for"} ${name}`}>
           {busy === "signIn" ? "Waiting…" : ended ? "Sign in" : "Renew"}
         </button>
       ) : (

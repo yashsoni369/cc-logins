@@ -435,6 +435,20 @@ impl HistoryStore {
         Ok(inserted)
     }
 
+    /// Move an account's past readings to its new key.
+    pub fn rename_account(&self, from: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction()?;
+        for table in ["samples", "scoped_samples", "daily_rollups"] {
+            tx.execute(
+                &format!("UPDATE OR IGNORE {table} SET account_key = ?2 WHERE account_key = ?1"),
+                params![from, to],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Every sample for `account_key` with `since <= timestamp <= until`,
     /// ascending, each with its scoped per-model windows attached.
     pub fn series(

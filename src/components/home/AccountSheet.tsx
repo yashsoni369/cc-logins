@@ -158,12 +158,18 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
     edit(props.onColour(to + 1), "Couldn't change the colour.");
   };
 
+  // A token without an email gets a made-up one, so there is nothing to match a sign-in to.
+  const named = !account.email.endsWith("@token.local");
   const signInText =
     signIn.kind === "good"
       ? `Good for ${days(signIn.days)} more`
       : signIn.kind === "ending"
         ? `It ${endsIn(signIn.days)}. Signing in again takes a minute.`
-        : null;
+        : account.token
+          ? named
+            ? "Added from a token, which can't be renewed."
+            : "Added from a token, which can't be renewed. To use a normal sign-in, add the account again and remove this one."
+          : null;
 
   return (
     <div className={colourClass(account)}>
@@ -172,7 +178,7 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
         <div>
           <h2>{name}</h2>
           <span className="s">
-            {[maskEmail(account.email), account.isOrganization ? account.organizationName : null, api ? "API key" : null].filter(Boolean).join(", ")}
+            {[account.alias?.trim() ? maskEmail(account.email) : null, account.isOrganization ? account.organizationName : null, api ? "API key" : null].filter(Boolean).join(", ")}
           </span>
         </div>
         <button type="button" className="ib" aria-label="Close" onClick={props.onClose}>
@@ -232,9 +238,11 @@ function Sheet(props: AccountSheetProps & { account: Account }) {
                 <b>Sign-in</b>
                 <p>{signInText}</p>
               </div>
-              <button type="button" className={`btn${signIn.kind === "ending" ? " p" : ""}`} disabled={locked} onClick={props.onSignIn}>
-                Sign in again
-              </button>
+              {(!account.token || named) && (
+                <button type="button" className={`btn${signIn.kind === "ending" ? " p" : ""}`} disabled={locked} onClick={props.onSignIn}>
+                  {account.token ? "Sign in instead" : "Sign in again"}
+                </button>
+              )}
             </div>
           )}
           <div className="st">

@@ -19,6 +19,8 @@ interface AddAccountDialogProps {
   error: string | null;
   onStep: (step: AddStep) => void;
   onClose: () => void;
+  /** Gives up on the sign-in in `wait`. */
+  onCancelSignIn: () => void;
   onSignIn: () => void;
   onAddCurrent: () => void;
   /** Rejects when it failed, so the form stays open. */
@@ -67,13 +69,20 @@ export default function AddAccountDialog(props: AddAccountDialogProps) {
         {step === "wait" ? (
           <>
             <p>Finish signing in in the window that just opened. This closes by itself when you're done.</p>
+            <p className="s m">
+              Browser didn&apos;t open? Press <code>c</code> in that window to copy the link. If the page shows a code, paste it there.
+            </p>
             <div role="status" aria-label="Waiting for the sign-in">
               <WaterLoader />
             </div>
-            <p className="s m">Changed your mind? Close that window. Nothing is added and nothing is lost.</p>
+            <p className="s m">Something went wrong, or changed your mind? Cancel, then try again when you like. Nothing is added and nothing is lost.</p>
             <div className="row">
-              <button type="button" className="btn" onClick={onClose}>
+              <button type="button" className="btn q" onClick={onClose}>
                 Hide this
+              </button>
+              <span className="sp" />
+              <button type="button" className="btn" onClick={props.onCancelSignIn}>
+                Cancel sign-in
               </button>
             </div>
           </>

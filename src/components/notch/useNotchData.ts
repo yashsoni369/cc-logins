@@ -9,6 +9,7 @@ import { useForecast } from "@/lib/useForecast";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import type { UseSnapshotResult } from "@/lib/useSnapshot";
 import { DEFAULT_SETTINGS, IpcError } from "@/lib/api";
+import { useCurrentLogin } from "@/lib/useCurrentLogin";
 import type { Account, DaemonPhase, Sample } from "@/types";
 
 export interface NotchData {
@@ -34,6 +35,8 @@ export interface NotchData {
   countFable: boolean;
   clock: ClockFormat;
   state: "loading" | "empty" | "failed" | "ready";
+  /** The email Claude Code is signed in as, when it isn't in the list. */
+  unlisted: string | null;
   /** The last read failed: what is on screen is the last good reading. */
   outdated: boolean;
   live: boolean;
@@ -55,6 +58,7 @@ export function useNotchData(
   const samples = useAccountHistory(active, face, snap.snapshot);
   const { next, switchAt, samplesOf } = useForecast(accounts, settings ?? DEFAULT_SETTINGS, phase, useNow(), snap.snapshot);
 
+  const login = useCurrentLogin(snap.snapshot);
   const notConfigured = snap.error instanceof IpcError && snap.error.isNotConfigured;
   const loading = forceLoading || (snap.loading && !snap.snapshot);
   const empty = notConfigured || (snap.snapshot !== null && accounts.length === 0);
@@ -74,6 +78,7 @@ export function useNotchData(
     countFable,
     clock: settings?.clockFormat ?? "system",
     state: loading ? "loading" : empty ? "empty" : snap.snapshot ? "ready" : "failed",
+    unlisted: login && login.accountNumber === null ? login.email : null,
     outdated: snap.error !== null && !notConfigured,
     live: snap.live,
   };

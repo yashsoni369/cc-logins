@@ -25,7 +25,7 @@ import {
   type Face,
 } from "@/lib/notchFace";
 import { refillTime } from "@/lib/words";
-import { displayName, type Account } from "@/types";
+import { displayName, shortName, type Account } from "@/types";
 
 interface RowState {
   sub: string;
@@ -98,6 +98,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
   const busy = actions.pending === account.number;
   const fill = signedOut || face.left === null ? 0 : face.by?.kind === "money" ? face.left : shown(face.left, data.mode);
   const detailId = `nrow-${account.number}`;
+  const short = shortName(account);
 
   return (
     <div className={`nacc k${accountColour(account)}${paused ? " off" : ""}${isStale(account) || data.outdated ? " is-stale" : ""}`} role="listitem">
@@ -114,7 +115,7 @@ export default function AccountRow({ account, data, actions, now, open, blocked,
           <Avatar account={account} small />
           <span className="cut grow">
             <span className="nname">
-              <span className="cut" title={name}>{name}</span>
+              <span className="cut" title={name}>{short}<span hidden>{name.slice(short.length)}</span></span>
               {pill && <span className={`npill${pill.tone}`}>{pill.text}</span>}
             </span>
             <span className="sub cut" title={sub}>{sub}</span>

@@ -2,6 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // The Windows uninstaller runs this; see installer/hooks.nsh.
+    if std::env::args().nth(1).as_deref() == Some("--unlink-all") {
+        cc_logins_lib::links::unlink_all();
+        return;
+    }
+
     // Must run before `cc_logins_lib::run()` builds the Tauri webview:
     // WebKitGTK reads its `WEBKIT_DISABLE_*` environment variables once, at
     // library-init time, so setting them from inside `.setup()` (i.e. after

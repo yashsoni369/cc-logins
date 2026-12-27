@@ -453,6 +453,13 @@ pub struct CurrentLogin {
     pub account_number: Option<u32>,
 }
 
+/// Email and organisation named in `~/.claude.json`. Never reads the login.
+pub fn named_login() -> Option<(String, String)> {
+    let text = std::fs::read_to_string(paths::global_config_path()).ok()?;
+    let named = named_identity(&serde_json::from_str(&text).ok()?);
+    Some((named.email?, named.organization_uuid.unwrap_or_default()))
+}
+
 /// Reads the name in `~/.claude.json`, never the login, so macOS asks nothing.
 pub fn current_login() -> Option<CurrentLogin> {
     if paths::claude_login_present() == Some(false) {
@@ -609,6 +616,7 @@ fn accounts_with_active(data: &Map<String, Value>, active_num: Option<String>) -
             billing_limits,
             login_expires_at: None,
             colour,
+            token: false,
         });
     }
     out
@@ -771,6 +779,12 @@ fn complete_oauth(credentials: &str) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.is_empty())
     })
+}
+
+/// A `claude setup-token` login: an access token with nothing to renew it.
+fn is_setup_token(credentials: &str) -> bool {
+    oauth::extract_access_token(credentials).is_some_and(|token| !token.is_empty())
+        && !complete_oauth(credentials)
 }
 
 fn oauth_expired(credentials: &str) -> bool {
@@ -1559,6 +1573,7 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
             let live = creds.as_ref().and_then(|active| active.value.as_deref());
             let login = live.filter(|live| complete_oauth(live)).unwrap_or(&backup);
             account.login_expires_at = oauth::login_expires_at(login);
+            account.token = is_setup_token(login);
             pending.push((account, creds, backup));
         }
     }
@@ -1722,6 +1737,52 @@ async fn read_snapshot_inner() -> Result<SnapshotFetch, SwitchError> {
     })
 }
 
+/// `snapshot` with its readings kept and the accounts, and which one is in use,
+/// read again. No network.
+pub fn with_current_accounts(mut snapshot: Snapshot) -> Result<Snapshot, SwitchError> {
+    let current = read_accounts()?;
+    for environment in &mut snapshot.environments {
+        if environment.kind == EnvKind::Native {
+            let measured = std::mem::take(&mut environment.accounts);
+            environment.accounts = onto_current_accounts(measured, current.clone());
+            crate::billing::attach(&mut environment.accounts);
+        }
+    }
+    Ok(Snapshot::new(snapshot.environments))
+}
+
+/// The account this app last switched to or added, whoever is signed in now.
+pub fn last_used_account() -> Option<u32> {
+    let number = read_sequence_data()?.get("activeAccountNumber")?.as_u64()?;
+    u32::try_from(number).ok()
+}
+
+/// Before a switch: put the login in use in the list when it isn't there, as
+/// cswap does, so the user can come back to it. `None` when there was nothing
+/// to add or it can't be added; the switch then keeps a safety copy.
+pub fn keep_unlisted_login() -> Option<u32> {
+    if read_accounts().ok()?.iter().any(|account| account.active) {
+        return None;
+    }
+    match add_current_account(None) {
+        Ok(slot) => {
+            log::info!("added the login in use as account {slot} before switching");
+            Some(slot)
+        }
+        Err(SwitchError::NoLiveCredential) => None,
+        Err(error) => {
+            // The reason can name the account, so only its kind is logged.
+            let kind = match error {
+                SwitchError::InvalidInput(_) => "already here from a token",
+                SwitchError::InvalidCredential(_) => "not a login that can be saved",
+                _ => "could not be saved",
+            };
+            log::warn!("the login in use isn't in the list and can't be added: {kind}");
+            None
+        }
+    }
+}
+
 /// Put finished readings on the accounts as they are now: a switch, rename or
 /// removal made while the requests were out must not be shown undone.
 fn onto_current_accounts(mut measured: Vec<Account>, current: Vec<Account>) -> Vec<Account> {
@@ -1738,6 +1799,7 @@ fn onto_current_accounts(mut measured: Vec<Account>, current: Vec<Account>) -> V
             account.usage_age_seconds = read.usage_age_seconds;
             account.checks_refused = read.checks_refused;
             account.login_expires_at = read.login_expires_at;
+            account.token = read.token;
             if account.usage_status != UsageStatus::Disabled
                 && read.usage_status != UsageStatus::Disabled
             {
@@ -2460,6 +2522,36 @@ fn find_registered_slot_by_identity(
     None
 }
 
+/// Refuses a login for an account that is already here from a token: that slot
+/// has no ids to compare, so adding would only make a second row.
+fn refuse_token_twin(
+    accounts: &Map<String, Value>,
+    new_identity: &ResolvedIdentity,
+) -> Result<(), SwitchError> {
+    let Some(email) = new_identity.email.as_deref() else {
+        return Ok(());
+    };
+    let twin = accounts
+        .values()
+        .filter_map(Value::as_object)
+        .any(|record| {
+            let existing = identity_from_record(record);
+            existing.uuid.is_none()
+                && existing.organization_uuid.is_none()
+                && !is_pay_as_you_go_record(record)
+                && existing
+                    .email
+                    .is_some_and(|other| other.trim().eq_ignore_ascii_case(email.trim()))
+        });
+    if twin && (new_identity.uuid.is_some() || new_identity.organization_uuid.is_some()) {
+        return Err(SwitchError::InvalidInput(format!(
+            "{} is already here, added from a token. Open its details and choose \"Sign in instead\".",
+            crate::model::mask_email(email)
+        )));
+    }
+    Ok(())
+}
+
 /// Production identity resolver for [`add_current_account`] / [`add_token`]:
 /// bridges to [`oauth::fetch_oauth_profile`], which is `async` and strictly
 /// advisory (`None` on any failure — network blip, timeout, non-2xx, ... —
@@ -2712,6 +2804,8 @@ fn add_current_account_with_timeout(
             verified,
         );
     }
+
+    refuse_token_twin(&accounts_snapshot, &new_identity)?;
 
     let oauth_account = config_value
         .get("oauthAccount")
@@ -3135,7 +3229,7 @@ fn replace_oauth_credential_with_timeout(
         return Err(crate::switch_transaction::TransactionError::RecoveryRequired.into());
     }
 
-    let data = read_sequence_data().ok_or(SwitchError::NoAccountsManaged)?;
+    let mut data = read_sequence_data().ok_or(SwitchError::NoAccountsManaged)?;
     let number = account_number.to_string();
     let record = data
         .get("accounts")
@@ -3144,9 +3238,39 @@ fn replace_oauth_credential_with_timeout(
         .and_then(Value::as_object)
         .ok_or_else(|| SwitchError::UnknownAccount(number.clone()))?;
     let existing_identity = identity_from_record(record);
-    if !identity_matches(&replacement_identity, &existing_identity) {
+    // Added from a token: it has no ids yet, only the email it was given.
+    let adopts = existing_identity.uuid.is_none()
+        && existing_identity.organization_uuid.is_none()
+        && matches!(
+            (&existing_identity.email, &replacement_identity.email),
+            (Some(here), Some(new)) if here.trim().eq_ignore_ascii_case(new.trim())
+        );
+    let elsewhere = data
+        .get("accounts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(other, _)| **other != number)
+        .filter_map(|(_, record)| record.as_object())
+        .any(|record| identity_matches(&replacement_identity, &identity_from_record(record)));
+    if adopts && elsewhere {
+        return Err(SwitchError::InvalidCredential(
+            "This account is already in your list with a normal sign-in. Nothing changed. You can remove the one added from a token.".into(),
+        ));
+    }
+    if !adopts && !identity_matches(&replacement_identity, &existing_identity) {
+        let name = |email: &Option<String>| {
+            let email = email.as_deref().unwrap_or_default();
+            if email.is_empty() {
+                "another account".to_string()
+            } else {
+                crate::model::mask_email(email)
+            }
+        };
         return Err(SwitchError::InvalidCredential(format!(
-            "the signed-in account does not match account {number}"
+            "You signed in as {}, but this one is {}. Nothing changed. Your browser may be signed in to the other account: try again and open the link in a private window.",
+            name(&replacement_identity.email),
+            name(&existing_identity.email)
         )));
     }
     let stored_email = record
@@ -3180,8 +3304,69 @@ fn replace_oauth_credential_with_timeout(
         }
     }
 
+    if adopts {
+        adopt_identity(&mut data, &number, &stored_email, &replacement_identity)?;
+    }
     clear_dead_login_record(&refresh_key, trimmed);
     Ok(())
+}
+
+/// Give an account added from a token the ids of the login that replaced it,
+/// in the list, in its saved settings and, when it is in use, in Claude's.
+fn adopt_identity(
+    data: &mut Map<String, Value>,
+    number: &str,
+    email: &str,
+    identity: &ResolvedIdentity,
+) -> Result<(), SwitchError> {
+    let in_use = current_account_number(data).as_deref() == Some(number);
+    let ids = [
+        ("accountUuid", &identity.uuid),
+        ("organizationUuid", &identity.organization_uuid),
+    ];
+    let with_ids = |text: &str| -> Result<Option<String>, SwitchError> {
+        let mut config: Value = serde_json::from_str(text)?;
+        let Some(named) = config
+            .get_mut("oauthAccount")
+            .and_then(Value::as_object_mut)
+        else {
+            return Ok(None);
+        };
+        for (key, id) in ids {
+            if let Some(id) = id {
+                named.insert(key.to_string(), Value::String(id.clone()));
+            }
+        }
+        Ok(Some(serde_json::to_string_pretty(&config)?))
+    };
+    if let Some(body) = read_account_config(number, email)
+        .map(|text| with_ids(&text))
+        .transpose()?
+        .flatten()
+    {
+        write_account_config(number, email, &body)?;
+    }
+    if in_use {
+        let path = paths::global_config_path();
+        if let Some(body) = with_ids(&std::fs::read_to_string(&path)?)? {
+            atomic_write(&path, body.as_bytes())?;
+        }
+    }
+    if let Some(record) = data
+        .get_mut("accounts")
+        .and_then(|accounts| accounts.get_mut(number))
+        .and_then(Value::as_object_mut)
+    {
+        for (key, id) in [
+            ("uuid", &identity.uuid),
+            ("organizationUuid", &identity.organization_uuid),
+        ] {
+            if let Some(id) = id {
+                record.insert(key.to_string(), Value::String(id.clone()));
+            }
+        }
+    }
+    write_sequence_data(data)
 }
 
 fn add_oauth_credential_with_timeout(
@@ -3248,6 +3433,7 @@ fn add_oauth_credential_with_timeout(
         ) {
             return Err(SwitchError::AlreadyRegistered(existing_num));
         }
+        refuse_token_twin(&accounts_snapshot, &new_identity)?;
     }
     if !identity_resolved {
         log::warn!(

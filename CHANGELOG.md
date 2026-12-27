@@ -13,6 +13,47 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.6.0] - 2026-12-27
+
+Sign-ins that can't get stuck, and linked folders on Windows.
+
+### Added
+
+- **Link a folder to one account on Windows too.** It works like on Mac and Linux: pick an account next
+  to the folder, open a new terminal, and `claude` uses it there, in its subfolders and in its git
+  worktrees. It works in PowerShell, Command Prompt and Git Bash. A small program named `claude` is put
+  first in your user `Path` when you link the first folder and taken away with the last one; it picks
+  the account and starts the real Claude Code. If another `claude` comes first on your computer, the
+  Folders page says so. Uninstalling the app unlinks everything first. Not for WSL.
+- **Cancel sign-in.** The box that waits for a sign-in now has a Cancel button, and hiding it no longer
+  leaves you stuck: "Add account" reads "Signing in…" and brings it back. The box also says what to do
+  when the browser doesn't open or shows a code.
+- **An account that isn't in your list is offered.** When Claude Code uses one, Home and the widget name
+  it and let you add it.
+
+### Changed
+
+- **Switching away from an account that isn't in your list adds it first**, so you can switch back.
+  Until now its sign-in was only set aside, with no way back in the app.
+- Accounts added from a token have a **Sign in instead** button that replaces the token with a normal
+  sign-in, in the same place in your list.
+- A switch or sign-in made outside the app now shows within seconds instead of minutes.
+- The app's log says which account was switched to which, and whether by you, by auto-switch or outside
+  the app.
+- "Is hardly used" on the Usage page waits for 3 days of readings.
+
+### Fixed
+
+- **"Sign in with Claude" could never finish on a Mac.** Claude Code keeps a new sign-in in the
+  Keychain there, and the app only looked for a file.
+- **A sign-in that broke locked the app for 10 minutes** on Windows and Mac. Closing the window now ends
+  the wait at once, and after an error the window stays open so you can read why.
+- Signing in again to an account that was added from a token was refused even with the right account, and
+  adding it once more made a second row.
+- Signing in with the wrong account in the browser now says which account it was and what to do.
+- Settings: "Advanced" in the side list opens that section. Search: "Add an account" shows the same
+  choices as the button. The widget no longer keeps an empty space under the list after a switch.
+
 ## [0.5.0] - 2026-12-26
 
 A Folders page, and each folder can have its own account.

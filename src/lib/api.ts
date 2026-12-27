@@ -419,6 +419,11 @@ export async function interactiveLogin(alias?: string): Promise<Snapshot> {
   return call<Snapshot>("interactive_login", { alias });
 }
 
+/** Gives up on the sign-in that is waiting. Its own call then rejects as cancelled. */
+export async function cancelLogin(): Promise<void> {
+  if (hasBackend()) await call<void>("cancel_login");
+}
+
 /**
  * Re-authenticate one existing account in place. The backend proves the
  * isolated login belongs to `accountNumber`; a different or unresolved

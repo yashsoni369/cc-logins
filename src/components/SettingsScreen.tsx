@@ -389,12 +389,17 @@ export default function SettingsScreen({
     commitField("strategy", STRATEGIES[to]!.id);
   };
 
+  const showSection = (id: string) => {
+    const section = document.getElementById(`set-${id}`);
+    if (id === "advanced") section?.querySelector("details")?.setAttribute("open", "");
+    section?.scrollIntoView({ block: "start" });
+  };
 
   return (
     <div className="sets">
       <nav aria-label="Settings sections">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => document.getElementById(`set-${id}`)?.scrollIntoView({ block: "start" })}>
+          <button key={id} type="button" onClick={() => showSection(id)}>
             {label}
           </button>
         ))}

@@ -14,7 +14,7 @@ import { accountColour } from "@/lib/accountColour";
 import { ageText, bigLabel, bigText, DASH, describe, isMismatched, isSignedOut, isStale, moneyText, refillText, shown, type Face } from "@/lib/notchFace";
 import { lastsText } from "@/lib/notchForecast";
 import { refillTime } from "@/lib/words";
-import { displayName, isApiAccount } from "@/types";
+import { displayName, isApiAccount, maskEmail } from "@/types";
 
 export interface QuickLookProps {
   data: NotchData;
@@ -101,7 +101,9 @@ export default function QuickLook({ data, actions, secondsLeft, now, onExpand, o
           ? ["No accounts yet", "Add one and it shows up here.", "Open CC Logins", onOpenAdd]
           : data.state === "failed"
             ? ["Can't load your accounts", "They are safe. Try again in a moment.", "Try again", onRetry]
-            : ["No account is in use", "Pick one to switch to.", "See all accounts", onExpand];
+            : data.unlisted
+              ? ["Not in your list yet", `Claude Code uses ${maskEmail(data.unlisted)}.`, "Open CC Logins", onOpenAdd]
+              : ["No account is in use", "Pick one to switch to.", "See all accounts", onExpand];
     return (
       <div className="nlook" role={data.state === "loading" ? "status" : undefined}>
         {data.state === "loading" && <WaterLoader />}

@@ -216,6 +216,7 @@ impl From<LoginError> for IpcError {
             LoginError::TimedOut => IpcError::TimedOut(e.to_string()),
             LoginError::ClaudeNotInstalled(_) => IpcError::PrerequisiteMissing(e.to_string()),
             LoginError::NoTerminalAvailable => IpcError::NoTerminalAvailable(e.to_string()),
+            LoginError::TerminalRefused => IpcError::PrerequisiteMissing(e.to_string()),
             LoginError::BadCredential(_) => IpcError::Credential(e.to_string()),
             LoginError::Io(_) => IpcError::Internal(e.to_string()),
         }
@@ -430,7 +431,13 @@ pub async fn switch_account_for(
     // doesn't leave the tray sitting on the outgoing account's stale number.
     crate::poller::publish_switching(app);
 
+    let kept = switcher::keep_unlisted_login();
+    let from = kept.or_else(|| accounts.iter().find(|a| a.active).map(|a| a.number));
     switcher::switch_to(target).await?;
+    log::info!(
+        "switched by hand: account {} to {account_number}",
+        from.map_or_else(|| "not in the list".into(), |n| n.to_string())
+    );
 
     // Bypass the cache: it holds the pre-switch state by definition, and
     // showing the user the state from before their own action is a lie.
@@ -503,14 +510,27 @@ pub async fn interactive_login(
         .map(std::path::PathBuf::from);
     let outcome = login::interactive_login(setting).await?;
     refuse_if_recovery_required()?;
-    switcher::add_oauth_credential(
+    let added = switcher::add_oauth_credential(
         &outcome.credentials,
         outcome.email.as_deref(),
         alias.as_deref(),
-    )?;
+    );
+    if let (Err(SwitchError::AlreadyRegistered(_)), Some(email)) = (&added, &outcome.email) {
+        return Err(IpcError::InvalidInput(format!(
+            "You signed in as {}, which is already here. To add another account, try again and open the link in a private window.",
+            crate::model::mask_email(email)
+        )));
+    }
+    added?;
     let snap = snapshot_uncached(&state).await?;
     crate::poller::publish_snapshot(&app, &snap);
     Ok(snap)
+}
+
+/// Give up on the sign-in that is waiting. Its own call then ends as cancelled.
+#[tauri::command]
+pub fn cancel_login() {
+    login::cancel();
 }
 
 /// Re-authenticate one existing slot without creating a duplicate account.
@@ -533,13 +553,30 @@ pub async fn relogin_account(
         .map(std::path::PathBuf::from);
     let outcome = login::interactive_login(setting).await?;
     refuse_if_recovery_required()?;
+    let key = || {
+        let accounts = switcher::read_accounts().unwrap_or_default();
+        let account = accounts.iter().find(|a| a.number == account_number);
+        account.map(crate::model::Account::stable_key)
+    };
+    let before = key();
     switcher::replace_oauth_credential(
         account_number,
         &outcome.credentials,
         outcome.uuid.as_deref(),
         outcome.email.as_deref(),
         outcome.organization_uuid.as_deref(),
-    )?;
+    )
+    .map_err(|error| match error {
+        SwitchError::InvalidCredential(why) => IpcError::InvalidInput(why),
+        other => other.into(),
+    })?;
+    if let (Some(before), Some(after), Some(history)) = (before, key(), state.history.as_ref()) {
+        if before != after {
+            if let Err(error) = history.rename_account(&before, &after) {
+                log::warn!("could not move account {account_number}'s past usage: {error}");
+            }
+        }
+    }
     let snap = snapshot_uncached(&state).await?;
     crate::poller::publish_snapshot(&app, &snap);
     Ok(snap)

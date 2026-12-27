@@ -222,12 +222,29 @@ impl Default for SearchContext {
     }
 }
 
+/// `PATH` without this app's own launcher, which only starts Claude Code.
+fn path_without_launcher() -> Option<OsString> {
+    let path = std::env::var_os("PATH")?;
+    if !cfg!(windows) {
+        return Some(path);
+    }
+    // `links.rs` writes its list next to the launcher's folder.
+    let ours = |dir: &Path| {
+        dir.ends_with("homes/bin")
+            && dir
+                .parent()
+                .is_some_and(|homes| homes.join("links.tsv").exists())
+    };
+    let kept = std::env::split_paths(&path).filter(|dir| !ours(dir));
+    Some(std::env::join_paths(kept).unwrap_or(path.clone()))
+}
+
 impl SearchContext {
     fn from_env() -> Self {
         Self {
             platform: Platform::detect(),
             home: home_dir(),
-            path_var: std::env::var_os("PATH"),
+            path_var: path_without_launcher(),
             pathext: env_non_empty("PATHEXT"),
             app_data: env_non_empty("APPDATA").map(PathBuf::from),
             local_app_data: env_non_empty("LOCALAPPDATA").map(PathBuf::from),
@@ -625,7 +642,7 @@ const PROBE_READ_CAP: u64 = 4096;
 const PROBE_OUTPUT_CAP: u64 = 1 << 20;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Ask `claude` for its version, as `major.minor.patch`.
 ///
@@ -702,7 +719,7 @@ fn run_bounded(cmd: &mut std::process::Command, timeout: std::time::Duration) ->
 }
 
 /// Kill a probe that is still running, and what it started.
-fn kill_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         // The probe leads its own process group (`run_bounded` made it), and it

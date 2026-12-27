@@ -653,6 +653,7 @@ export default function NotchPanel() {
           secondsLeft={secondsLeft}
           needsRepair={phase?.kind === "recoveryRequired"}
           state={data.state}
+          unlisted={data.unlisted !== null}
           onExpand={expand}
           onOpenAdd={openAddAccount}
         />

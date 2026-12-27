@@ -21,7 +21,7 @@ import {
   type Slot,
 } from "@/lib/usageView";
 import { clockAt, dollars, monthDay } from "@/lib/words";
-import { displayName, isApiAccount, stableKey, type Account, type DayStat, type Sample } from "@/types";
+import { displayName, isApiAccount, shortName, stableKey, type Account, type DayStat, type Sample } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import { LoadingPane } from "../Loading";
 import Segmented from "../ui/Segmented";
@@ -34,6 +34,7 @@ const SAMPLE_HOURS = 14 * 24;
 const ALL_DAYS = 365;
 /** Under this across the whole range, an account hardly did anything. */
 const HARDLY = 20;
+const ENOUGH_DAYS = 3;
 
 interface Recorded {
   samples: Sample[];
@@ -165,6 +166,8 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
   for (const r of rows) {
     if (r.peak === null || r.peak >= HARDLY || rows.length < 2) continue;
     const paused = isPaused(r.account);
+    // One quiet afternoon says nothing about an account.
+    if (!paused && (recorded.get(r.account.number)?.daily.length ?? 0) < ENOUGH_DAYS) continue;
     said.push({
       key: `idle-${r.account.number}`,
       bold: `${displayName(r.account)} is hardly used.`,
@@ -245,7 +248,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
                     <span className="lab">
                       <Avatar account={r.account} small />
                       <span>
-                        <b>{displayName(r.account)}</b>
+                        <b title={displayName(r.account)}>{shortName(r.account)}</b>
                         <span className="s m">{r.peak === null ? "No usage" : `Highest ${r.peak}%`}</span>
                       </span>
                     </span>

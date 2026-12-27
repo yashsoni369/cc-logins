@@ -47,7 +47,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
     );
   }
 
-  const { folders, missing, canLink } = scan;
+  const { folders, missing, canLink, linkProblem } = scan;
   const open = folders.filter((f) => f.openChats > 0).length;
   const wanted = query.trim().toLowerCase();
   const rows = folders.filter((f) => f.place.toLowerCase().includes(wanted) || f.path.toLowerCase().includes(wanted));
@@ -72,6 +72,11 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
 
   const age = at === null ? null : Math.max(0, (now - at) / 1000);
   const read = failed ? "Couldn't check" : age === null ? "Check now" : ago(age);
+  const noneToPick =
+    canLink && accounts.length > 0 && accounts.every((a) => whyNot(a) !== "") &&
+    (accounts.length === 1 && active
+      ? "To give a folder its own account, add a second account first: the only one here is in use everywhere."
+      : "None of your accounts can be linked right now: the one in use and API keys can't.");
   const notes = [
     missing > 0 && `${plural(missing, "folder that isn't", "folders that aren't")} on this computer any more ${missing === 1 ? "is" : "are"} left out.`,
     hasWsl && "Folders inside WSL aren't listed.",
@@ -145,6 +150,12 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
         )}
       </div>
 
+      {noneToPick && folders.length > 0 && <p className="s m fnote">{noneToPick}</p>}
+      {linkProblem && (
+        <p className="note" role="alert">
+          {linkProblem}
+        </p>
+      )}
       {linked.length > 0 && table(linked)}
       {linked.length > 0 && <p className="s m fnote">Open a new terminal and start Claude in the folder. Chats that are already open keep the account they started with.</p>}
       {linked.length > 0 && others.length > 0 && (

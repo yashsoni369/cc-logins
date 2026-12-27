@@ -42,6 +42,8 @@ pub mod switcher;
 pub mod tray;
 pub mod tray_menu;
 pub mod usage_cache;
+#[cfg(windows)]
+mod windows_launcher;
 pub mod wsl;
 
 #[cfg(test)]
@@ -346,6 +348,7 @@ pub fn run() {
             commands::switch_account,
             commands::add_current_account,
             commands::interactive_login,
+            commands::cancel_login,
             commands::relogin_account,
             commands::add_token,
             commands::set_account_enabled,
@@ -417,11 +420,13 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     poller::run(poller_handle, policy_rx).await;
                 });
+                tauri::async_runtime::spawn(poller::watch_login(handle.clone()));
             }
 
             // Off the UI thread: it waits on the vault lock. After the
             // single-instance check, so a rejected second launch never sweeps.
             tauri::async_runtime::spawn_blocking(sweep_orphaned_backups);
+            tauri::async_runtime::spawn_blocking(links::refresh_launcher);
 
             // Dollar figures for API-key accounts. Independent of the quota
             // poller and its budget; the next poll publishes what this reads.

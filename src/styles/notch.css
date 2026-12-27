@@ -644,6 +644,9 @@ b.bad {
   flex: 0 1 auto;
   min-height: 118px;
 }
+.npanel > .nlist:has(> :only-child) {
+  min-height: 56px;
+}
 .npace {
   display: flex;
   align-items: center;
