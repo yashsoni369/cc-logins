@@ -41,7 +41,8 @@ Sign-ins that can't get stuck, linked folders on Windows, and limits you can rea
   at it or click it for one plain list of your accounts, with a Switch button on each. It closes by itself
   2 seconds after the pointer leaves.
 - **Home shows the account in use as two small graphs**, one for 5h and one for 7d, each with whether it
-  will last until it resets.
+  will last until it resets. 7d goes by your average since the last reset, so one busy afternoon no longer
+  counts as a pace you keep up day and night.
 - In the widget and the panel, checking the numbers and opening the app moved into the ⋯ menu. Pausing an
   account is in the app only.
 - **Switching away from an account that isn't in your list adds it first**, so you can switch back.

@@ -4,6 +4,7 @@ import type { GlideData, GlidePoint } from "@/components/home/Glide";
 import type { DisplayMode } from "@/lib/displayMode";
 import { runsOutAt } from "@/lib/forecast";
 import { leftPct, type Money, type PlanLimit, type Reading } from "@/lib/limits";
+import { averagePace } from "@/lib/runway";
 import type { ClockFormat } from "@/lib/time";
 import { clockAt, dayName, dollars, duration, monthDay, refillTime, shownPct } from "@/lib/words";
 import type { Account, DayStat, Sample } from "@/types";
@@ -71,7 +72,12 @@ export function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Pl
   const runs = all.filter((run) => run.length > 1);
 
   const left = 100 - limit.used;
-  const out = left > 0 ? runsOutAt(accounts, limit, samplesOf, now) : now;
+  let out = left > 0 ? runsOutAt(accounts, limit, samplesOf, now) : now;
+  // Nobody works day and night: past the next hours, a week goes by its average since the last reset.
+  if (!five && left > 0 && (out === null || out - now > 5 * HOUR)) {
+    const usual = averagePace(limit.used, limit.resetsAt, span, now);
+    out = usual ? now + (left / usual) * HOUR : null;
+  }
   const ahead: GlidePoint | null =
     out === null || left <= 0 ? null : out < to ? { t: out, h: height(100) } : { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };
   return {

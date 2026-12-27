@@ -34,14 +34,14 @@ with your credentials.
 
 ## What it does
 
-![Home on a Mac in dark mode: how long you are covered, the account in use with 39% of its 5-hour limit
-left, the other accounts with a Switch button, and the widget on the right edge of the
+![Home on a Mac in dark mode: how long you are covered, the account in use with a small graph for its 5h
+and 7d limits, the other accounts with a Switch button, and the widget on the right edge of the
 screen.](docs/screenshots/desktop-dark.png)
 
 **See what's left**
 
-- Every account in one place: the 5-hour limit, the week, and Fable if your plan has it, each with
-  its exact reset time.
+- Every account in one place, in the same short lines everywhere: **5h** (the 5-hour limit), **7d** (the
+  weekly limit) and **Fable** if your plan has it, each with the percent used and when it resets.
 - How long you are covered, and which account carries you when.
 - A small widget on the right edge of the screen, or an icon near the clock.
 
@@ -244,19 +244,20 @@ running before trusting it with your tokens.** Building from source remains the 
 
 ## The widget
 
-![The widget in its three sizes: the small tab with rings, the quick look, and the full panel with a
-Switch button on every account.](docs/screenshots/widget.png)
+![The widget closed, with a ring and a line for each limit of the account in use, and open, as a list of
+every account with a Switch button.](docs/screenshots/widget.png)
 
-A small tab on the right edge of your main screen. It has three sizes:
+A small tab on the right edge of your main screen:
 
-- **The tab**: rings for the account in use, with the number that matters most under them. The
-  outer ring is the 5-hour limit, then the week, then Fable if your plan has it. The small bars
-  below are your other accounts.
-- **Quick look**: rest the pointer on the tab. It shows each limit with what is left and when it
-  resets. Resting on it never switches anything. When auto-switch is about to move, it opens by
-  itself with a countdown and a **Switch now** button.
-- **The full panel**: click it. Every account, with a **Switch** button, the auto-switch toggle and
-  a refresh button. **Esc**, the close button or clicking elsewhere folds it back.
+- **Closed**, it shows the account in use: one ring and one line for each limit it has. **5h** is the
+  5-hour limit, **7d** the weekly one, and **Fable** is there if your plan has it.
+- **Open**, it is one plain list of your accounts, with what is used, when it resets and a **Switch**
+  button. Point at the tab or click it. It closes by itself 2 seconds after the pointer leaves, or at once
+  with **Esc** or a click elsewhere. Pointing at it never switches anything.
+- When auto-switch is about to move, it opens by itself with a countdown and a **Switch now** button.
+- **⋯** has the rest: check the numbers now, open the app, settings, hide the widget and quit.
+
+Prefer what is left? **Settings → On your screen → Show me** flips every number.
 
 Drag the short line at the bottom to move the widget up or down; with the keyboard, use the arrow
 keys, Page Up/Down, Home and End. On Linux it is a plain square panel rather than a curved one.
@@ -272,7 +273,7 @@ buttons.](docs/screenshots/popover.png)
 
 Turn off **Settings → On your screen → Widget on the screen edge** and CC Logins becomes an icon near
 the clock (in the menu bar on macOS). The icon is a small version of the rings: the outer one is the
-5-hour limit, the inner one the week. It turns amber, then red, as a limit gets close, and a dot
+5-hour limit, the inner one the weekly limit. It turns amber, then red, as a limit gets close, and a dot
 appears in the middle. Click it for the same panel.
 
 While the widget is showing, the icon is hidden. It comes back by itself when the widget can't be
@@ -303,12 +304,13 @@ Every name and number in these pictures is made up.
 
 ### Home
 
-![Home: how long you are covered, the account in use with 39% of its 5-hour limit left, and the other
-accounts with what is left and when it resets.](docs/screenshots/home.png)
+![Home: how long you are covered, two small graphs for the account in use, and the other accounts with
+what is used and when it resets.](docs/screenshots/home.png)
 
 The line at the top says how long you are covered. The strip below
-shows which account carries you when. The big card is the account in use; the others are next to it,
-each with what is left, the reset time and a **Switch** button.
+shows which account carries you when. The big card is the account in use,
+with a small graph for each limit: how it went since the last reset, and whether it will last until the
+next one. The others are next to it, each with what is used, the reset time and a **Switch** button.
 
 ### Folders
 
@@ -351,7 +353,7 @@ day.](docs/screenshots/usage.png)
 
 Click an account to see each of its limits on its own line, or beside another account.
 
-![One account in detail, with its 5-hour, week and Fable lines, compared with a second
+![One account in detail, with its 5h, 7d and Fable lines, compared with a second
 account.](docs/screenshots/compare.png)
 
 ### Settings
@@ -384,7 +386,7 @@ warning."](docs/screenshots/settings.png)
 
 Anthropic's usage endpoint allows only about 30 reads per hour per account, so how often
 the app checks is fixed: about every 5 minutes, sooner when an account is nearly empty, and less often
-after Claude refuses a check. The refresh button on Home and in the panel checks at once, within the
+after Claude refuses a check. The refresh button on Home and **Check the numbers now** in the ⋯ menu check at once, within the
 same limit. When a check is refused, the last numbers stay on screen with their age.
 
 ## Troubleshooting

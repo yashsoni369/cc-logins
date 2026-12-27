@@ -1320,11 +1320,9 @@ pub fn notch_commit_offset(
 /// Start the task that reports the pointer entering and leaving the notch.
 /// One task at most; it ends by itself once the notch is hidden.
 ///
-/// Polls only while the notch is collapsed or peeking (a peek opened by this
-/// fallback must also see the pointer leave) and not at all while expanded. It
-/// polls at 10 Hz when the cursor is within 64 logical px of the right edge or
-/// inside the notch, and at 2 Hz otherwise, so an idle notch costs next to
-/// nothing (P-4).
+/// Polls in every size, since an open notch must also see the pointer leave:
+/// at 10 Hz when the cursor is near the right edge or inside the notch, and at
+/// 2 Hz otherwise, so an idle notch costs next to nothing (P-4).
 ///
 /// The task itself runs on the async runtime, but everything that reads
 /// AppKit (the monitor list, the window, the cursor) is read in
