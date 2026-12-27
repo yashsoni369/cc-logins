@@ -35,7 +35,7 @@ export default function LimitLines({ account, mode, clock, now, old = false }: {
       {planLimits(account).map((limit) => (
         <span className="ll" key={limit.id}>
           <span className="ll-name" title={limit.name}>{limit.name}</span>{" "}
-          <b className={limit.used === null ? undefined : toneOf(100 - limit.used)}>
+          <b className={limit.used === null ? undefined : toneOf(shownPct(limit.used, "left"))}>
             {limit.used === null ? "–" : `${shownPct(limit.used, mode)}%`}
             {limit.used !== null && <span className="ll-word"> {mode}</span>}
           </b>{" "}

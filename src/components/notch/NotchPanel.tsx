@@ -257,8 +257,8 @@ export default function NotchPanel() {
     if (collapseTimer.current !== null) return;
     const fold = () => {
       collapseTimer.current = null;
-      // Its own menu is open: look again once it may have closed.
-      if (rootRef.current?.querySelector(".nmenu")) {
+      // Its own menu is in use: look again once it may have closed. Without the focus nobody is using it.
+      if (rootRef.current?.querySelector(".nmenu") && document.hasFocus()) {
         collapseTimer.current = setTimeout(fold, COLLAPSE_DELAY_MS);
         return;
       }

@@ -76,7 +76,9 @@ export function planGlide({ accounts, samples, samplesOf, now, mode, clock }: Pl
   // Nobody works day and night: past the next hours, a week goes by its average since the last reset.
   if (!five && left > 0 && (out === null || out - now > 5 * HOUR)) {
     const usual = averagePace(limit.used, limit.resetsAt, span, now);
-    out = usual ? now + (left / usual) * HOUR : null;
+    // The first half day has no average yet: only a pace that ends it within a day counts.
+    if (usual !== null) out = usual > 0 ? now + (left / usual) * HOUR : null;
+    else if (out !== null && out - now > DAY) out = null;
   }
   const ahead: GlidePoint | null =
     out === null || left <= 0 ? null : out < to ? { t: out, h: height(100) } : { t: to, h: height(100 - left * (1 - (to - now) / (out - now))) };

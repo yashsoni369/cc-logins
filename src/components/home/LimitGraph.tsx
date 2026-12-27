@@ -23,7 +23,7 @@ const MARKS = { ok: "M5 12.5l4.5 4.5L19 7.5", warn: "M12 5v9M12 18.5v.2", bad: "
 export default function LimitGraph({ limit, input, old, ended }: {
   limit: PlanLimit & { used: number };
   input: PlanInput;
-  /** The reading is an old one. */
+  /** The reading is an old one, so nothing is forecast from it. */
   old: boolean;
   /** Signed out: nothing is used now, so nothing is forecast. */
   ended: boolean;
@@ -32,7 +32,7 @@ export default function LimitGraph({ limit, input, old, ended }: {
   const { clock, now, mode } = input;
   const data = planGlide(input, limit);
   const { from, to, runs, guess, current, refill } = data;
-  const ahead = ended ? null : data.ahead;
+  const ahead = ended || old ? null : data.ahead;
   const five = limit.kind === "fiveHour";
   const x = (t: number) => Math.max(0, Math.min(1, (t - from) / (to - from))) * 100;
   const y = (h: number) => 100 - Math.max(0, Math.min(100, h));

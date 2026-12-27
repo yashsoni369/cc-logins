@@ -123,10 +123,14 @@ fn limit_texts(account: &Account, mode: DisplayMode) -> Vec<String> {
     plan.chain(models)
         .filter(|(_, window)| window.pct.is_finite())
         .map(|(name, window)| {
-            let used = window.pct.clamp(0.0, 100.0);
+            // As `shownPct` in words.ts: a little left is never rounded to 0.
+            let left = match window.pct {
+                p if p >= 100.0 => 0.0,
+                p => (100.0 - p.max(0.0)).round().max(1.0),
+            };
             let shown = match mode {
-                DisplayMode::Used => used,
-                DisplayMode::Left => 100.0 - used,
+                DisplayMode::Used => 100.0 - left,
+                DisplayMode::Left => left,
             };
             format!("{} {shown:.0}%", name.replace('&', "&&"))
         })
