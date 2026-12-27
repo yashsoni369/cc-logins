@@ -1,6 +1,6 @@
 [package]
 name = "cc-logins"
-version = "0.5.0"
+version = "0.6.0"
 # Kept byte-identical to package.json's `description` and tauri.conf.json's
 # `bundle.shortDescription`. Tauri falls back to these Cargo fields when the
 # bundle config omits them, and they surface in the deb/RPM metadata, so drift
@@ -88,6 +88,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_IO",
   "Win32_System_Threading",
   "Win32_Security_Cryptography",
+  # The launcher for linked folders: the user's Path, and telling Explorer.
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

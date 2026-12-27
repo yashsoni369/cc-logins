@@ -42,6 +42,8 @@ pub mod switcher;
 pub mod tray;
 pub mod tray_menu;
 pub mod usage_cache;
+#[cfg(windows)]
+mod windows_launcher;
 pub mod wsl;
 
 #[cfg(test)]
@@ -240,7 +242,14 @@ pub fn run() {
     // popover is one of them: it is hidden, but its JS still executes and calls
     // `snapshot` on mount, which produced "state not managed for field `state`"
     // when `AppState` was only managed inside `setup`.
-    let context = tauri::generate_context!();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // GTK holds a fixed-size window at 200x200 and ignores every `set_size`, so
+    // there the widget and the tray panel have to be resizable.
+    #[cfg(target_os = "linux")]
+    for window in &mut context.config_mut().app.windows {
+        window.resizable = true;
+    }
 
     // Same derivation Tauri's `app_data_dir()` uses — `dirs::data_dir()` joined
     // with the identifier — taken from the generated context rather than
@@ -346,6 +355,7 @@ pub fn run() {
             commands::switch_account,
             commands::add_current_account,
             commands::interactive_login,
+            commands::cancel_login,
             commands::relogin_account,
             commands::add_token,
             commands::set_account_enabled,
@@ -417,11 +427,13 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     poller::run(poller_handle, policy_rx).await;
                 });
+                tauri::async_runtime::spawn(poller::watch_login(handle.clone()));
             }
 
             // Off the UI thread: it waits on the vault lock. After the
             // single-instance check, so a rejected second launch never sweeps.
             tauri::async_runtime::spawn_blocking(sweep_orphaned_backups);
+            tauri::async_runtime::spawn_blocking(links::refresh_launcher);
 
             // Dollar figures for API-key accounts. Independent of the quota
             // poller and its budget; the next poll publishes what this reads.

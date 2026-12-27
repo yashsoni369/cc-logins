@@ -1,6 +1,6 @@
-/** The notch at rest, 58 px wide: the account in use as rings, the others as small meters. */
+/** The notch at rest, 76 px wide: the account in use only, one ring and one line per limit. */
 
-import Rings from "@/components/notch/Rings";
+import Rings, { ringColour } from "@/components/notch/Rings";
 import WaterLoader from "@/components/WaterLoader";
 import { accountColour } from "@/lib/accountColour";
 import {
@@ -18,7 +18,6 @@ import {
   type DisplayMode,
   type Face,
 } from "@/lib/notchFace";
-import { METER_ROOM, slotAccounts } from "@/lib/notchSlots";
 import type { Account } from "@/types";
 
 const NO_READING: Face = { limits: [], money: null, by: null, left: null };
@@ -31,23 +30,13 @@ export interface TabProps {
   secondsLeft: number | null;
   needsRepair: boolean;
   state: "loading" | "empty" | "failed" | "ready";
+  /** Claude Code uses an account that isn't in the list. */
+  unlisted?: boolean;
   onExpand: () => void;
   onOpenAdd: () => void;
 }
 
-function Meter({ account, mode, countFable }: { account: Account; mode: DisplayMode; countFable: boolean }) {
-  const face = accountFace(account, countFable);
-  const broken = isSignedOut(account) || isMismatched(account);
-  const fill = face.left === null ? null : face.by?.kind === "money" ? face.left : shown(face.left, mode);
-  const kind = broken ? " x" : fill === null ? " none" : "";
-  return (
-    <span className={`nmeter k${accountColour(account)}${kind}${isPaused(account) ? " off" : ""}`}>
-      {!broken && fill !== null && <i style={{ height: `${Math.max(fill, 6)}%` }} />}
-    </span>
-  );
-}
-
-export default function Tab({ accounts, active, mode, countFable, secondsLeft, needsRepair, state, onExpand, onOpenAdd }: TabProps) {
+export default function Tab({ accounts, active, mode, countFable, secondsLeft, needsRepair, state, unlisted, onExpand, onOpenAdd }: TabProps) {
   if (state === "empty") {
     return (
       <button type="button" className="ntab k1" aria-label="CC Logins. No accounts yet. Open the app to add one." onClick={onOpenAdd}>
@@ -58,7 +47,7 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
     );
   }
   if (state !== "ready" || !active) {
-    const words = state === "loading" ? "Loading" : state === "failed" ? "Can't load your accounts" : "No account is in use";
+    const words = state === "loading" ? "Loading" : state === "failed" ? "Can't load your accounts" : unlisted ? "Claude Code uses an account that isn't in your list" : "No account is in use";
     return (
       <button type="button" className="ntab k1" aria-label={`CC Logins. ${words}. Open`} title={words} onClick={onExpand}>
         {state === "loading" && <span role="status" className="sr-only">Loading</span>}
@@ -74,8 +63,6 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
   const signedOut = isSignedOut(active) || isMismatched(active);
   const trouble = needsRepair || signedOut;
   const others = accounts.filter((account) => account.number !== active.number);
-  // The last two meters' room goes to "+N" when not all of them fit.
-  const { visible, overflow } = slotAccounts(others, null, others.length <= METER_ROOM ? METER_ROOM : METER_ROOM - 2);
   const urgent = others.filter((account) => toneFor(accountFace(account, countFable).left) !== "ok" && !isPaused(account));
   const age = isStale(active) ? ageText(active) : null;
 
@@ -98,23 +85,31 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
       onClick={onExpand}
     >
       <Rings face={signedOut ? NO_READING : face} mode={mode} />
-      {trouble ? <b className="bad">!</b> : <b className={text.number.length > 4 ? "long" : undefined}>{text.number}</b>}
-      {secondsLeft !== null ? (
-        <small className="warn">in {secondsLeft}s</small>
-      ) : trouble ? (
-        <small className="bad">{needsRepair ? "restart" : "sign in"}</small>
+      {trouble ? (
+        <>
+          <b className="bad">!</b>
+          <small className="bad">{needsRepair ? "restart" : "sign in"}</small>
+        </>
+      ) : face.by?.kind === "limit" ? (
+        <>
+          <span className="ntab-lines">
+            {face.limits.slice(0, 3).map((limit, index) => (
+              <span className="ntab-line" key={`${limit.key}:${limit.label}`}>
+                <span style={{ color: ringColour(index, limit.left) }}>{limit.label}</span>
+                <b>{limit.left === null ? DASH : `${shown(limit.left, mode)}%`}</b>
+              </span>
+            ))}
+          </span>
+          {secondsLeft === null && <small>{mode}</small>}
+        </>
       ) : (
-        <small>{text.label}</small>
+        <>
+          <b className={text.number.length > 4 ? "long" : undefined}>{text.number}</b>
+          {secondsLeft === null && <small>{text.label}</small>}
+        </>
       )}
+      {secondsLeft !== null && !trouble && <small className="warn">in {secondsLeft}s</small>}
       {age && <small className="old">{age} old</small>}
-      {visible.length > 0 && (
-        <span className="nmeters" aria-hidden="true">
-          {visible.map((account) => (
-            <Meter key={account.number} account={account} mode={mode} countFable={countFable} />
-          ))}
-          {overflow > 0 && <small>+{overflow}</small>}
-        </span>
-      )}
     </button>
   );
 }

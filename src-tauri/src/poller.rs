@@ -79,6 +79,8 @@
 //! data this process doesn't control (network responses, disk state).
 
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -1084,6 +1086,10 @@ pub(crate) struct TrayCache(Mutex<Option<u64>>);
 /// already relied on) since a panic here must not kill the poller task or
 /// unwind through a `#[tauri::command]` either.
 pub fn publish_snapshot(app: &AppHandle, snapshot: &Snapshot) {
+    if let Ok(mut shown) = LAST_SHOWN.lock() {
+        *shown = Some(snapshot.clone());
+        SHOWN.fetch_add(1, Ordering::SeqCst);
+    }
     let spec = tray_spec_for(snapshot, ambient_theme_cached());
     paint_icon(app, spec);
     // Coalesced and applied off this thread; see `tray_menu::schedule_update`.
@@ -1461,6 +1467,69 @@ pub async fn run(
     }
 }
 
+/// The snapshot sent out last, for [`watch_login`] to correct.
+static LAST_SHOWN: Mutex<Option<Snapshot>> = Mutex::new(None);
+/// Goes up with every snapshot sent out.
+static SHOWN: AtomicU64 = AtomicU64::new(0);
+
+/// How often Claude Code's own files are looked at for a sign-in made elsewhere.
+const LOGIN_WATCH: Duration = Duration::from_secs(5);
+
+/// Notice a sign-in or switch made outside the app within seconds. Only file
+/// times and the name in Claude's settings are read until one changes, and the
+/// numbers shown are the saved ones: this never asks Claude anything.
+pub async fn watch_login(app: AppHandle) {
+    let look = || {
+        let changed = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        (
+            changed(crate::paths::global_config_path()),
+            changed(crate::paths::credentials_path()),
+        )
+    };
+    let (mut times, mut name) = (look(), switcher::named_login());
+    loop {
+        tokio::time::sleep(LOGIN_WATCH).await;
+        let now = look();
+        if now == times {
+            continue;
+        }
+        // `times` moves on only once a change was dealt with, so one that
+        // couldn't be is looked at again next time.
+        let named = switcher::named_login();
+        if named == name && now.1 == times.1 {
+            times = now;
+            continue;
+        }
+        let state = app.state::<crate::commands::AppState>();
+        let seen = SHOWN.load(Ordering::SeqCst);
+        let last = LAST_SHOWN.lock().ok().and_then(|shown| shown.clone());
+        let Some(shown) = last.or_else(|| state.cached_snapshot(Duration::MAX)) else {
+            continue;
+        };
+        let was = shown.active_account_number;
+        let read = tokio::task::spawn_blocking(move || switcher::with_current_accounts(shown));
+        let Ok(Ok(snapshot)) = read.await else {
+            continue;
+        };
+        if SHOWN.load(Ordering::SeqCst) != seen {
+            // Newer numbers went out meanwhile; look again on top of those.
+            continue;
+        }
+        let is = snapshot.active_account_number;
+        if is != was && is != switcher::last_used_account() {
+            let text = |n: Option<u32>| n.map_or("not in the list".to_string(), |n| n.to_string());
+            log::info!(
+                "switched outside the app: account {} to {}",
+                text(was),
+                text(is)
+            );
+        }
+        (times, name) = (now, named);
+        state.store_snapshot(&snapshot);
+        publish_snapshot(&app, &snapshot);
+    }
+}
+
 /// Perform a decided switch, gated by the caller having already checked
 /// `auto_switch_enabled`. The switch runs in its own Tokio task so a panic is
 /// returned as a `JoinError` instead of killing the daemon loop. Nothing here
@@ -1474,6 +1543,7 @@ async fn perform_switch(app: &AppHandle, snapshot: &Snapshot, from: u32, to: u32
     let result = tokio::spawn(async move { switcher::switch_to(&target).await }).await;
     match result {
         Ok(Ok(())) => {
+            log::info!("switched by auto-switch: account {from} to {to}");
             let _ = app.emit(
                 "poller://switch-performed",
                 &serde_json::json!({ "from": from, "to": to, "ok": true }),

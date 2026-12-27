@@ -18,6 +18,7 @@ export interface RowError {
 
 export interface HomeActions {
   add: () => void;
+  addCurrent: () => void;
   open: (accountNumber: number) => void;
   switchTo: (accountNumber: number) => void;
   signIn: (accountNumber: number) => void;
@@ -39,6 +40,10 @@ interface HomeScreenProps {
   offline: boolean;
   actions: HomeActions;
   locked: boolean;
+  /** A sign-in is going on: the add buttons then lead back to it. */
+  waiting?: boolean;
+  /** The email Claude Code is signed in as, when it isn't in the list. */
+  unlisted?: string | null;
   switching: number | null;
   signingIn: number | null;
   errors: RowError[];
@@ -57,7 +62,7 @@ function useSecond(on: boolean, now: number): number {
 }
 
 export default function HomeScreen(props: HomeScreenProps) {
-  const { accounts, outlook, phase, auto, countFable, now, offline, actions, locked, errors } = props;
+  const { accounts, outlook, phase, auto, countFable, now, offline, actions, locked, waiting = false, unlisted = null, errors } = props;
   const clock = useClockFormat();
   const mode = useDisplayMode();
   const second = useSecond(phase?.kind === "warning", now);
@@ -67,14 +72,14 @@ export default function HomeScreen(props: HomeScreenProps) {
   const nextNumber = outlook.next?.number ?? null;
   const errorFor = (a: Account) => errors.find((e) => e.accountNumber === a.number)?.message ?? null;
 
-  const head = headline({ accounts, forecast: outlook.forecast, phase, auto, countFable, offline, next: outlook.next, now: second, clock, mode });
+  const head = headline({ accounts, forecast: outlook.forecast, phase, auto, countFable, offline, next: outlook.next, now: second, clock, mode, unlisted });
   const run = (a: HeadAction) => {
     if (a.do === "switch" || a.do === "use") actions.switchTo(a.account);
     else if (a.do === "signIn") actions.signIn(a.account);
     else actions[a.do]();
   };
   // These still work while a switch is stuck or the numbers are old.
-  const always = (a: HeadAction) => a.do === "restart" || a.do === "retry" || a.do === "stay";
+  const always = (a: HeadAction) => a.do === "restart" || a.do === "retry" || a.do === "stay" || (a.do === "add" && waiting);
 
   return (
     <>
@@ -87,8 +92,8 @@ export default function HomeScreen(props: HomeScreenProps) {
           {outlook.ready &&
             head.actions.map((a) => (
               <button key={a.label} type="button" className={`btn${a.main ? " p" : ""}`} disabled={locked && !always(a)} onClick={() => run(a)}>
-                {a.do === "add" && <Icon name="plus" />}
-                {a.label}
+                {a.do === "add" && !waiting && <Icon name="plus" />}
+                {a.do === "add" && waiting ? "Signing in…" : a.label}
               </button>
             ))}
         </div>
@@ -103,7 +108,6 @@ export default function HomeScreen(props: HomeScreenProps) {
               account={active}
               accounts={accounts}
               samplesOf={outlook.samplesOf}
-              switchAt={outlook.switchAt}
               countFable={countFable}
               now={now}
               offline={offline}
@@ -119,6 +123,8 @@ export default function HomeScreen(props: HomeScreenProps) {
         <section>
           <div className="oh">
             <h2>{active ? "Your other accounts" : "Your accounts"}</h2>
+            {others.length > 0 && <span className="s m">% {mode}</span>}
+            <span className="sp" />
             <RefreshReading account={active ?? others[0] ?? null} now={now} />
           </div>
           <div className="list">
@@ -140,9 +146,9 @@ export default function HomeScreen(props: HomeScreenProps) {
             {others.length === 0 && (
               <div className="lonely">
                 <p>With one account, you wait each time it runs out. A second one fills that gap.</p>
-                <button type="button" className="btn p" disabled={locked} onClick={actions.add}>
+                <button type="button" className="btn p" disabled={locked && !waiting} onClick={actions.add}>
                   <Icon name="plus" />
-                  Add another account
+                  {waiting ? "Signing in…" : "Add another account"}
                 </button>
               </div>
             )}

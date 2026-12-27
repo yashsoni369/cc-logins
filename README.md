@@ -17,17 +17,67 @@ by [Yash Soni](https://github.com/yashsoni369), founder of
 
 </div>
 
-![Home: how long you are covered, the account in use with 39% of its 5-hour limit left, and every
-other account with what is left and when it resets.](docs/screenshots/home.png)
+https://github.com/user-attachments/assets/cff84c9e-5702-4150-b74b-2ffe62234a3d
 
 A small app for people who have more than one Claude account and use Claude Code all day. It shows
 which account is in use, how much of each limit is left and exactly when it resets. Switch with one
-click, or let it switch for you before a limit is reached. It lives in a small widget on the right
-edge of the screen, or as an icon near the clock. Windows, macOS and Linux.
+click, or let it switch for you before a limit is reached. You can also give a folder
+its own account.
+
+**[Download for Windows, macOS or Linux](#install)** · [What it does](#what-it-does) ·
+[What it does with your tokens](#before-you-install-this-what-it-does-with-your-tokens) ·
+[Screens](#screens)
 
 This project is young; expect rough edges, and see
 [Before you install this](#before-you-install-this-what-it-does-with-your-tokens) for what it does
 with your credentials.
+
+## What it does
+
+![Home on a Mac in dark mode: how long you are covered, the account in use with a small graph for its 5h
+and 7d limits, the other accounts with a Switch button, and the widget on the right edge of the
+screen.](docs/screenshots/desktop-dark.png)
+
+**See what's left**
+
+- Every account in one place, in the same short lines everywhere: **5h** (the 5-hour limit), **7d** (the
+  weekly limit) and **Fable** if your plan has it, each with the percent used and when it resets.
+- How long you are covered, and which account carries you when.
+- A small widget on the right edge of the screen, or an icon near the clock.
+
+**Switch in time**
+
+- One click on any account. Chats that are already open can carry on after a switch.
+- Auto-switch, off until you turn it on: you pick the percent, which account comes next and how long
+  it warns you first. **Stay for 1 hour** stops a switch you don't want.
+- Pause an account and auto-switch leaves it alone.
+
+**Give a folder its own account**
+
+- Every folder you use Claude Code in is found by itself, with its open chats and when it was last used.
+- Link a folder, and `claude` typed in a terminal there uses that account, in its subfolders and git
+  worktrees too.
+
+**Know where it goes**
+
+- Usage for each account over 24 hours, 7 days, 30 days or everything recorded, kept on your computer.
+- The times of day you use Claude most, and two accounts side by side.
+- API-key accounts in dollars, with what is left of the budget you set.
+
+**Fits in quietly**
+
+- Import the account Claude Code is already signed in to, sign in to another, or add a key or token.
+- Light and dark, search with Ctrl/Cmd+K, and a check for new versions you can turn off.
+- No telemetry and no server of ours. Free and open source, MIT.
+
+| | |
+| --- | --- |
+| ![The widget opened over a terminal, with every account and its Switch button.](docs/screenshots/desktop-widget.png) | ![Folders: ten folders, each linked to its own account.](docs/screenshots/folders.png) |
+| **The widget**, open over your work | **Folders**, each with its own account |
+| ![Usage: one line per account for the last 7 days, and a grid of the busiest times of day.](docs/screenshots/usage.png) | ![Settings: "When Studio reaches 90%, switch to your least used account, with a 1-minute warning."](docs/screenshots/settings.png) |
+| **Usage**, account by account | **Auto-switch**, in one sentence |
+
+Every name and number in these pictures and in the video is made up.
 
 ## Before you install this: what it does with your tokens
 
@@ -194,19 +244,20 @@ running before trusting it with your tokens.** Building from source remains the 
 
 ## The widget
 
-![The widget in its three sizes: the small tab with rings, the quick look, and the full panel with a
-Switch button on every account.](docs/screenshots/widget.png)
+![The widget closed, with a ring and a line for each limit of the account in use, and open, as a list of
+every account with a Switch button.](docs/screenshots/widget.png)
 
-A small tab on the right edge of your main screen. It has three sizes:
+A small tab on the right edge of your main screen:
 
-- **The tab**: rings for the account in use, with the number that matters most under them. The
-  outer ring is the 5-hour limit, then the week, then Fable if your plan has it. The small bars
-  below are your other accounts.
-- **Quick look**: rest the pointer on the tab. It shows each limit with what is left and when it
-  resets. Resting on it never switches anything. When auto-switch is about to move, it opens by
-  itself with a countdown and a **Switch now** button.
-- **The full panel**: click it. Every account, with a **Switch** button, the auto-switch toggle and
-  a refresh button. **Esc**, the close button or clicking elsewhere folds it back.
+- **Closed**, it shows the account in use: one ring and one line for each limit it has. **5h** is the
+  5-hour limit, **7d** the weekly one, and **Fable** is there if your plan has it.
+- **Open**, it is one plain list of your accounts, with what is used, when it resets and a **Switch**
+  button. Point at the tab or click it. It closes by itself 2 seconds after the pointer leaves, or at once
+  with **Esc** or a click elsewhere. Pointing at it never switches anything.
+- When auto-switch is about to move, it opens by itself with a countdown and a **Switch now** button.
+- **⋯** has the rest: check the numbers now, open the app, settings, hide the widget and quit.
+
+Prefer what is left? **Settings → On your screen → Show me** flips every number.
 
 Drag the short line at the bottom to move the widget up or down; with the keyboard, use the arrow
 keys, Page Up/Down, Home and End. On Linux it is a plain square panel rather than a curved one.
@@ -222,7 +273,7 @@ buttons.](docs/screenshots/popover.png)
 
 Turn off **Settings → On your screen → Widget on the screen edge** and CC Logins becomes an icon near
 the clock (in the menu bar on macOS). The icon is a small version of the rings: the outer one is the
-5-hour limit, the inner one the week. It turns amber, then red, as a limit gets close, and a dot
+5-hour limit, the inner one the weekly limit. It turns amber, then red, as a limit gets close, and a dot
 appears in the middle. Click it for the same panel.
 
 While the widget is showing, the icon is hidden. It comes back by itself when the widget can't be
@@ -253,9 +304,13 @@ Every name and number in these pictures is made up.
 
 ### Home
 
-The first picture on this page. The line at the top says how long you are covered. The strip below
-shows which account carries you when. The big card is the account in use; the others are next to it,
-each with what is left, the reset time and a **Switch** button.
+![Home: how long you are covered, two small graphs for the account in use, and the other accounts with
+what is used and when it resets.](docs/screenshots/home.png)
+
+The line at the top says how long you are covered. The strip below
+shows which account carries you when. The big card is the account in use,
+with a small graph for each limit: how it went since the last reset, and whether it will last until the
+next one. The others are next to it, each with what is used, the reset time and a **Switch** button.
 
 ### Folders
 
@@ -265,7 +320,7 @@ three things Claude Code keeps on this computer: its chat files (only up to the 
 folder), its list of known folders in `~/.claude.json`, and its list of running sessions. None of it
 leaves your computer. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
 
-On Mac and Linux you can **link a folder to one account**: pick the account next to the folder, open a new
+You can **link a folder to one account**: pick the account next to the folder, open a new
 terminal, and `claude` uses it there, in its subfolders and in its git worktrees. Every other folder
 follows the account in use. What it does on your computer:
 
@@ -273,16 +328,20 @@ follows the account in use. What it does on your computer:
   never in two places. While a chat is open on it only Claude Code renews it; otherwise the app does, so its
   usage stays up to date. Switching and auto-switch leave that account alone.
 - Your settings, skills, commands and chats are shared with it. Plugins are not yet.
-- One line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or `.bash_profile`) so
-  `claude` can check the folder first. It is removed when you unlink the last folder.
-- Links apply to `claude` typed in a terminal with zsh or bash. Editors and apps that start Claude Code
-  themselves don't follow them.
+- On Mac and Linux, one line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or
+  `.bash_profile`) so `claude` can check the folder first. It works in zsh and bash.
+- On Windows, a small program named `claude` is put first in your user `Path`. It picks the account and
+  starts the real Claude Code, in PowerShell, Command Prompt and Git Bash. An existing `.bashrc` gets one
+  line too. Windows only links single settings files in Developer Mode; without it they are copied
+  each time Claude starts there, and the prompt history stays separate.
+- All of it is removed when you unlink the last folder, and on Windows also when you uninstall the app. Editors and apps that start Claude Code from
+  their own copy don't follow links, and WSL doesn't either.
 
 **Unlink** moves the sign-in back once the chats using it are closed. If you use another account switcher
 too, don't let it hold a linked account: a sign-in works in one place only.
 
-![Folders: one folder linked to its own account, and the others with their open chats, chats in the last
-7 days and when each was last used.](docs/screenshots/folders.png)
+![Folders: ten folders linked to their own accounts, with their open chats, chats in the last 7 days and
+when each was last used.](docs/screenshots/folders.png)
 
 ### Usage
 
@@ -294,7 +353,7 @@ day.](docs/screenshots/usage.png)
 
 Click an account to see each of its limits on its own line, or beside another account.
 
-![One account in detail, with its 5-hour, week and Fable lines, compared with a second
+![One account in detail, with its 5h, 7d and Fable lines, compared with a second
 account.](docs/screenshots/compare.png)
 
 ### Settings
@@ -327,7 +386,7 @@ warning."](docs/screenshots/settings.png)
 
 Anthropic's usage endpoint allows only about 30 reads per hour per account, so how often
 the app checks is fixed: about every 5 minutes, sooner when an account is nearly empty, and less often
-after Claude refuses a check. The refresh button on Home and in the panel checks at once, within the
+after Claude refuses a check. The refresh button on Home and **Check the numbers now** in the ⋯ menu check at once, within the
 same limit. When a check is refused, the last numbers stay on screen with their age.
 
 ## Troubleshooting

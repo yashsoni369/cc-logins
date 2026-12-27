@@ -142,6 +142,8 @@ export interface Account {
   loginExpiresAt?: string;
   /** The account's colour, 1..5, when the user picked one. See `accountColour`. */
   colour?: number;
+  /** Added from a `claude setup-token`: it can't be renewed, only replaced. */
+  token?: boolean;
 }
 
 /** A Claude subscription (quota windows) or a Console API key (pay as you go). */
@@ -210,6 +212,8 @@ export interface FolderScan {
   missing: number;
   /** Whether folders can be linked to an account on this system. */
   canLink: boolean;
+  /** Why linked folders don't work everywhere here, as a sentence. */
+  linkProblem?: string;
 }
 
 /** A distinct credential store — native Windows, a WSL distro, or a profile dir. */
@@ -402,6 +406,11 @@ export function maskEmail(email: string): string {
 /** Preferred display name: alias, else the masked email's local part. */
 export function displayName(a: Account): string {
   return a.alias?.trim() || maskEmail(a.email);
+}
+
+/** `displayName` for narrow places: a masked email without its last part. */
+export function shortName(a: Account): string {
+  return a.alias?.trim() || maskEmail(a.email).replace(/(@.+)\.[^.@]+$/, "$1");
 }
 
 /**

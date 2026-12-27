@@ -1,10 +1,10 @@
 /**
  * The notch window: a small dock on the screen edge in three sizes.
  *
- * - collapsed (58 px, `Tab`): the account in use as rings, the others as meters.
- * - peek (248 px, `QuickLook`): what a hover shows, read-only. Only a planned
- *   switch puts buttons on it that change anything.
- * - expanded (364 px, `QuotaView`): the full panel, shared with the tray.
+ * - collapsed (76 px, `Tab`): the account in use, one ring and line per limit.
+ * - peek and expanded (320 px, `QuotaView`): the same plain list of accounts, shared
+ *   with the tray. A hover or a planned switch opens it as the peek, which never
+ *   takes the focus; a click or a key opens it expanded.
  *
  * Which size the window has is decided here and reported to the backend with
  * the measured content height (`useSizeToContent` -> `notchSetMode`); the
@@ -37,7 +37,6 @@ import { flushSync } from "react-dom";
 
 import { QuotaView, SampleDataBanner, useSecondsLeft } from "@/components/QuotaDetails";
 import NotchGrip from "@/components/notch/NotchGrip";
-import QuickLook from "@/components/notch/QuickLook";
 import Tab from "@/components/notch/Tab";
 import { useNotchActions } from "@/components/notch/useNotchActions";
 import { useNotchData } from "@/components/notch/useNotchData";
@@ -74,8 +73,8 @@ export const PEEK_DELAY_MS = 120;
  * backend gives up on a notch that is silent for nine of these (90 s).
  */
 export const NOTCH_HEARTBEAT_MS = 10_000;
-/** Pointer away this long folds the peek back (P-2, O3). */
-export const COLLAPSE_DELAY_MS = 350;
+/** Pointer away this long folds the notch back. */
+export const COLLAPSE_DELAY_MS = 2000;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -83,18 +82,6 @@ type Timer = ReturnType<typeof setTimeout>;
 
 function pointerOnGrip(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".ngrip") !== null;
-}
-
-/** The quick look's clock: read fresh when it opens, then once a minute. At rest nothing ticks. */
-function useLookClock(open: boolean): number {
-  const [now, setNow] = useState(Date.now);
-  useLayoutEffect(() => {
-    if (!open) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, [open]);
-  return now;
 }
 
 /** Window focus lost / gained, from the DOM and (in the app) from the native window. */
@@ -161,6 +148,8 @@ export default function NotchPanel() {
   const menuHoldRef = useRef(false);
   // The window lost focus while the native menu was up: that blur was ignored, and is owed.
   const blurredInMenuRef = useRef(false);
+  // The pointer left for that menu. An open notch folds only if it did: a keyboard never brought it there.
+  const leftInMenuRef = useRef(false);
   const autoPeekRef = useRef(false);
   // From the first touch of the grip until the backend has ended the drag, the
   // window keeps its size: a resize now would move it under the cursor (M2).
@@ -232,7 +221,6 @@ export default function NotchPanel() {
   const actions = useNotchActions(settings, snap);
   const { phase } = data;
   const secondsLeft = useSecondsLeft(phase);
-  const now = useLookClock(mode === "peek");
   const shape: NotchShape = sampleShape ?? status?.shape ?? "curved";
   const maxHeight = useNotchMaxHeight();
 
@@ -267,10 +255,15 @@ export default function NotchPanel() {
 
   const scheduleCollapse = useCallback(() => {
     if (collapseTimer.current !== null) return;
-    collapseTimer.current = setTimeout(() => {
+    const fold = () => {
       collapseTimer.current = null;
+      // Its own menu is in use: look again once it may have closed. Without the focus nobody is using it.
+      if (rootRef.current?.querySelector(".nmenu") && document.hasFocus()) {
+        collapseTimer.current = setTimeout(fold, COLLAPSE_DELAY_MS);
+        return;
+      }
       if (
-        modeRef.current === "peek" &&
+        modeRef.current !== "collapsed" &&
         !insideRef.current &&
         !menuHoldRef.current &&
         !draggingRef.current &&
@@ -278,7 +271,8 @@ export default function NotchPanel() {
       ) {
         setMode("collapsed");
       }
-    }, COLLAPSE_DELAY_MS);
+    };
+    collapseTimer.current = setTimeout(fold, COLLAPSE_DELAY_MS);
   }, [setMode]);
 
   /**
@@ -313,8 +307,9 @@ export default function NotchPanel() {
     noPeekUntilLeaveRef.current = false;
     clearPeekTimer();
     // The native menu is open over the notch: the pointer left it for the menu.
+    if (menuHoldRef.current) leftInMenuRef.current = true;
     if (menuHoldRef.current || draggingRef.current) return;
-    if (modeRef.current === "peek" && !autoPeekRef.current) scheduleCollapse();
+    if (modeRef.current !== "collapsed" && !autoPeekRef.current) scheduleCollapse();
   }, [clearPeekTimer, scheduleCollapse]);
 
   // The countdown opens the peek by itself and keeps it open until it is over.
@@ -364,13 +359,16 @@ export default function NotchPanel() {
    */
   const menuClosed = useCallback(() => {
     const blurred = blurredInMenuRef.current;
+    const left = leftInMenuRef.current;
     blurredInMenuRef.current = false;
+    leftInMenuRef.current = false;
     // A focus or pointer event already ended the hold and did its own reconciling.
     if (!menuHoldRef.current) return;
     releaseMenuHold();
     if (modeRef.current === "expanded") {
       if (blurred) collapse();
-    } else if (modeRef.current === "peek" && !insideRef.current && !autoPeekRef.current) {
+    }
+    if ((modeRef.current === "peek" || (modeRef.current === "expanded" && left)) && !insideRef.current && !autoPeekRef.current) {
       scheduleCollapse();
     }
   }, [releaseMenuHold, collapse, scheduleCollapse]);
@@ -610,37 +608,12 @@ export default function NotchPanel() {
     if (isDragging) {
       clearPeekTimer();
       clearCollapseTimer();
-    } else if (!insideRef.current && modeRef.current === "peek") {
+    } else if (!insideRef.current && modeRef.current !== "collapsed") {
       scheduleCollapse();
     }
   };
 
   const hover = (event: { target: EventTarget | null }) => pointerEnter(pointerOnGrip(event.target));
-
-  const makeRoom = useCallback(
-    (extra: number, then: () => void) => {
-      const node = rootRef.current;
-      const room = Math.min(extra, (maxHeight ?? Infinity) - (node?.offsetHeight ?? 0));
-      if (!node || !hasBackend() || room <= 0) {
-        then();
-        return;
-      }
-      const wanted = node.offsetHeight + room;
-      const finish = () => {
-        window.removeEventListener("resize", onResize);
-        clearTimeout(late);
-        flushSync(then);
-      };
-      const onResize = () => {
-        if (window.innerHeight >= wanted - 2) finish();
-      };
-      const late = setTimeout(finish, GROW_TIMEOUT_MS);
-      window.addEventListener("resize", onResize);
-      // The dock's spacers take up the new room, so the notch itself stays where it is.
-      reportSize({ width: NOTCH_WIDTH.expanded, height: Math.ceil(wanted) });
-    },
-    [maxHeight, reportSize],
-  );
 
   const view = (size: NotchMode) => {
     if (size === "collapsed") {
@@ -653,27 +626,14 @@ export default function NotchPanel() {
           secondsLeft={secondsLeft}
           needsRepair={phase?.kind === "recoveryRequired"}
           state={data.state}
+          unlisted={data.unlisted !== null}
           onExpand={expand}
           onOpenAdd={openAddAccount}
-        />
-      );
-    }
-    if (size === "peek") {
-      return (
-        <QuickLook
-          data={data}
-          actions={actions}
-          secondsLeft={secondsLeft}
-          now={now}
-          onExpand={expand}
-          onOpenAdd={openAddAccount}
-          onRetry={() => void snap.refresh()}
-          onSignIn={openAddAccount}
         />
       );
     }
     return (
-      <div className="nfull" ref={expandedRef} tabIndex={-1} onKeyDown={onExpandedKeyDown}>
+      <div className="nfull" ref={size === "expanded" ? expandedRef : undefined} tabIndex={-1} onKeyDown={onExpandedKeyDown}>
         <QuotaView
           surface="notch"
           data={data}
@@ -682,7 +642,6 @@ export default function NotchPanel() {
           settingsReady={settings.settings !== null}
           onCommit={measure}
           onClose={collapse}
-          makeRoom={makeRoom}
           onRetry={() => void snap.refresh()}
         />
       </div>

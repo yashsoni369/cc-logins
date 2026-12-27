@@ -60,6 +60,23 @@ export function refillTime(iso: string | undefined, fmt: ClockFormat, now: numbe
   return `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms)}, ${time}`.replace(/ /g, "\u00a0");
 }
 
+/** The day and time of an instant, exact and short: "4:30 PM" today, "Tue, 6:30 AM" within a week, "Jan 2, 1:30 PM" after. */
+export function shortWhen(ms: number, fmt: ClockFormat, now: number): string {
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const time = clockAt(ms, fmt);
+  if (ms < midnight.getTime()) return time;
+  const near = ms - now < 6.5 * 86_400_000;
+  const day = new Intl.DateTimeFormat(undefined, near ? { weekday: "short" } : { month: "short", day: "numeric" }).format(ms);
+  return `${day}, ${time}`.replace(/ /g, "\u00a0");
+}
+
+/** "resets Tue, 6:30 AM", the same words wherever a limit is shown. Null once past or unknown. */
+export function resetsText(iso: string | undefined, fmt: ClockFormat, now: number): string | null {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(ms) && ms > now ? `resets\u00a0${shortWhen(ms, fmt, now)}` : null;
+}
+
 /** "Dec 19", in this computer's time zone. */
 export const dayName = (ms: number) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms);
 

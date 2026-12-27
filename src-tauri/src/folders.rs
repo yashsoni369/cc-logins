@@ -51,6 +51,9 @@ pub struct FolderScan {
     pub missing: u32,
     /// Whether folders can be linked to an account on this system.
     pub can_link: bool,
+    /// Why linked folders don't work everywhere here, as a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_problem: Option<String>,
 }
 
 /// Where to look, and what to leave out.
@@ -230,6 +233,7 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
         folders,
         missing,
         can_link: crate::links::SUPPORTED,
+        link_problem: crate::links::problem(&places.links),
     }
 }
 

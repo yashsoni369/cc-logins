@@ -478,7 +478,7 @@ pub(crate) fn delete_home_login(home: &Path) {
         let account = macos_keychain::keychain_account_name();
         if let Err(error) = macos_keychain::delete_password(&home_keychain_service(home), &account)
         {
-            log::warn!("could not remove a linked account's Keychain entry: {error}");
+            log::warn!("could not remove a Claude folder's Keychain entry: {error}");
         }
     }
     let _ = std::fs::remove_file(home.join(".credentials.json"));

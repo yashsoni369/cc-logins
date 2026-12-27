@@ -89,7 +89,7 @@ describe("the collapsed notch on a short work area (M3)", () => {
     expect(notchMaxHeight(240)).toBe(224);
   });
 
-  it.each([".ntab", ".nlook", ".npanel"])("lets %s shrink and scroll while the grip keeps its row", (selector) => {
+  it.each([".ntab", ".npanel"])("lets %s shrink and scroll while the grip keeps its row", (selector) => {
     const hit = rule(selector);
 
     expect(hit).toMatch(/min-height:\s*0/);

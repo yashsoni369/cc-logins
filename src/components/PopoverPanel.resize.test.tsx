@@ -156,7 +156,7 @@ describe("the popover's window follows its content", () => {
     await settle();
 
     expect(last(heights())).toBeGreaterThan(loadingHeight!);
-    expect(screen.getByRole("heading", { name: "Active" })).toBeInTheDocument();
+    expect(screen.getByTitle("Active")).toBeInTheDocument();
   });
 
   it("keeps watching the same root when loading gives way to data", async () => {

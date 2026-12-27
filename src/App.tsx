@@ -14,6 +14,7 @@ import { ToastProvider, useToast } from "./components/ui/ToastRegion";
 import UsageScreen from "./components/usage/UsageScreen";
 import {
   addCurrentAccount,
+  cancelLogin,
   addToken,
   DEFAULT_SETTINGS,
   hasBackend,
@@ -48,7 +49,7 @@ import { useTheme } from "./lib/useTheme";
 import { useUpdate } from "./lib/useUpdate";
 import { withTransition } from "./lib/viewTransition";
 import { clockAt, MOD_KEY } from "./lib/words";
-import { displayName, type DaemonPhase, type Snapshot } from "./types";
+import { displayName, maskEmail, type DaemonPhase, type Snapshot } from "./types";
 
 // Loaded the first time the palette opens, so `cmdk` stays out of the startup bundle.
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
@@ -321,16 +322,27 @@ function AppContent() {
   // The ONLY call site for the mutating `switchAccount`. Reached from a click
   // (Home, the drawer, the palette, or Undo) — never from an effect, a timer,
   // or on mount.
+  const unlistedRef = useRef<string | null>(null);
   const handleSwitch = useCallback(
     (accountNumber: number, options?: { undoable?: boolean }) => {
       const previous = accountsNow.find((a) => a.active) ?? null;
       const target = accountsNow.find((a) => a.number === accountNumber) ?? null;
+      const left = unlistedRef.current;
       setPendingAccount(accountNumber);
       setSwitchError(null);
       switchAccount(accountNumber)
         .then((result) => {
           setSnapshotOverride(result);
           void refresh();
+          // The backend adds an unlisted account before it switches away from it.
+          const kept = previous ? undefined : result.environments.flatMap((e) => e.accounts).find((a) => !accountsNow.some((b) => b.number === a.number));
+          if (!previous && target && (kept || left)) {
+            toast.show({
+              message: kept
+                ? `You're on ${displayName(target)} now. ${displayName(kept)} was added to your list, so you can switch back.`
+                : `You're on ${displayName(target)} now. ${maskEmail(left ?? "")} couldn't be added to your list, so sign in again to go back to it.`,
+            });
+          }
           if (options?.undoable !== false && previous && target) {
             toast.show({
               message: `You're on ${displayName(target)} now. Open chats follow on the next message.`,
@@ -407,8 +419,14 @@ function AppContent() {
       .finally(() => setPendingAddAccount(false));
   }, [added]);
 
+  const signingIn = pendingInteractiveLogin || pendingReloginAccount !== null;
+  const handleCancelSignIn = useCallback(() => {
+    cancelLogin().catch(() => toast.show({ message: "Couldn't cancel. Close the sign-in window instead." }));
+  }, [toast]);
+
   // The ONLY call site for `interactiveLogin`.
   const handleInteractiveLogin = useCallback(() => {
+    if (signingIn) return setAddStep("wait");
     setPendingInteractiveLogin(true);
     setInteractiveLoginError(null);
     setRenewing(null);
@@ -419,12 +437,14 @@ function AppContent() {
         // `null` means the user closed the window: not an error, so nothing is said.
         const message = describeInteractiveLoginError(err);
         if (message !== null) setInteractiveLoginError(message);
+        else toast.show({ message: "The sign-in didn't finish, so nothing was added." });
         setAddStep(message === null ? null : "pick");
       })
       .finally(() => setPendingInteractiveLogin(false));
-  }, [added]);
+  }, [added, signingIn, toast]);
 
   const handleRelogin = useCallback((accountNumber: number) => {
+    if (signingIn) return setAddStep("wait");
     setPendingReloginAccount(accountNumber);
     setReloginError(null);
     setRenewing(accountNumber);
@@ -439,10 +459,11 @@ function AppContent() {
       .catch((err: unknown) => {
         const message = describeInteractiveLoginError(err);
         if (message !== null) setReloginError({ accountNumber, message });
+        else toast.show({ message: "The sign-in didn't finish, so nothing changed." });
         setAddStep(message === null ? null : "pick");
       })
       .finally(() => setPendingReloginAccount(null));
-  }, [toast]);
+  }, [signingIn, toast]);
 
   // The ONLY call site for `addToken`, reached from the token form's submit.
   const handleAddToken = useCallback(async (token: string, email?: string, alias?: string) => {
@@ -555,12 +576,13 @@ function AppContent() {
   }, []);
 
   const openAdd = useCallback((step: AddStep = "pick") => {
+    if (signingIn) return setAddStep("wait");
     setRenewing(null);
     setAddAccountError(null);
     setInteractiveLoginError(null);
     setAddTokenError(null);
     setAddStep(step);
-  }, []);
+  }, [signingIn]);
 
   const hold = useCallback(() => {
     settings
@@ -619,15 +641,16 @@ function AppContent() {
     }
     if (!mutationInFlight) {
       action("add-current", "pc", "Add the sign-in already on this computer", handleAddAccount);
-      action("add-signin", "plus", "Add an account", handleInteractiveLogin);
+      action("add-signin", "plus", "Add an account", () => openAdd());
       action("add-token", "key", "Paste a key or token", () => openAdd("key"));
     }
+    if (signingIn) action("cancel-signin", "x", "Cancel the sign-in", handleCancelSignIn);
     action("theme-day", "sun", "Light colours", () => theme.setTheme("day"));
     action("theme-night", "sun", "Dark colours", () => theme.setTheme("night"));
     action("theme-system", "sun", "Same colours as my computer", () => theme.setTheme("system"));
     action("quit", "x", "Quit CC Logins", () => void quitApp().catch(() => {}));
     return list;
-  }, [accountsNow, hasAccounts, mutationInFlight, prefs, handleUse, phaseKind, setAutoSwitch, hold, resume, retry, handleAddAccount, handleInteractiveLogin, openAdd, theme]);
+  }, [accountsNow, hasAccounts, mutationInFlight, prefs, handleUse, phaseKind, setAutoSwitch, hold, resume, retry, handleAddAccount, handleInteractiveLogin, handleCancelSignIn, signingIn, openAdd, theme]);
 
   // Any place reporting a Claude Code sign-in means there is one. `undefined`
   // is "couldn't tell" and must not read as "no".
@@ -639,6 +662,8 @@ function AppContent() {
       : undefined;
 
   const currentLogin = useCurrentLogin(displaySnapshot, addStep);
+  const unlisted = currentLogin && currentLogin.accountNumber === null ? currentLogin.email : null;
+  unlistedRef.current = unlisted;
 
   const errors = [switchError, enableError, reloginError].filter((e): e is RowError => e !== null);
   const sheetAccount = accountsNow.find((a) => a.number === sheet) ?? null;
@@ -719,11 +744,14 @@ function AppContent() {
         now={now}
         offline={offline}
         locked={mutationInFlight}
+        waiting={signingIn}
+        unlisted={unlisted}
         switching={pendingAccount}
         signingIn={pendingReloginAccount}
         errors={errors}
         actions={{
           add: () => openAdd(),
+          addCurrent: handleAddAccount,
           open: setSheet,
           switchTo: handleUse,
           signIn: handleRelogin,
@@ -828,6 +856,7 @@ function AppContent() {
           error={renewing !== null ? (reloginError?.message ?? null) : addStep === "key" ? addTokenError : (interactiveLoginError ?? addAccountError)}
           onStep={setAddStep}
           onClose={() => setAddStep(null)}
+          onCancelSignIn={handleCancelSignIn}
           onSignIn={() => (renewing !== null ? handleRelogin(renewing) : handleInteractiveLogin())}
           onAddCurrent={handleAddAccount}
           onAddToken={handleAddToken}

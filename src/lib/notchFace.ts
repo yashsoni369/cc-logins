@@ -6,8 +6,7 @@
  */
 
 import { formatClock, type ClockFormat } from "@/lib/time";
-import { isStale } from "@/lib/limits";
-import { refillTime } from "@/lib/words";
+import { isStale, toneOf } from "@/lib/limits";
 import { displayName, isApiAccount, type Account, type UsageWindow } from "@/types";
 
 export { isStale };
@@ -24,7 +23,7 @@ export const DASH = "–";
 
 export interface Limit {
   key: "fiveHour" | "sevenDay" | "scoped";
-  /** "5-hour", "Week" or the model's name, e.g. "Fable". */
+  /** "5h", "7d" or the model's name, e.g. "Fable". */
   label: string;
   /** Percent left, 0..100, or null when the server sent no number. */
   left: number | null;
@@ -49,10 +48,7 @@ export interface Money {
 
 const clampPct = (value: number) => Math.max(0, Math.min(100, value));
 
-export function toneFor(left: number | null): Tone {
-  if (left === null) return "ok";
-  return left <= 10 ? "bad" : left <= 25 ? "warn" : "ok";
-}
+export const toneFor: (left: number | null) => Tone = toneOf;
 
 /** The number to show for `left` percent, in the user's "left or used" choice. */
 export function shown(left: number, mode: DisplayMode): number {
@@ -72,8 +68,8 @@ export function accountLimits(account: Account): Limit[] {
     if (!missing && window && Number.isFinite(window.pct)) limits.push({ key, label, left: clampPct(100 - window.pct), window });
     else if (window || missing) limits.push({ key, label, left: null, window: window ?? null });
   };
-  add("fiveHour", "5-hour", usage.fiveHour, unread.has("fiveHour"));
-  add("sevenDay", "Week", usage.sevenDay, unread.has("sevenDay"));
+  add("fiveHour", "5h", usage.fiveHour, unread.has("fiveHour"));
+  add("sevenDay", "7d", usage.sevenDay, unread.has("sevenDay"));
   const scoped = [...(usage.scoped ?? [])].sort((a, b) => Number(isFable(b.name)) - Number(isFable(a.name)));
   for (const window of scoped) add("scoped", window.name, window);
   return limits;
@@ -171,47 +167,6 @@ export function tabText(face: Face, mode: DisplayMode): { number: string; label:
   return { number: String(shown(face.by.limit.left ?? 0, mode)), label: face.by.limit.label };
 }
 
-/** The big number of the quick look and the panel: "39%", "$142" or a dash. */
-export function bigText(face: Face, mode: DisplayMode): string {
-  if (!face.by) return DASH;
-  if (face.by.kind === "money") return moneyText(face.by.money.amount, face.by.money.currency);
-  return `${shown(face.by.limit.left ?? 0, mode)}%`;
-}
-
-/** What follows the big number: "left until it refills", "left of $200 this month". */
-export function bigLabel(face: Face, mode: DisplayMode): string {
-  if (!face.by) return "No usage data yet";
-  if (face.by.kind === "money") {
-    const { of, currency, source, prepaid, estimated } = face.by.money;
-    const about = estimated ? ", estimated" : "";
-    if (source === "credits") return of === null ? "of credits spent" : `of ${moneyText(of, currency)} credits left`;
-    if (of === null) return `spent this month${about || ", no limit"}`;
-    return `left of ${moneyText(of, currency)}${prepaid ? " prepaid" : " this month"}${about}`;
-  }
-  const { key, label } = face.by.limit;
-  if (key === "scoped") return `of ${label} ${mode} this week`;
-  if (key === "sevenDay") return `${mode} this week`;
-  return mode === "left" ? "left of the 5-hour limit" : "used of the 5-hour limit";
-}
-
-/** When it resets: "4:40 PM", "Dec 26, 1:30 PM", or null when unknown. */
-export function refillText(window: UsageWindow | null, clock: ClockFormat, now: number): string | null {
-  if (!window) return null;
-  const when = refillTime(window.resetsAt, clock, now);
-  if (when) return when;
-  if (window.resetsAt) return "Resets any minute";
-  if (window.clock) return window.clock;
-  if (window.countdown) return `in ${window.countdown}`;
-  return window.pct === 0 ? "Starts when you use it" : null;
-}
-
-/** A day, never a time: when a month's dollars start again. */
-export function dayText(iso: string | undefined): string | null {
-  const at = iso ? Date.parse(iso) : Number.NaN;
-  if (!Number.isFinite(at)) return null;
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(at));
-}
-
 export function clockText(at: number | string | null | undefined, clock: ClockFormat, now: number): string | null {
   if (at == null) return null;
   return formatClock(typeof at === "number" ? new Date(at).toISOString() : at, clock, now);
@@ -245,7 +200,17 @@ export function signInEndText(account: Account, now: number): string | null {
   return days < 1 ? "Sign-in ends within a day" : `Sign-in ends in ${days} day${days === 1 ? "" : "s"}`;
 }
 
-/** One spoken sentence per account: "Studio, in use, 39% left, 5-hour". */
+/** "5h 11% used, 7d 62% used", or the dollars. */
+function readingWords(face: Face, mode: DisplayMode): string {
+  if (face.by?.kind === "money") {
+    const { amount, currency, of, source } = face.by.money;
+    const what = source === "credits" ? "of credits " : "";
+    return `${moneyText(amount, currency)} ${what}${of === null ? "spent" : "left"}`;
+  }
+  return face.limits.map((l) => `${l.label} ${l.left === null ? "unknown" : `${shown(l.left, mode)}% ${mode}`}`).join(", ");
+}
+
+/** One spoken sentence per account: "Studio, in use, 5h 11% used, 7d 62% used". */
 export function describe(account: Account, face: Face, mode: DisplayMode): string {
   const parts = [displayName(account)];
   if (account.active) parts.push("in use");
@@ -253,7 +218,7 @@ export function describe(account: Account, face: Face, mode: DisplayMode): strin
   if (isMismatched(account)) return [...parts, "wrong sign-in"].join(", ");
   if (isPaused(account)) parts.push("paused");
   if (!face.by) return [...parts, "no usage data yet"].join(", ");
-  parts.push(`${bigText(face, mode)} ${bigLabel(face, mode)}`);
+  parts.push(readingWords(face, mode));
   const tone = toneFor(face.left);
   if (tone !== "ok") parts.push(face.left !== null && face.left <= 0 ? "empty" : "low");
   if (isStale(account)) parts.push(`updated ${ageText(account) ?? "a while"} ago`);

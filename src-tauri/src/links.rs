@@ -19,8 +19,7 @@ use crate::model::{mask_email, Account, AccountKind};
 use crate::paths;
 use crate::switcher::{self, GuiStoreHost, SwitchError};
 
-/// Windows needs its own launcher.
-pub const SUPPORTED: bool = cfg!(unix);
+pub const SUPPORTED: bool = cfg!(any(unix, windows));
 
 /// Written last when a home is set up: from then on the login lives there.
 const MARKER: &str = ".cc-logins-home";
@@ -44,8 +43,14 @@ struct LinkFile {
     links: Vec<Link>,
 }
 
+/// Not in the app-data folder on Windows: its uninstaller can delete that, and
+/// would follow the shared folders below into the user's own chats.
 fn homes_dir() -> PathBuf {
-    paths::backup_root().join("homes")
+    if cfg!(all(windows, not(test))) {
+        paths::home_dir().join(".cc-logins").join("homes")
+    } else {
+        paths::backup_root().join("homes")
+    }
 }
 
 fn links_file() -> PathBuf {
@@ -86,7 +91,7 @@ pub fn read_links() -> Result<Vec<Link>, SwitchError> {
 pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
     if !SUPPORTED {
         return Err(SwitchError::InvalidInput(
-            "linking folders works on Mac and Linux only for now".into(),
+            "linking folders doesn't work on this system".into(),
         ));
     }
     let _lock = crate::locking::acquire_or_err(
@@ -100,7 +105,7 @@ pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
         if !folder.is_dir() {
             return Err(SwitchError::InvalidInput("that folder is gone".into()));
         }
-        if !matches!(shell().as_str(), "zsh" | "bash") {
+        if cfg!(unix) && !matches!(shell().as_str(), "zsh" | "bash") {
             return Err(SwitchError::InvalidInput(
                 "linking folders needs zsh or bash as your shell for now".into(),
             ));
@@ -130,6 +135,24 @@ pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
     save(&links)?;
     move_out_unused(&links);
     Ok(())
+}
+
+/// Unlink every folder, for the uninstaller.
+pub fn unlink_all() {
+    let done = (|| -> Result<(), SwitchError> {
+        let _lock = crate::locking::acquire_or_err(
+            switcher::vault_lock_path(),
+            crate::locking::DEFAULT_TIMEOUT,
+        )?;
+        if !read_links()?.is_empty() {
+            save(&[])?;
+        }
+        move_out_unused(&[]);
+        Ok(())
+    })();
+    if let Err(error) = done {
+        eprintln!("CC Logins: could not unlink the folders: {error}");
+    }
 }
 
 /// Bring back logins whose folders are unlinked and whose chats have closed.
@@ -298,10 +321,86 @@ fn share(home: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// Folders are junctions, which any user may make. Files need Developer Mode
+/// to be linked; without it the launcher copies them at each start, except the
+/// prompt history, which would lose what was typed here.
+#[cfg(windows)]
+fn share(home: &Path) -> std::io::Result<()> {
+    let base = paths::claude_config_home();
+    std::fs::create_dir_all(base.join("projects"))?;
+    let mut copies = String::new();
+    for name in SHARED_DIRS.iter().chain(&SHARED_FILES) {
+        let (from, to) = (base.join(name), home.join(name));
+        if !from.exists() || std::fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        if from.is_dir() {
+            junction(&from, &to)?;
+        } else if std::os::windows::fs::symlink_file(&from, &to).is_err()
+            && *name != "history.jsonl"
+        {
+            std::fs::copy(&from, &to)?;
+            copies += &format!("{}\t{}\n", from.display(), to.display());
+        }
+    }
+    if !copies.is_empty() {
+        let list = home.join(".cc-logins-copies");
+        let before = std::fs::read_to_string(&list).unwrap_or_default();
+        std::fs::write(&list, before + &copies)?;
+    }
+    Ok(())
+}
+
+/// `mklink` gets both paths from the environment, so no character in them can
+/// change the command.
+#[cfg(windows)]
+fn junction(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let done = std::process::Command::new("cmd.exe")
+        .raw_arg("/d /c mklink /J \"%CC_LOGINS_TO%\" \"%CC_LOGINS_FROM%\"")
+        .env("CC_LOGINS_TO", to)
+        .env("CC_LOGINS_FROM", from)
+        .creation_flags(crate::claude_cli::CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "Windows could not link the shared folders",
+        ))
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn share(_home: &Path) -> std::io::Result<()> {
-    let _ = (SHARED_DIRS, SHARED_FILES);
     Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Where the Windows launcher lives.
+pub fn launcher_dir() -> PathBuf {
+    homes_dir().join("bin")
+}
+
+/// Why linked folders don't work everywhere on this computer, if so.
+pub fn problem(links: &[Link]) -> Option<String> {
+    #[cfg(windows)]
+    if !links.is_empty() {
+        return crate::windows_launcher::problem(&launcher_dir());
+    }
+    let _ = links;
+    None
+}
+
+/// After an update: linked folders get this version's launcher.
+pub fn refresh_launcher() {
+    #[cfg(windows)]
+    if read_links().is_ok_and(|links| !links.is_empty()) {
+        if let Err(error) = crate::windows_launcher::install(&launcher_dir()) {
+            log::warn!("could not refresh the launcher for linked folders: {error}");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -328,6 +427,8 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
         let mut folder = folder.to_string_lossy().into_owned();
         if cfg!(target_os = "macos") {
             folder.make_ascii_lowercase();
+        } else if cfg!(windows) {
+            folder = folder_key(&folder);
         }
         let name = account.alias.clone();
         let name = name.unwrap_or_else(|| mask_email(&account.email));
@@ -343,9 +444,22 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
     // The shell takes the first match, so the nearest folder comes first.
     rows.sort_by_key(|row| std::cmp::Reverse(row.find('\t')));
     if !links.is_empty() {
-        let script = include_str!("claude_launcher.sh")
-            .replace("@LIST@", &shell_quote(&homes_dir().join("links.tsv")));
+        let script = if cfg!(windows) {
+            let program = shell_quote(&launcher_dir().join("claude.exe"));
+            format!(
+                "# Written by CC Logins, for Git Bash. Other shells find this program by themselves.\nfunction claude {{\n  if [ -x {program} ]; then {program} \"$@\"; else command claude \"$@\"; fi\n}}\n"
+            )
+        } else {
+            include_str!("claude_launcher.sh")
+                .replace("@LIST@", &shell_quote(&homes_dir().join("links.tsv")))
+        };
         switcher::atomic_write(&homes_dir().join("claude.sh"), script.as_bytes())?;
+    }
+    #[cfg(windows)]
+    if !links.is_empty() {
+        crate::windows_launcher::install(&launcher_dir())?;
+    } else if launcher_dir().exists() {
+        crate::windows_launcher::uninstall(&launcher_dir())?;
     }
     set_shell_line(!links.is_empty())?;
     switcher::atomic_write(&homes_dir().join("links.tsv"), rows.concat().as_bytes())?;
@@ -358,7 +472,19 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
 }
 
 fn shell_quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
+    let mut text = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text = text.replace('\\', "/");
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// One spelling per folder on Windows. Must stay the same as `key` in
+/// `launcher/claude.rs`.
+fn folder_key(folder: &str) -> String {
+    let text = folder.replace('/', "\\");
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.trim_end_matches('\\').to_lowercase()
 }
 
 /// The user's shell, by name.
@@ -381,7 +507,9 @@ fn start_files() -> Vec<(PathBuf, bool)> {
         (zsh.join(".zshrc"), shell == "zsh"),
         (
             home.join(".bashrc"),
-            shell == "bash" && !cfg!(target_os = "macos"),
+            // Git Bash finds the launcher without it; the line is only needed
+            // where an existing file puts another folder first.
+            shell == "bash" && !cfg!(any(windows, target_os = "macos")),
         ),
     ];
     if cfg!(target_os = "macos") {

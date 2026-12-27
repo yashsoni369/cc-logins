@@ -75,9 +75,9 @@ pub const HB_INTERVAL: Duration = Duration::from_secs(10);
 pub const HB_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Logical widths of the three sizes. The height is whatever the content needs.
-const WIDTH_COLLAPSED: f64 = 58.0;
-const WIDTH_PEEK: f64 = 248.0;
-const WIDTH_EXPANDED: f64 = 364.0;
+const WIDTH_COLLAPSED: f64 = 76.0;
+const WIDTH_PEEK: f64 = 320.0;
+const WIDTH_EXPANDED: f64 = 320.0;
 /// Logical px kept clear above and below the notch, so it never touches a
 /// screen corner or sits under the taskbar's rounded edge.
 const EDGE_MARGIN: f64 = 8.0;
@@ -109,11 +109,11 @@ const POINTER_POLL_IDLE: std::time::Duration = std::time::Duration::from_millis(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotchMode {
-    /// 58 px: the account in use as rings, the others as small meters, the grip.
+    /// 76 px: the account in use, one ring and one line per limit, and the grip.
     Collapsed,
-    /// 248 px: hover or auto-peek, read-only but for a planned switch.
+    /// 320 px: the list of accounts, opened by a hover or a planned switch.
     Peek,
-    /// 364 px: the tray panel's content.
+    /// 320 px: the same list, opened by a click, with the focus.
     Expanded,
 }
 
@@ -334,13 +334,6 @@ pub fn nudge_offset(offset: Option<f64>, step: NudgeStep) -> f64 {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn near_right_edge(work: PhysicalRect, scale: f64, x: f64) -> bool {
     x >= work.right() as f64 - POINTER_NEAR_EDGE * sane_scale(scale)
-}
-
-/// The macOS pointer watch reports in these modes. Not while expanded: a
-/// focused window gets its hover events itself.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn pointer_watch_applies(mode: NotchMode) -> bool {
-    matches!(mode, NotchMode::Collapsed | NotchMode::Peek)
 }
 
 /// Poll quickly near the edge, and while the pointer is inside so that
@@ -1327,11 +1320,9 @@ pub fn notch_commit_offset(
 /// Start the task that reports the pointer entering and leaving the notch.
 /// One task at most; it ends by itself once the notch is hidden.
 ///
-/// Polls only while the notch is collapsed or peeking (a peek opened by this
-/// fallback must also see the pointer leave) and not at all while expanded. It
-/// polls at 10 Hz when the cursor is within 64 logical px of the right edge or
-/// inside the notch, and at 2 Hz otherwise, so an idle notch costs next to
-/// nothing (P-4).
+/// Polls in every size, since an open notch must also see the pointer leave:
+/// at 10 Hz when the cursor is near the right edge or inside the notch, and at
+/// 2 Hz otherwise, so an idle notch costs next to nothing (P-4).
 ///
 /// The task itself runs on the async runtime, but everything that reads
 /// AppKit (the monitor list, the window, the cursor) is read in
@@ -1403,13 +1394,8 @@ fn sample_pointer(app: &AppHandle) -> PointerSample {
     if !window.is_visible().unwrap_or(false) {
         return PointerSample::Gone;
     }
-    let (mode, content_h) = {
-        let state = lock_state();
-        (state.mode, state.content_h)
-    };
-    if !pointer_watch_applies(mode) {
-        return PointerSample::Idle;
-    }
+    // In every size: an open notch folds back once the pointer has left it.
+    let content_h = lock_state().content_h;
     let (Ok(cursor), Some(rect), Ok((work, scale))) = (
         app.cursor_position(),
         window_rect(&window),
@@ -1466,9 +1452,9 @@ mod tests {
         let peek = notch_rect(FHD, 1.0, NotchMode::Peek, 204.0, None);
         let expanded = notch_rect(FHD, 1.0, NotchMode::Expanded, 204.0, None);
 
-        assert_eq!(collapsed, rect(1862, 418, 58, 204));
-        assert_eq!(peek, rect(1672, 418, 248, 204));
-        assert_eq!(expanded, rect(1556, 418, 364, 204));
+        assert_eq!(collapsed, rect(1844, 418, 76, 204));
+        assert_eq!(peek, rect(1600, 418, 320, 204));
+        assert_eq!(expanded, rect(1600, 418, 320, 204));
         for r in [collapsed, peek, expanded] {
             assert_eq!(r.right(), i64::from(FHD.w), "right edge must stay put");
         }
@@ -1520,9 +1506,9 @@ mod tests {
             Some(0.0),
         );
 
-        // 58 x 204 logical, 12 px margin at 1.5, 16 px at 2.0.
-        assert_eq!(s15, rect(2793, 627, 87, 306));
-        assert_eq!(s20, rect(3724, 846, 116, 408));
+        // 76 x 204 logical, 12 px margin at 1.5, 16 px at 2.0.
+        assert_eq!(s15, rect(2766, 627, 114, 306));
+        assert_eq!(s20, rect(3688, 846, 152, 408));
         assert_eq!(s20_top.y, 16);
     }
 
@@ -1531,7 +1517,7 @@ mod tests {
         let work = rect(-1920, 0, 1920, 1040);
         let r = notch_rect(work, 1.0, NotchMode::Collapsed, 204.0, Some(0.0));
 
-        assert_eq!(r, rect(-58, 8, 58, 204));
+        assert_eq!(r, rect(-76, 8, 76, 204));
         assert!(r.intersects(&work));
     }
 
@@ -1552,7 +1538,7 @@ mod tests {
         let work = rect(0, 0, 1860, 1040);
         let r = notch_rect(work, 1.0, NotchMode::Collapsed, 204.0, None);
 
-        assert_eq!(r.x, 1802);
+        assert_eq!(r.x, 1784);
         assert_eq!(r.right(), 1860);
     }
 
@@ -1585,7 +1571,7 @@ mod tests {
 
         assert_eq!(nan_h.h, 181);
         assert_eq!(zero_h.h, 1);
-        assert_eq!(bad_scale, rect(1862, 418, 58, 204));
+        assert_eq!(bad_scale, rect(1844, 418, 76, 204));
     }
 
     // ── offset_for_y ────────────────────────────────────────────────────────
@@ -1701,13 +1687,6 @@ mod tests {
         assert!(!near_right_edge(FHD, 1.0, 1841.0));
         assert!(near_right_edge(FHD, 2.0, 1920.0 - 156.0));
         assert!(!near_right_edge(FHD, 2.0, 1920.0 - 157.0));
-    }
-
-    #[test]
-    fn the_pointer_watch_runs_while_collapsed_or_peeking_but_not_expanded() {
-        assert!(pointer_watch_applies(NotchMode::Collapsed));
-        assert!(pointer_watch_applies(NotchMode::Peek));
-        assert!(!pointer_watch_applies(NotchMode::Expanded));
     }
 
     #[test]

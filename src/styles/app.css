@@ -1,6 +1,7 @@
 @import "./font.css";
 @import "./tokens.css";
 @import "./water.css";
+@import "./limits.css";
 
 /* The main window. Colours and account hues come from tokens.css.
    Amber and red only ever mean trouble. */
@@ -158,31 +159,56 @@ button.bl:hover { filter: brightness(1.12); }
 .lbs { display: flex; font-size: 12.5px; font-weight: 620; white-space: nowrap; padding: 0 4%; position: absolute; left: 0; right: 0; top: calc(86% + 3px); }
 .lbs > i { flex: 0 1 auto; min-width: 12px; }
 .lbs-end { margin-left: auto; padding-left: 12px; }
-.wks { padding: 8px 0 12px; }
-.wk { display: flex; gap: 14px; align-items: center; padding: 4px 20px; font-size: 13.5px; }
-.wl { width: 52px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk .mt { flex: 1; height: 9px; border-radius: 9px; background: #ffffff42; overflow: hidden; }
-.mt i { display: block; height: 100%; background: #fff; border-radius: 9px; }
-.wk .wr { width: 126px; text-align: right; white-space: nowrap; }
+/* One small graph per limit: details on the left, the line on the right. */
+.lgs { flex: 1; display: flex; flex-direction: column; padding: 4px 20px 10px; min-height: 0; }
+.lg { flex: 1; display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; min-height: 118px; padding: 10px 0 8px; }
+.lg + .lg { border-top: 1px solid #ffffff3d; }
+.lg-text { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; }
+.lg-num { font-size: 30px; font-weight: 700; font-stretch: 108%; letter-spacing: -0.03em; line-height: 1.1; }
+.lg-num small { font-size: 14px; font-weight: 560; letter-spacing: 0; }
+.lg-say { display: inline-flex; align-items: center; gap: 6px; width: max-content; margin-top: 2px; white-space: nowrap; font-size: 13.5px; font-weight: 620; line-height: 1.5; }
+.lg-say svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.lg-say.warn, .lg-say.bad { padding: 1px 8px 1px 6px; border-radius: 7px; background: #ffd48a; color: #4a2a00; }
+.lg-say.bad { background: #fff; color: #a41d12; }
+.lg-chart { display: flex; flex-direction: column; min-width: 0; }
+.lg-plot { position: relative; flex: 1; min-height: 56px; margin-top: 10px; }
+.lg-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lg-plot path.warn { stroke: #ffd48a; }
+.lg-cap { position: absolute; right: 0; top: -10px; padding-left: 6px; background: var(--a); font-size: 11.5px; font-weight: 620; line-height: 20px; }
+.lg-cap.left { right: auto; left: 0; padding: 0 6px 0 0; }
+.lg-dot { position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #fff; border: 3px solid var(--a); box-shadow: 0 0 0 2px #fff; transform: translate(-50%, -50%); }
+.lg-hit { position: absolute; width: 17px; height: 17px; border-radius: 50%; background: #ffd48a; color: #4a2a00; display: grid; place-items: center; font-size: 12px; font-weight: 800; line-height: 1; transform: translate(-50%, -50%); }
+.lg-plot .cx { position: absolute; top: 0; bottom: 0; width: 1.5px; background: #fff; opacity: 0; pointer-events: none; }
+.lg-ax { position: relative; height: 18px; margin-top: 5px; font-size: 12px; font-weight: 560; }
+.lg-ax > * { position: absolute; white-space: nowrap; }
+.lg-ax b { transform: translateX(-50%); }
+.lg-ax b.first { transform: none; }
+.lg-ax b.last { transform: translateX(-100%); }
+.lg-ax .r { right: 0; }
+.lg.old .lg-plot svg, .lg.old .lg-num { opacity: 0.6; }
+.lbs-rows { margin: 0 20px; padding: 10px 0 14px; border-top: 1px solid #ffffff3d; display: grid; gap: 6px; font-size: 13.5px; }
+.lb { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; }
+.lb > b:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb .mt { height: 8px; border-radius: 9px; background: #ffffff42; overflow: hidden; }
+.lb .mt i { display: block; height: 100%; background: #fff; border-radius: 9px; }
+.lb .mt i.bad { background: #ffb4a8; }
 
-.oh { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; min-height: 38px; }
+.oh { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; min-height: 38px; }
 .grid.wide { grid-template-columns: minmax(0, 1fr); }
-.list { flex: 1; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(min-content, 112px); align-content: start; }
-.ac { position: relative; border-radius: 16px; background: var(--panel); overflow: clip; display: flex; align-items: center; flex-wrap: wrap; min-height: 72px; isolation: isolate; }
-.ac > i { position: absolute; inset: 0 auto 0 0; background: var(--soft); background: color-mix(in oklab, var(--a) var(--tint), var(--panel)); z-index: -1; border-bottom: 4px solid var(--fg); transition: width 0.5s var(--ease); }
-.ac.off > i { opacity: 0.5; }
-.ac .go { flex: 1; display: flex; gap: 12px; align-items: center; padding: 10px 4px 10px 14px; min-width: 0; align-self: stretch; border-radius: 16px; outline-offset: -3px; }
+.list { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.ac { display: flex; align-items: flex-start; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 8px 0; }
+.ac.off .who { opacity: 0.7; }
+.ac .go { flex: 1; display: flex; gap: 11px; align-items: flex-start; padding: 5px 6px; min-width: 0; border-radius: 10px; outline-offset: -2px; }
+.ac .go:hover .nm > span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .ac .who { min-width: 0; flex: 1; }
-.ac .nm { white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; font-weight: 650; font-size: 15.5px; }
+.ac .nm { white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; min-height: 26px; margin-bottom: 3px; font-weight: 650; font-size: 15.5px; }
 .ac .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.ac .sub { display: block; font-size: 13px; color: var(--mute); color: color-mix(in oklab, var(--ink) 74%, var(--panel)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ac .pc { font-size: 24px; font-weight: 680; font-stretch: 104%; letter-spacing: -0.02em; padding-right: 10px; text-align: right; line-height: 1.05; }
-.ac .pc small { display: block; font-size: 12px; font-weight: 560; letter-spacing: 0; color: var(--mute); color: color-mix(in oklab, var(--ink) 74%, var(--panel)); }
-.ac .btn { margin-right: 14px; }
+.ac .sub { display: block; font-size: 13.5px; color: var(--mute); }
+.ac .btn { margin-top: 2px; }
 .ac .btn:not(.p) { background: var(--soft); background: color-mix(in oklab, var(--ink) 9%, transparent); }
 .ac .btn:not(.p):hover:not(:disabled) { background: color-mix(in oklab, var(--ink) 16%, transparent); }
-.ac .err { flex-basis: 100%; padding: 0 14px 10px 62px; }
-.stale .hero .num, .stale .pc, .stale .ac > i, .stale .gl svg { opacity: 0.55; }
+.ac .err { flex-basis: 100%; padding: 2px 6px 4px 43px; }
+.stale .hero .num, .stale .gl svg { opacity: 0.55; }
 .lonely { border-radius: 16px; border: 1.5px dashed var(--line); padding: 18px; display: grid; gap: 12px; justify-items: start; align-content: center; }
 
 /* ── usage ─────────────────────────────────────────────────────────────── */
@@ -374,10 +400,7 @@ dialog.cmd { width: min(560px, 94%); margin: 70px auto auto; border-radius: 16px
 /* A page settles in, its bars fill and its graph runs up to now, where it gives one ripple. */
 .main > * { animation: settle 0.32s var(--ease) backwards; }
 .band { animation: reveal 0.6s var(--ease) backwards; }
-.ac > i, .mt i, .tank .f { animation: fill 0.7s var(--ease) backwards; }
-.ac:nth-child(2) > i { animation-delay: 0.05s; }
-.ac:nth-child(3) > i { animation-delay: 0.1s; }
-.ac:nth-child(n + 4) > i { animation-delay: 0.15s; }
+.mt i, .tank .f { animation: fill 0.7s var(--ease) backwards; }
 .gl svg, .ur svg { animation: reveal 0.7s var(--ease) backwards; }
 .gl .dot { animation: pop 0.35s 0.3s var(--ease) backwards; }
 .gl .dot::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid #fff; opacity: 0; animation: ripple 0.8s 0.5s ease-out; }

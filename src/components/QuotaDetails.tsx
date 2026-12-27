@@ -1,6 +1,6 @@
 /**
- * The full panel, shared by the open notch and the tray: what to know now, the
- * account in use, the others with their switch buttons, and "Auto-switch".
+ * The panel, shared by the open notch and the tray: what to know now, one plain
+ * list with the account in use first, and "Auto-switch".
  *
  * - `QuotaDetails` (the tray) reads the snapshot and the switching status itself.
  * - `QuotaView` (the notch) is the same panel fed by its caller, which already
@@ -10,22 +10,17 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import AccountRow from "@/components/notch/AccountRow";
-import Hero from "@/components/notch/Hero";
-import Icon from "@/components/notch/Icon";
 import { noticeFor } from "@/components/notch/notice";
 import PanelMenu, { type MenuItem } from "@/components/notch/PanelMenu";
-import { Drain } from "@/components/notch/QuickLook";
 import { useNotchActions, type NotchActions } from "@/components/notch/useNotchActions";
 import { secondsUntil, useNotchData, type NotchData } from "@/components/notch/useNotchData";
-import WeekPace from "@/components/notch/WeekPace";
 import WaterLoader from "@/components/WaterLoader";
 import { openMain, quitApp } from "@/lib/api";
-import { isMismatched, isSignedOut } from "@/lib/notchFace";
 import { useNow } from "@/lib/time";
 import { useDaemonStatus } from "@/lib/useDaemonStatus";
 import type { UseSettingsResult } from "@/lib/useSettings";
 import { useSnapshot } from "@/lib/useSnapshot";
-import { displayName, type DaemonPhase, type MainView } from "@/types";
+import { displayName, maskEmail, type DaemonPhase, type MainView } from "@/types";
 
 export function SampleDataBanner() {
   return (
@@ -48,8 +43,14 @@ export function useSecondsLeft(phase: DaemonPhase | undefined): number | null {
   return secondsUntil(phase, now);
 }
 
-/** Room for one open row, in px. */
-const ROW_OPEN_HEIGHT = 218;
+/** How much of the warning is left, as a line that runs out. */
+function Drain({ secondsLeft, total }: { secondsLeft: number; total: number }) {
+  return (
+    <div className="ndrain" aria-hidden="true">
+      <i style={{ width: `${Math.min(100, (secondsLeft / Math.max(1, total, secondsLeft)) * 100)}%` }} />
+    </div>
+  );
+}
 
 export interface QuotaDetailsProps {
   /** The result of the caller's `useSettings()`. */
@@ -57,8 +58,6 @@ export interface QuotaDetailsProps {
   /** Called after every commit, so the window follows the content at once. */
   onCommit?: () => void;
   onClose: () => void;
-  /** Grow the window by `extra` px first, then run `then`, so nothing is cut off meanwhile. */
-  makeRoom?: (extra: number, then: () => void) => void;
   /** Browser only: a sample moment's phase and loading state. */
   sample?: { phase: DaemonPhase; loading: boolean } | null;
 }
@@ -101,39 +100,20 @@ export function QuotaView({
   onCommit,
   onClose,
   onRetry,
-  makeRoom = (_extra, then) => then(),
 }: QuotaViewProps) {
   const now = useNow();
-  const [openRow, setOpenRow] = useState<number | null>(null);
-  const [listHeight, setListHeight] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const { active, face, phase, accounts, next } = data;
+  const { active, phase, accounts, next } = data;
 
   // Every commit, before paint and while hidden: the window follows the content.
   useLayoutEffect(() => {
     onCommit?.();
   });
-  useLayoutEffect(() => {
-    if (openRow !== null) document.getElementById(`nrow-${openRow}`)?.parentElement?.scrollIntoView({ block: "nearest" });
-  }, [openRow]);
 
   const show = (view?: MainView) => {
     void openMain(view).catch(() => undefined);
     onClose();
-  };
-  const toggleRow = (number: number) => {
-    if (openRow !== null) {
-      setOpenRow(openRow === number ? null : number);
-      if (openRow === number) setListHeight(null);
-      return;
-    }
-    // Past this height the list scrolls instead of growing, so the window mostly keeps its size.
-    const now = listRef.current?.offsetHeight ?? 0;
-    const height = Math.max(ROW_OPEN_HEIGHT, now);
-    makeRoom(height - now, () => {
-      setListHeight(height);
-      setOpenRow(number);
-    });
   };
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -149,7 +129,7 @@ export function QuotaView({
   const blocked = phase?.kind === "recoveryRequired";
   const notice = ready ? noticeFor(data, now) : null;
   const target = ready && phase?.kind === "warning" ? phase.to : null;
-  const others = accounts.filter((account) => account.number !== active?.number);
+  const rows = [...accounts].sort((a, b) => Number(b.active) - Number(a.active));
 
   const plain = {
     loading: { title: "Reading your accounts", text: "This takes a few seconds.", label: null, act: onRetry },
@@ -160,9 +140,12 @@ export function QuotaView({
     ? plain[data.state as keyof typeof plain].title
     : target !== null
       ? `Moving to ${next ? displayName(next) : `account ${target}`} ${secondsLeft ? `in ${secondsLeft}s` : "now"}`
-      : (actions.note ?? notice?.title ?? (active ? (data.mode === "left" ? "What's left" : "What's used") : "No account is in use"));
+      : (actions.note ?? notice?.title ?? (active ? "Your accounts" : data.unlisted ? "Not in your list yet" : "No account is in use"));
 
-  const items: MenuItem[] = [{ label: "Settings", act: () => show("settings") }];
+  const checkLabel = actions.checking ? "Checking" : actions.wait > 0 ? `Check again in ${actions.wait}s` : "Check the numbers now";
+  const items: MenuItem[] = [{ label: "Open CC Logins", act: () => show() }];
+  if (ready) items.push({ label: checkLabel, act: actions.check, disabled: actions.checking || actions.wait > 0 });
+  items.push({ label: "Settings", act: () => show("settings") });
   if (ready && data.auto && !blocked) {
     items.push(
       phase?.kind === "paused"
@@ -170,33 +153,17 @@ export function QuotaView({
         : { label: "Stay here for 1 hour", act: actions.stay },
     );
   }
-  if (surface === "notch") items.push({ label: "Hide the widget, use the icon near the clock", act: actions.hideNotch });
+  if (surface === "notch") items.push({ label: "Hide the widget", act: actions.hideNotch });
   items.push({ label: "Quit CC Logins", act: () => void quitApp().catch(() => undefined) });
 
-  const checkLabel = actions.checking ? "Checking" : actions.wait > 0 ? `Check again in ${actions.wait}s` : "Check the numbers now";
   const runNotice = (does: "open" | "check" | "resume") =>
     does === "check" ? actions.check() : does === "resume" ? actions.resume() : show("home");
 
   return (
-    <div className="npanel">
+    <div className={`npanel${menuOpen ? " menu-open" : ""}`}>
       <div className="nrow nbar">
         <b className="cut grow" title={title}>{title}</b>
-        <button
-          type="button"
-          className="nib"
-          aria-label={actions.checking ? "Checking" : "Check the numbers now"}
-          title={checkLabel}
-          disabled={!ready || actions.checking || actions.wait > 0}
-          onClick={actions.check}
-        >
-          <Icon name="refresh" spin={actions.checking} />
-        </button>
-        <button type="button" className="nib" aria-label="Open CC Logins" title="Open CC Logins" onClick={() => show()}>
-          <Icon name="open" />
-        </button>
-        <button type="button" className="nib" aria-label="Close" title="Close (Esc)" onClick={onClose}>
-          <Icon name="close" />
-        </button>
+        {ready && accounts.length > 0 && <span className="sub">% {data.mode}</span>}
       </div>
 
       {surface === "tray" && ready && !data.live && <SampleDataBanner />}
@@ -238,36 +205,23 @@ export function QuotaView({
           )}
         </div>
       )}
+      {ready && !active && data.unlisted && (
+        <div className="nnote">
+          <p className="grow">Claude Code uses {maskEmail(data.unlisted)}. Add it to see its numbers.</p>
+          <button type="button" className="nbtn" onClick={() => show("home")}>
+            Add it
+          </button>
+        </div>
+      )}
       {actions.error && <p className="nerr" role="alert">{actions.error}</p>}
       <span className="sr-only" role="status">{actions.note}</span>
 
       {ready ? (
         <>
-          {active && face && <Hero account={active} face={face} data={data} now={now} />}
-          {active && face && !isSignedOut(active) && !isMismatched(active) && (
-            <WeekPace account={active} face={face} mode={data.mode} now={now} />
-          )}
-          {others.length > 0 && (
-            <div
-              className="nlist"
-              role="list"
-              aria-label="Your other accounts"
-              ref={listRef}
-              style={listHeight === null ? undefined : { height: listHeight, maxHeight: listHeight }}
-              onKeyDown={onListKey}
-            >
-              {others.map((account) => (
-                <AccountRow
-                  key={account.number}
-                  account={account}
-                  data={data}
-                  actions={actions}
-                  now={now}
-                  open={openRow === account.number}
-                  blocked={blocked}
-                  onToggle={() => toggleRow(account.number)}
-                  onOpenMain={() => show("home")}
-                />
+          {rows.length > 0 && (
+            <div className="nlist" role="list" aria-label="Your accounts" ref={listRef} onKeyDown={onListKey}>
+              {rows.map((account) => (
+                <AccountRow key={account.number} account={account} data={data} actions={actions} now={now} blocked={blocked} onOpenMain={() => show("home")} />
               ))}
             </div>
           )}
@@ -300,7 +254,7 @@ export function QuotaView({
           </>
         )}
         <span className="grow" />
-        <PanelMenu items={items} />
+        <PanelMenu items={items} onOpenChange={setMenuOpen} />
       </div>
     </div>
   );

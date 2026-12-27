@@ -151,7 +151,8 @@ describe("the notch and the usage snapshot (B5)", () => {
     act(() => {
       vi.advanceTimersByTime(PEEK_DELAY_MS);
     });
-    fireEvent.click(root().querySelector<HTMLElement>(".nlook")!);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(root().querySelector<HTMLElement>(".ntab")!);
     await act(async () => {});
 
     expect(mode()).toBe("expanded");
@@ -164,7 +165,7 @@ describe("the notch and the usage snapshot (B5)", () => {
 
     fireEvent.click(root().querySelector<HTMLElement>(".ntab")!);
 
-    expect(root().querySelector(".nhero h2")).toHaveTextContent("naim");
+    expect(root().querySelector(".nacc .nname")).toHaveTextContent("naim");
     expect(root()).not.toHaveTextContent("Reading your accounts");
   });
 

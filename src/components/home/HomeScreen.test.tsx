@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AccountSheet from "@/components/home/AccountSheet";
 import HomeScreen, { type HomeActions } from "@/components/home/HomeScreen";
 import type { Forecast, ForecastSegment } from "@/lib/forecast";
-import { refillTime } from "@/lib/words";
+import { resetsText } from "@/lib/words";
 import { emptyOutlook } from "@/test/outlook";
 import type { Account } from "@/types";
 
@@ -146,8 +146,8 @@ describe("Home's other accounts", () => {
   it("shows when each limit resets from its instant, not the backend's cached words", () => {
     render(<HomeScreen {...props()} />);
 
-    const when = refillTime(at(2), "system", T0)!.replace(/\u00a0/g, " ");
-    expect(within(row("Beta")).getByText(`5-hour 8%, ${when}`)).toBeInTheDocument();
+    const when = resetsText(at(2), "system", T0)!.replace(/\u00a0/g, " ");
+    expect(within(row("Beta")).getByText(when)).toBeInTheDocument();
     expect(screen.queryByText(/20:40|8h 8m/)).not.toBeInTheDocument();
   });
 

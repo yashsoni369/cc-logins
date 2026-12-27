@@ -411,7 +411,7 @@ describe("NotchPanel after review round 1", () => {
   });
 
   describe("reset times in the peek (M5)", () => {
-    const resetText = () => root().querySelector(".nread .sub")!.textContent!;
+    const resetText = () => root().querySelector(".ll-note")!.textContent!;
 
     it("reads the clock when it opens, not at launch", async () => {
       // Resets 90 minutes after launch.
@@ -493,7 +493,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".npanel")!, { clientX: 5, clientY: 5 });
       fireEvent.pointerLeave(root());
       advance(2000);
       expect(mode()).toBe("peek");
@@ -508,7 +508,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".npanel")!, { clientX: 5, clientY: 5 });
 
       act(() => mocks.menuClosed?.());
       advance(2000);
@@ -539,7 +539,7 @@ describe("NotchPanel after review round 1", () => {
       await mount();
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
-      fireEvent.contextMenu(root().querySelector(".nlook")!, { clientX: 5, clientY: 5 });
+      fireEvent.contextMenu(root().querySelector(".npanel")!, { clientX: 5, clientY: 5 });
       fireEvent.pointerLeave(root());
       advance(2000);
       expect(mode()).toBe("peek");
@@ -680,45 +680,30 @@ describe("NotchPanel after review round 1", () => {
   });
 
   describe("the expanded head (M8)", () => {
-    it("names the account in use and says so", async () => {
+    it("lists the account in use first and says so", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      const hero = root().querySelector(".nhero") as HTMLElement;
-      expect(within(hero).getByRole("heading", { name: "naim" })).toBeInTheDocument();
-      expect(within(hero).getByText("In use now")).toBeInTheDocument();
+      const first = root().querySelector(".nacc") as HTMLElement;
+      expect(within(first).getByTitle("naim")).toBeInTheDocument();
+      expect(within(first).getByText("In use")).toBeInTheDocument();
     });
 
-    it("has one bar with one set of buttons, titled by what it shows", async () => {
+    it("has one bar, titled by what it shows", async () => {
       await mount();
       fireEvent.click(ringsButton()!);
 
-      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
       expect(root().querySelectorAll(".nbar")).toHaveLength(1);
-      expect(root().querySelector(".nbar b")).toHaveTextContent("What's used");
+      expect(root().querySelector(".nbar b")).toHaveTextContent("Your accounts");
     });
 
-    it("keeps the bar and its buttons when the accounts can't be read", async () => {
+    it("keeps the bar when the accounts can't be read", async () => {
       mocks.snapshot = null;
       await mount();
       fireEvent.click(ringsButton()!);
 
       expect(root().querySelector(".nbar b")).toHaveTextContent("Can't load your accounts");
-      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
       expect(within(root()).getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    });
-
-    it("keeps the head first in the tab order, before the account rows", async () => {
-      await mount();
-      fireEvent.click(ringsButton()!);
-
-      const focusable = Array.from(root().querySelectorAll<HTMLElement>("button:not(:disabled)"));
-      const names = focusable.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
-      const collapse = names.indexOf("Close");
-      const firstRow = focusable.findIndex((el) => el.classList.contains("ngo"));
-
-      expect(collapse).toBeGreaterThanOrEqual(0);
-      expect(collapse).toBeLessThan(firstRow);
     });
   });
 

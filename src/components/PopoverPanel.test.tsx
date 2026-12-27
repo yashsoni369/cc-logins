@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_SETTINGS } from "@/lib/api";
-import { refillTime } from "@/lib/words";
+import { refillTime, resetsText } from "@/lib/words";
 import type { Account, DaemonStatus, Settings, Snapshot } from "@/types";
 
 const mocks = vi.hoisted(() => ({
@@ -70,7 +70,7 @@ function accounts(...list: Account[]) {
     environments: [{ id: "native", label: "Native", path: "", kind: "native", status: "live", accounts: list }],
   };
 }
-const row = (name: string) => within(screen.getByRole("list", { name: "Your other accounts" })).getByTitle(name).closest<HTMLElement>(".nacc")!;
+const row = (name: string) => within(screen.getByRole("list", { name: "Your accounts" })).getByTitle(name).closest<HTMLElement>(".nacc")!;
 const plain = (text: string | null) => (text ?? "").replace(/\u00a0/g, " ");
 
 beforeEach(() => {
@@ -90,7 +90,7 @@ afterEach(() => vi.useRealTimers());
 describe("the small panel says what the backend says", () => {
   it("does not read high use as a switch or as empty", () => {
     render(<PopoverPanel />);
-    expect(screen.getByText("What's used")).toBeInTheDocument();
+    expect(screen.getByText("Your accounts")).toBeInTheDocument();
     expect(screen.queryByText(/Moving to|empty/i)).not.toBeInTheDocument();
   });
 
@@ -164,7 +164,7 @@ describe("the small panel says what the backend says", () => {
   });
 });
 
-describe("the other accounts", () => {
+describe("the accounts", () => {
   it("switches only when asked", () => {
     render(<PopoverPanel />);
     fireEvent.click(screen.getByRole("button", { name: /^Next, / }));
@@ -190,31 +190,26 @@ describe("the other accounts", () => {
     expect(mocks.openMain).toHaveBeenCalledWith("home");
   });
 
-  it("opens a row with its limits, and pauses it from there", () => {
+  it("shows every limit of an account at once, and opens the app from its name", () => {
     accounts(active, { ...next, usage: { fiveHour: { pct: 90, resetsAt: inHours(2) }, sevenDay: { pct: 40, resetsAt: inHours(100) } } });
     render(<PopoverPanel />);
-    const open = screen.getByRole("button", { name: /^Next, / });
-    fireEvent.click(open);
-
-    expect(open).toHaveAttribute("aria-expanded", "true");
-    expect(within(row("Next")).getByText("90% used")).toBeInTheDocument();
-    expect(within(row("Next")).getByText("40% used")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    expect(mocks.setAccountEnabled).toHaveBeenCalledWith(2, false);
+    expect(within(row("Next")).getByText("90%")).toHaveClass("warn");
+    expect(within(row("Next")).getByText("40%")).toHaveClass("ok");
+    fireEvent.click(screen.getByRole("button", { name: /^Next, / }));
+    expect(mocks.openMain).toHaveBeenCalledWith("home");
   });
 
-  // The number is the fullest limit's, so the time beside it must be too.
-  it("gives the reset of the same limit the number is about", () => {
+  it("gives each limit its own reset", () => {
     accounts(active, { ...next, usage: { fiveHour: { pct: 90, resetsAt: inHours(2) }, sevenDay: { pct: 40, resetsAt: inHours(100) } } });
     render(<PopoverPanel />);
-    const when = plain(refillTime(inHours(2), "24h", NOW));
-    expect(within(row("Next")).getByText(`5-hour, ${when}`)).toBeInTheDocument();
+    const when = plain(resetsText(inHours(2), "24h", NOW));
+    expect(within(row("Next")).getByText(when)).toBeInTheDocument();
   });
 
   it("falls back to the backend's own words when there is no exact time", () => {
     accounts(active, { ...next, usage: { sevenDay: { pct: 10, countdown: "4h 21m" } } });
     render(<PopoverPanel />);
-    expect(within(row("Next")).getByText("Week, in 4h 21m")).toBeInTheDocument();
+    expect(within(row("Next")).getByText("resets in 4h 21m")).toBeInTheDocument();
   });
 
   it("never shows an account without a reading as zero", () => {
@@ -233,7 +228,7 @@ describe("the other accounts", () => {
     const long = "production-account-for-the-main-workspace-europe-west";
     accounts({ ...active, alias: long }, { ...next, alias: undefined, email: "yash@really-long-company-domain-name-with-subdomains.co.uk" });
     render(<PopoverPanel />);
-    expect(screen.getByRole("heading", { name: long })).toHaveAttribute("title", long);
+    expect(screen.getByTitle(long)).toHaveTextContent(long);
     const masked = "y•••@really-long-company-domain-name-with-subdomains.co.uk";
     expect(screen.getByTitle(masked)).toHaveTextContent(masked);
   });
@@ -270,7 +265,7 @@ describe("the small panel's controls", () => {
 
   it("has a menu for the rest, with no widget choice in the tray", () => {
     render(<PopoverPanel />);
-    expect(menu().getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settings", "Stay here for 1 hour", "Quit CC Logins"]);
+    expect(menu().getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open CC Logins", "Check the numbers now", "Settings", "Stay here for 1 hour", "Quit CC Logins"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Stay here for 1 hour" }));
     expect(mocks.snooze).toHaveBeenCalledWith(3600);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -286,9 +281,9 @@ describe("the small panel's controls", () => {
     const items = menu().getAllByRole("menuitem");
     expect(items[0]).toHaveFocus();
     fireEvent.keyDown(items[0]!, { key: "ArrowUp" });
-    expect(items[2]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
 
-    const escape = !fireEvent.keyDown(items[2]!, { key: "Escape" });
+    const escape = !fireEvent.keyDown(items[4]!, { key: "Escape" });
     expect(escape).toBe(true); // Handled, so the panel behind it stays open.
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More" })).toHaveFocus();
@@ -302,11 +297,13 @@ describe("the small panel's controls", () => {
     render(<PopoverPanel />);
     expect(mocks.refreshSnapshot).not.toHaveBeenCalled();
 
-    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check the numbers now" })));
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Check the numbers now" })));
     expect(mocks.refreshSnapshot).toHaveBeenCalledOnce();
     // A refused check must not look like one that found nothing new.
     expect(screen.getByTitle("These are the newest numbers")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check the numbers now" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menuitem", { name: /^Check again in/ })).toBeDisabled();
     // The window calls are dynamic imports: let them land while the window is still there.
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
   });
