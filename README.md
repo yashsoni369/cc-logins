@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/cff84c9e-5702-4150-b74b-2ffe62234a3d
 
 A small app for people who have more than one Claude account and use Claude Code all day. It shows
 which account is in use, how much of each limit is left and exactly when it resets. Switch with one
-click, or let it switch for you before a limit is reached. On Mac and Linux you can also give a folder
+click, or let it switch for you before a limit is reached. You can also give a folder
 its own account.
 
 **[Download for Windows, macOS or Linux](#install)** · [What it does](#what-it-does) ·
@@ -52,7 +52,7 @@ screen.](docs/screenshots/desktop-dark.png)
   it warns you first. **Stay for 1 hour** stops a switch you don't want.
 - Pause an account and auto-switch leaves it alone.
 
-**Give a folder its own account** (Mac and Linux)
+**Give a folder its own account**
 
 - Every folder you use Claude Code in is found by itself, with its open chats and when it was last used.
 - Link a folder, and `claude` typed in a terminal there uses that account, in its subfolders and git
