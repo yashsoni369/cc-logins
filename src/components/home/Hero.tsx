@@ -5,45 +5,28 @@ import { useDisplayMode } from "@/lib/displayMode";
 import { glideData } from "@/lib/glideData";
 import { isStale, planLimits, readingOf, signInOf, type PlanLimit, type Reading } from "@/lib/limits";
 import { useAccountHistory } from "@/lib/useAccountHistory";
-import { ageSeconds, dollars, duration, refillTime, shownPct } from "@/lib/words";
+import { ageSeconds, dollars, duration } from "@/lib/words";
 import { displayName, type Account, type Sample } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
+import { limitNote } from "../LimitLines";
 import Glide from "./Glide";
+import LimitGraph, { LimitBar } from "./LimitGraph";
 
-/** When a limit fills up again, in the account's own words. */
-export function refillText(limit: PlanLimit, clock: Parameters<typeof refillTime>[1], now: number): string {
-  const when = refillTime(limit.resetsAt, clock, now);
-  if (when) return when;
-  return limit.kind === "fiveHour" && limit.used === 0 ? "Starts when you use it" : "";
-}
-
-function figure(reading: Reading, mode: "used" | "left"): { text: string; caption: string } {
-  if (reading.kind === "none") return { text: "–", caption: "no usage data yet" };
-  if (reading.kind === "plan") {
-    const { limit } = reading;
-    const part = limit.kind === "fiveHour" ? null : limit.kind === "week" ? "this week" : `of ${limit.name} this week`;
-    return {
-      text: `${shownPct(limit.used, mode)}%`,
-      caption: part ? `${mode} ${part}` : mode === "left" ? "left of the 5-hour limit" : "of the 5-hour limit used",
-    };
-  }
+/** The big number of an account billed in dollars, and what it is about. */
+function figure(reading: Reading): { text: string; caption: string } {
+  if (reading.kind !== "money") return { text: "–", caption: "no usage data yet" };
   const { money } = reading;
-  const credits = reading.kind === "credits";
-  if (money.left === null) {
-    return { text: dollars(money.spent, money.currency), caption: credits ? "spent on credits, no limit" : "spent this month, no limit" };
-  }
-  if (credits) return { text: dollars(money.left, money.currency), caption: "of credits left, your plan is empty" };
+  if (money.left === null) return { text: dollars(money.spent, money.currency), caption: "spent this month, no limit" };
   if (money.prepaid) return { text: dollars(money.left, money.currency), caption: "of credit left" };
   return { text: dollars(money.left, money.currency), caption: `left of ${dollars(money.of ?? 0, money.currency)} this month` };
 }
 
-/** The account in use: what is left, how it got here, and where it is heading. */
+/** The account in use: one small graph per limit, or one of its dollars. */
 export default function Hero({
   account,
   accounts,
   samplesOf,
-  switchAt,
   countFable,
   now,
   offline,
@@ -52,7 +35,6 @@ export default function Hero({
   account: Account;
   accounts: Account[];
   samplesOf: (account: Account) => Sample[];
-  switchAt: number | null;
   countFable: boolean;
   now: number;
   offline: boolean;
@@ -61,18 +43,21 @@ export default function Hero({
   const mode = useDisplayMode();
   const clock = useClockFormat();
   const reading = readingOf(account, countFable);
-  const { text, caption } = figure(reading, mode);
-  const longWindow = reading.kind === "plan" && reading.limit.kind !== "fiveHour";
-  const history = useAccountHistory(account, longWindow ? 7 * 24 : 24, reading.kind === "money");
+  const { text, caption } = figure(reading);
+  const limits = planLimits(account);
+  const graphs = limits.filter((l): l is PlanLimit & { used: number } => l.kind !== "model" && l.used !== null);
+  const bars = limits.filter((l) => l.kind === "model" || l.used === null);
+  const history = useAccountHistory(account, 7 * 24, reading.kind === "money");
 
   const chart = useMemo(
-    () => glideData({ accounts, account, reading, samples: history.samples, daily: history.daily, samplesOf, switchAt, now, mode, clock }),
-    [accounts, account, reading, history, samplesOf, switchAt, now, mode, clock],
+    () =>
+      reading.kind === "money"
+        ? glideData({ accounts, account, reading, samples: history.samples, daily: history.daily, samplesOf, now, mode, clock })
+        : null,
+    [accounts, account, reading, history, samplesOf, now, mode, clock],
   );
-  const main = reading.kind === "plan" ? reading.limit.id : null;
-  const others = planLimits(account).filter((l) => l.id !== main);
-  // The line climbs when it counts what is used or spent, so the number moves out of its way.
-  const rising = reading.kind === "plan" ? mode === "used" : reading.kind !== "none" && reading.money.left === null;
+  // The line climbs when it counts what is spent, so the number moves out of its way.
+  const rising = reading.kind === "money" && reading.money.left === null;
   // When the line runs high under the number, the chart starts lower instead of crossing it.
   const middle = chart ? (chart.from + chart.to) / 2 : 0;
   const later = chart ? Math.max(chart.now, middle) : 0;
@@ -101,28 +86,40 @@ export default function Hero({
           <Icon name="more" />
         </button>
       </div>
-      <div className="num">
-        <b className={text.length > 5 ? "long" : undefined}>{text}</b>
-        <span>{caption}</span>
-      </div>
-      {chart ? (
-        <Glide data={ended ? { ...chart, ahead: null, outcome: null } : chart} old={old || ended} />
-      ) : (
-        <p className="hero-quiet">
-          {account.checksRefused ? "Claude is limiting how often it can be asked. CC Logins tries again by itself." : "The graph starts after the first check."}
-        </p>
-      )}
-      {others.length > 0 && (
-        <div className="wks">
-          {others.map((l) => (
-            <div className="wk" key={l.id}>
-              <span className="wl">{l.name}</span>
-              <div className="mt">{l.used !== null && <i style={{ width: `${shownPct(l.used, mode)}%` }} />}</div>
-              <b>{l.used === null ? "–" : `${shownPct(l.used, mode)}% ${mode}`}</b>
-              <span className="wr">{refillText(l, clock, now)}</span>
+      {limits.length > 0 ? (
+        <>
+          <div className="lgs">
+            {graphs.map((limit) => (
+              <LimitGraph key={limit.id} limit={limit} input={{ accounts, samples: history.samples, samplesOf, now, mode, clock }} old={old || ended} ended={ended} />
+            ))}
+          </div>
+          {(bars.length > 0 || reading.kind === "credits") && (
+            <div className="lbs-rows">
+              {bars.map((limit) => (
+                <LimitBar key={limit.id} limit={limit} note={ended ? "" : limitNote(limit, account, clock, now)} mode={mode} />
+              ))}
+              {reading.kind === "credits" && (
+                <p className="lb-pay">
+                  <b>Credits</b> {reading.money.left === null ? `${dollars(reading.money.spent, reading.money.currency)} spent, no limit` : `${dollars(reading.money.left, reading.money.currency)} left, in use because the plan is used up`}
+                </p>
+              )}
             </div>
-          ))}
-        </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="num">
+            <b className={text.length > 5 ? "long" : undefined}>{text}</b>
+            <span>{caption}</span>
+          </div>
+          {chart ? (
+            <Glide data={ended ? { ...chart, ahead: null, outcome: null } : chart} old={old || ended} />
+          ) : (
+            <p className="hero-quiet">
+              {account.checksRefused ? "Claude is limiting how often it can be asked. CC Logins tries again by itself." : "The numbers appear after the first check."}
+            </p>
+          )}
+        </>
       )}
     </section>
   );

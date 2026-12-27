@@ -5,7 +5,7 @@ import { useClockFormat } from "@/lib/clockFormat";
 import { weeklyPaceMark } from "@/lib/coverage";
 import { useDisplayMode } from "@/lib/displayMode";
 import { canSwitchTo, isCompanyPlan, isPaused, moneyOf, planLimits, signInOf, type PlanLimit } from "@/lib/limits";
-import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, refillTime, shownPct } from "@/lib/words";
+import { ago, ageSeconds, days, dayOrTime, dollars, duration, endsIn, refillTime, resetsText, shownPct } from "@/lib/words";
 import { displayName, isApiAccount, maskEmail, type Account } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
@@ -76,7 +76,7 @@ function Limits({ account, now }: { account: Account; now: number }) {
   const mark = weeklyPaceMark(account.usage, now);
   const foot = (l: PlanLimit): string => {
     if (l.used === null) return "Claude sent no number for this one yet.";
-    const when = refillTime(l.resetsAt, clock, now);
+    const when = resetsText(l.resetsAt, clock, now)?.replace(/^r/, "R");
     const wait = l.resetsAt ? Date.parse(l.resetsAt) - now : 0;
     if (l.kind === "fiveHour") {
       if (l.used === 0 && !when) return "Not used yet. The 5 hours start when you use it.";
@@ -91,12 +91,11 @@ function Limits({ account, now }: { account: Account; now: number }) {
     const fast = week?.aheadOfPace ?? l.used > mark;
     return `${refill}${fast ? "Using it faster than the week allows." : "On a good pace for the week."}`;
   };
-  const title = (l: PlanLimit) => (l.kind === "fiveHour" ? "5-hour limit" : l.kind === "week" ? "Weekly limit" : `${l.name}, weekly`);
 
   return (
     <>
       {limits.map((l) => (
-        <Limit key={l.id} title={title(l)} limit={l} foot={foot(l)} tick={l.kind === "week" && l.used !== null ? mark : null} />
+        <Limit key={l.id} title={`${l.name} limit`} limit={l} foot={foot(l)} tick={l.kind === "week" && l.used !== null ? mark : null} />
       ))}
       {!limits.some((l) => l.kind === "fiveHour") && <p className="s m">This plan has no 5-hour limit.</p>}
     </>

@@ -30,7 +30,7 @@
       {
         "label": "popover",
         "url": "popover.html",
-        "width": 364,
+        "width": 320,
         "height": 480,
         "resizable": false,
         "decorations": false,
@@ -43,7 +43,7 @@
       {
         "label": "notch",
         "url": "notch.html",
-        "width": 58,
+        "width": 76,
         "height": 181,
         "resizable": false,
         "decorations": false,

@@ -67,10 +67,10 @@ pub struct AccountRow {
     pub enabled: bool,
 }
 
-/// `"{name} — {pct}%"`, or `"{name} — {pct}% left"` in [`DisplayMode::Left`].
+/// `"{name}, 5h 11%, 7d 62% used"`: every limit the account has, in the order
+/// and words of the rest of the app, or `left` in [`DisplayMode::Left`].
 ///
-/// The percentage is the binding window's, the same number the tray icon
-/// draws. An account with no reading says so rather than showing 0%, and one
+/// An account with no reading says so rather than showing 0%, and one
 /// that needs a fresh sign-in says that instead of a stale number.
 pub fn account_label(account: &Account, mode: DisplayMode) -> String {
     // `&` marks a mnemonic in native menu text; `&&` is a literal ampersand.
@@ -84,15 +84,16 @@ pub fn account_label(account: &Account, mode: DisplayMode) -> String {
             None => format!("{name}, paid per use"),
         };
     }
-    match account.binding_utilisation() {
-        Some(used) => {
-            let used = used.clamp(0.0, 100.0);
-            match mode {
-                DisplayMode::Used => format!("{name}, {used:.0}% used"),
-                DisplayMode::Left => format!("{name}, {:.0}% left", 100.0 - used),
-            }
+    let limits = limit_texts(account, mode);
+    match limits.is_empty() {
+        false => {
+            let word = match mode {
+                DisplayMode::Used => "used",
+                DisplayMode::Left => "left",
+            };
+            format!("{name}, {} {word}", limits.join(", "))
         }
-        None => match account.usage.as_ref().and_then(|u| u.open_spend.as_ref()) {
+        true => match account.usage.as_ref().and_then(|u| u.open_spend.as_ref()) {
             Some(open) if open.currency == "USD" => {
                 format!("{name}, ${:.2} this month", open.used)
             }
@@ -100,6 +101,36 @@ pub fn account_label(account: &Account, mode: DisplayMode) -> String {
             None => format!("{name}, no usage data yet"),
         },
     }
+}
+
+/// "5h 11%", "7d 62%", "Fable 3%": only the limits that came with a number.
+fn limit_texts(account: &Account, mode: DisplayMode) -> Vec<String> {
+    let Some(usage) = &account.usage else {
+        return Vec::new();
+    };
+    let mut models: Vec<_> = usage.scoped.iter().flatten().collect();
+    models.sort_by_key(|w| {
+        let name = w.name.as_deref().unwrap_or_default();
+        !name.to_ascii_lowercase().contains("fable")
+    });
+    let plan = [("5h", &usage.five_hour), ("7d", &usage.seven_day)];
+    let plan = plan
+        .into_iter()
+        .filter_map(|(name, w)| Some((name, w.as_ref()?)));
+    let models = models
+        .into_iter()
+        .filter_map(|w| Some((w.name.as_deref()?, w)));
+    plan.chain(models)
+        .filter(|(_, window)| window.pct.is_finite())
+        .map(|(name, window)| {
+            let used = window.pct.clamp(0.0, 100.0);
+            let shown = match mode {
+                DisplayMode::Used => used,
+                DisplayMode::Left => 100.0 - used,
+            };
+            format!("{} {shown:.0}%", name.replace('&', "&&"))
+        })
+        .collect()
 }
 
 /// The rows for `snapshot`, in its (rotation) order. Only the native realm
@@ -403,12 +434,12 @@ mod tests {
     }
 
     #[test]
-    fn labels_show_used_or_left_for_the_binding_window() {
+    fn labels_show_every_limit_as_used_or_left() {
         let mut work = account(1, Some(72.0));
         work.alias = Some("Work".to_string());
 
-        assert_eq!(account_label(&work, DisplayMode::Used), "Work, 72% used");
-        assert_eq!(account_label(&work, DisplayMode::Left), "Work, 28% left");
+        assert_eq!(account_label(&work, DisplayMode::Used), "Work, 5h 72% used");
+        assert_eq!(account_label(&work, DisplayMode::Left), "Work, 5h 28% left");
     }
 
     #[test]
@@ -429,8 +460,11 @@ mod tests {
         let mut team = account(4, Some(130.0));
         team.alias = Some("R&D".to_string());
 
-        assert_eq!(account_label(&team, DisplayMode::Used), "R&&D, 100% used");
-        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D, 0% left");
+        assert_eq!(
+            account_label(&team, DisplayMode::Used),
+            "R&&D, 5h 100% used"
+        );
+        assert_eq!(account_label(&team, DisplayMode::Left), "R&&D, 5h 0% left");
     }
 
     #[test]
@@ -457,7 +491,7 @@ mod tests {
             structure(&rows),
             vec![(2, true, false), (1, false, false), (3, false, true)]
         );
-        assert_eq!(rows[0].label, "u•••@example.com, 50% used");
+        assert_eq!(rows[0].label, "u•••@example.com, 5h 50% used");
     }
 
     #[test]

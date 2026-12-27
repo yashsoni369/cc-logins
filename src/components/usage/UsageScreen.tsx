@@ -108,6 +108,11 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
         inRange,
         peak: seen.length ? Math.round(Math.max(...seen.map((s) => s.peak))) : null,
         average: seen.length ? Math.round(seen.reduce((t, s) => t + s.peak, 0) / seen.length) : null,
+        // Which limit the peak was, when the readings still say.
+        peakOf: inRange.reduce<{ pct: number; name: string } | null>((top, s) => {
+          if (top && s.bindingPct <= top.pct) return top;
+          return { pct: s.bindingPct, name: s.sevenDayPct === s.bindingPct ? "7d" : s.fiveHourPct === s.bindingPct ? "5h" : "" };
+        }, null)?.name,
         hits: seen.filter((s) => s.peak >= AT_LIMIT).length,
         // Dollars are a different kind of work, so company plans stay out of the comparison.
         work: isCompanyPlan(account) ? 0 : short ? workFromSamples(inRange) : workFromDays(slots, daily),
@@ -249,7 +254,7 @@ export default function UsageScreen({ accounts, focus, refreshKey, threshold, on
                       <Avatar account={r.account} small />
                       <span>
                         <b title={displayName(r.account)}>{shortName(r.account)}</b>
-                        <span className="s m">{r.peak === null ? "No usage" : `Highest ${r.peak}%`}</span>
+                        <span className="s m">{r.peak === null ? "No usage" : `${r.peakOf ? `${r.peakOf}, highest` : "Highest"} ${r.peak}%`}</span>
                       </span>
                     </span>
                     <span className="pl">

@@ -1,0 +1,10 @@
+/* "5h  11%  resets 4:30 PM": the same lines in the main window, the widget and the tray panel. */
+.lls { display: grid; gap: 1px; font-size: 14px; line-height: 1.5; font-weight: 450; }
+.ll { display: grid; grid-template-columns: 48px 44px minmax(0, 1fr); align-items: baseline; }
+.ll-name, .ll-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ll b { margin-right: 12px; text-align: right; font-weight: 680; }
+.ll b.warn { color: var(--warn); }
+.ll b.bad { color: var(--bad); }
+.ll-note { color: var(--mute); }
+.ll-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.lls.old { opacity: 0.6; }

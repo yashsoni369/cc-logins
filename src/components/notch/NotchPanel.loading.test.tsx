@@ -115,10 +115,10 @@ const root = () => document.querySelector(".notch") as HTMLElement;
 const mode = () => root().dataset.mode;
 const ringsButton = () => root().querySelector<HTMLElement>(".ntab");
 
-/** The notch is as tall as what it shows: the grip and one row, plus one per meter, reading and account. */
+/** The notch is as tall as what it shows: the grip and one row, plus one per limit line and account. */
 function heightFollowsContent() {
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const rows = 1 + this.querySelectorAll(".nmeter, .nread, .ngo").length;
+    const rows = 1 + this.querySelectorAll(".ntab-line, .ngo").length;
     const h = this.classList.contains("notch") ? 18 + 38 * rows : 0;
     return { x: 0, y: 0, top: 0, left: 0, right: 44, bottom: h, width: 44, height: h, toJSON: () => ({}) };
   });
@@ -173,18 +173,16 @@ describe("the notch going from loading to data", () => {
   });
 
   describe("collapsed", () => {
-    it("shows the loader, then the account in use and a meter per other one, in the same size", async () => {
+    it("shows the loader, then the account in use only, in the same size", async () => {
       const view = await mountLoading();
       expect(mode()).toBe("collapsed");
       expect(screen.getByRole("status")).toHaveTextContent("Loading");
-      expect(root().querySelectorAll(".nmeter")).toHaveLength(0);
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
       expect(mode()).toBe("collapsed");
       expect(screen.queryByText("Loading")).not.toBeInTheDocument();
-      expect(root().querySelector(".ntab b")).toHaveTextContent(/^61$/);
-      expect(root().querySelectorAll(".nmeter")).toHaveLength(3);
+      expect(root().querySelector(".ntab")).toHaveTextContent(/^5h61%used$/);
     });
 
     it("reports the new height once, in the same mode, and no other mode", async () => {
@@ -193,7 +191,7 @@ describe("the notch going from loading to data", () => {
 
       await dataArrives(view, { snapshot: snapshotOf(FOUR()) });
 
-      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 18 + 38 * 4);
+      expect(mocks.notchSetMode).toHaveBeenLastCalledWith("collapsed", 18 + 38 * 2);
       expect(new Set(sizes().map(([size]) => size))).toEqual(new Set(["collapsed"]));
     });
 
@@ -214,7 +212,8 @@ describe("the notch going from loading to data", () => {
       fireEvent.pointerEnter(ringsButton()!);
       advance(PEEK_DELAY_MS);
       expect(mode()).toBe("peek");
-      fireEvent.click(root().querySelector(".nlook")!);
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.click(ringsButton()!);
 
       expect(mode()).toBe("expanded");
     });
@@ -229,7 +228,7 @@ describe("the notch going from loading to data", () => {
       return view;
     }
 
-    it("shows its loading line, then the account in use, and stays a peek", async () => {
+    it("shows its loading line, then the accounts, and stays a peek", async () => {
       const view = await peekWhileLoading();
       expect(within(root()).getByText("Reading your accounts")).toBeInTheDocument();
       expect(within(root()).queryByText("naim")).not.toBeInTheDocument();
@@ -239,7 +238,7 @@ describe("the notch going from loading to data", () => {
       expect(mode()).toBe("peek");
       expect(within(root()).queryByText("Reading your accounts")).not.toBeInTheDocument();
       expect(within(root()).getByText("naim")).toBeInTheDocument();
-      expect(root().querySelectorAll(".nread")).toHaveLength(1);
+      expect(root().querySelectorAll(".ngo")).toHaveLength(4);
     });
 
     it("reports the peek's new height, and folds as usual when the pointer leaves afterwards", async () => {
@@ -272,10 +271,7 @@ describe("the notch going from loading to data", () => {
 
       expect(mode()).toBe("expanded");
       expect(within(root()).queryByText("Reading your accounts")).not.toBeInTheDocument();
-      // The account in use is the card above the list: the other three are its rows.
-      expect(root().querySelectorAll(".ngo")).toHaveLength(3);
-      expect(root().querySelector(".nhero")).not.toBeNull();
-      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
+      expect(root().querySelectorAll(".ngo")).toHaveLength(4);
     });
 
     it("reports the expanded height for the rows that arrived", async () => {

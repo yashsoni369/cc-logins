@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 import type { NotchMode } from "@/types";
 
 /** Window width per size, in logical px. Mirrors `WIDTH_*` in src-tauri/src/notch.rs. */
-export const NOTCH_WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 58, peek: 248, expanded: 364 };
+export const NOTCH_WIDTH: Readonly<Record<NotchMode, number>> = { collapsed: 76, peek: 320, expanded: 320 };
 
 /** Logical px kept clear above and below the notch. Mirrors `EDGE_MARGIN` in notch.rs. */
 export const EDGE_MARGIN_PX = 8;

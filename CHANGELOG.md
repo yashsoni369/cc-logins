@@ -15,7 +15,7 @@ Nothing yet.
 
 ## [0.6.0] - 2026-12-27
 
-Sign-ins that can't get stuck, and linked folders on Windows.
+Sign-ins that can't get stuck, linked folders on Windows, and limits you can read at a glance.
 
 ### Added
 
@@ -33,6 +33,17 @@ Sign-ins that can't get stuck, and linked folders on Windows.
 
 ### Changed
 
+- **Limits read the same everywhere: 5h, 7d and Fable, each with its percent used and when it resets.** The
+  widget, the panel behind the icon, the icon's right-click menu, Home, an account's details and Usage all
+  use the same short lines, and show only the limits an account has. Numbers turn orange when little is
+  left and red when a limit is used up. Prefer what is left? Settings still flips every number.
+- **The widget is simpler.** Closed, it shows a ring and a line for each limit of the account in use. Point
+  at it or click it for one plain list of your accounts, with a Switch button on each. It closes by itself
+  2 seconds after the pointer leaves.
+- **Home shows the account in use as two small graphs**, one for 5h and one for 7d, each with whether it
+  will last until it resets.
+- In the widget and the panel, checking the numbers and opening the app moved into the ⋯ menu. Pausing an
+  account is in the app only.
 - **Switching away from an account that isn't in your list adds it first**, so you can switch back.
   Until now its sign-in was only set aside, with no way back in the app.
 - Accounts added from a token have a **Sign in instead** button that replaces the token with a normal

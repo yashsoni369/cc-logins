@@ -72,7 +72,7 @@ describe("the Usage screen", () => {
     expect(alphaRow).toHaveAttribute("aria-expanded", "true");
     expect(await row("Beta")).toBeInTheDocument();
     const detail = within(screen.getByRole("region", { name: "Alpha in detail" }));
-    expect(detail.getByText("5-hour")).toBeInTheDocument();
+    expect(detail.getByText("5h")).toBeInTheDocument();
     expect(detail.getByText(/The dotted line is 85%/)).toBeInTheDocument();
 
     fireEvent.click(alphaRow);
@@ -111,7 +111,7 @@ describe("the Usage screen", () => {
   // Detailed readings are deleted as they age, so the long ranges read the daily ones.
   it("draws the long ranges from the days, which reach further back", async () => {
     show();
-    expect(await row("Alpha")).toHaveTextContent("Highest 62%");
+    expect(await row("Alpha")).toHaveTextContent("highest 62%");
 
     fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
     expect(await row("Alpha")).toHaveTextContent("Highest 100%");
@@ -151,7 +151,7 @@ describe("the Usage screen", () => {
     });
     show();
 
-    expect(await row("Alpha")).toHaveTextContent("Highest 62%");
+    expect(await row("Alpha")).toHaveTextContent("highest 62%");
     expect(await row("Beta")).toHaveTextContent("Nothing recorded in this time");
   });
 

@@ -7,13 +7,15 @@ import Icon from "@/components/notch/Icon";
 export interface MenuItem {
   label: string;
   act: () => void;
+  disabled?: boolean;
 }
 
-export default function PanelMenu({ items }: { items: MenuItem[] }) {
+export default function PanelMenu({ items, onOpenChange }: { items: MenuItem[]; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   useEffect(() => {
     if (!open) return;
     wrap.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
@@ -69,6 +71,7 @@ export default function PanelMenu({ items }: { items: MenuItem[] }) {
               type="button"
               role="menuitem"
               tabIndex={-1}
+              disabled={item.disabled}
               onClick={() => {
                 setOpen(false);
                 button.current?.focus();

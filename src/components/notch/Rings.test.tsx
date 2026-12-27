@@ -38,11 +38,12 @@ describe("the widget's rings", () => {
     expect(rings({ fiveHour: { pct: 0 } })).toMatchObject({ arcs: [], dotted: 0, tracks: 1 });
   });
 
-  it("turns amber and red by what is left, whichever ring it is", () => {
+  it("turns amber when little is left and red when it is used up, whichever ring it is", () => {
     expect(ringColour(0, 26)).toBe("var(--r1)");
     expect(ringColour(1, 26)).toBe("var(--r2)");
     expect(ringColour(1, 25)).toBe("var(--warn)");
-    expect(ringColour(2, 10)).toBe("var(--bad)");
+    expect(ringColour(2, 1)).toBe("var(--warn)");
+    expect(ringColour(2, 0)).toBe("var(--bad)");
   });
 
   it("is decoration: the button around it says it in words", () => {

@@ -42,13 +42,19 @@ export function planLimits(account: Account): PlanLimit[] {
     if (unread) out.push({ id: kind, kind, name, used: null, resetsAt: w?.resetsAt });
     else if (w) out.push({ id: kind, kind, name, used: clampPct(w.pct), resetsAt: w.resetsAt });
   };
-  add("fiveHour", "5-hour", u.fiveHour, u.unread?.includes("fiveHour") ?? false);
-  add("week", "Week", u.sevenDay, u.unread?.includes("sevenDay") ?? false);
-  for (const s of u.scoped ?? []) {
+  add("fiveHour", "5h", u.fiveHour, u.unread?.includes("fiveHour") ?? false);
+  add("week", "7d", u.sevenDay, u.unread?.includes("sevenDay") ?? false);
+  const scoped = [...(u.scoped ?? [])].sort((a, b) => Number(/fable/i.test(b.name)) - Number(/fable/i.test(a.name)));
+  for (const s of scoped) {
     out.push({ id: `model:${s.name}`, kind: "model", name: s.name, used: clampPct(s.pct), resetsAt: s.resetsAt });
   }
   return out;
 }
+
+/** At this much left or less, a number turns amber. Red means used up. */
+export const LOW = 25;
+
+export const toneOf = (left: number | null): "ok" | "warn" | "bad" => (left === null || left > LOW ? "ok" : left > 0 ? "warn" : "bad");
 
 export const isFable = (limit: PlanLimit) => limit.kind === "model" && /fable/i.test(limit.name);
 

@@ -108,7 +108,6 @@ export default function HomeScreen(props: HomeScreenProps) {
               account={active}
               accounts={accounts}
               samplesOf={outlook.samplesOf}
-              switchAt={outlook.switchAt}
               countFable={countFable}
               now={now}
               offline={offline}
@@ -124,6 +123,8 @@ export default function HomeScreen(props: HomeScreenProps) {
         <section>
           <div className="oh">
             <h2>{active ? "Your other accounts" : "Your accounts"}</h2>
+            {others.length > 0 && <span className="s m">% {mode}</span>}
+            <span className="sp" />
             <RefreshReading account={active ?? others[0] ?? null} now={now} />
           </div>
           <div className="list">

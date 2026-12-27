@@ -36,7 +36,7 @@ export default function FirstRunScreen(props: FirstRunScreenProps) {
   const [title, text] = [
     [
       "Never get stopped halfway",
-      "Claude gives each account a 5-hour limit and a weekly limit. CC Logins shows what is left and moves you to another account before one runs out.",
+      "Claude gives each account a 5-hour limit (5h) and a weekly limit (7d). CC Logins shows what is left and moves you to another account before one runs out.",
     ],
     [
       gap ? `One account lasts until about ${aboutClock(gap.from, clock)}` : "Your first account is in",
