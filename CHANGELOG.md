@@ -58,6 +58,7 @@ Sign-ins that can't get stuck, linked folders on Windows, and limits you can rea
 
 - **"Sign in with Claude" could never finish on a Mac.** Claude Code keeps a new sign-in in the
   Keychain there, and the app only looked for a file.
+- **The widget never appeared on Linux (X11).** Its window was stuck at a wrong size and stayed empty.
 - **A sign-in that broke locked the app for 10 minutes** on Windows and Mac. Closing the window now ends
   the wait at once, and after an error the window stays open so you can read why.
 - Signing in again to an account that was added from a token was refused even with the right account, and

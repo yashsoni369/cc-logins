@@ -242,7 +242,14 @@ pub fn run() {
     // popover is one of them: it is hidden, but its JS still executes and calls
     // `snapshot` on mount, which produced "state not managed for field `state`"
     // when `AppState` was only managed inside `setup`.
-    let context = tauri::generate_context!();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // GTK holds a fixed-size window at 200x200 and ignores every `set_size`, so
+    // there the widget and the tray panel have to be resizable.
+    #[cfg(target_os = "linux")]
+    for window in &mut context.config_mut().app.windows {
+        window.resizable = true;
+    }
 
     // Same derivation Tauri's `app_data_dir()` uses — `dirs::data_dir()` joined
     // with the identifier — taken from the generated context rather than
