@@ -195,6 +195,14 @@ fn acquire_both(
     })
 }
 
+/// The lock Claude holds while it writes the `.claude.json` in `home`.
+pub fn acquire_home_config_lock(
+    home: &Path,
+    timeout: Duration,
+) -> Result<DirectoryLock, ClaudeLockError> {
+    DirectoryLock::acquire(home.join(".claude.json.lock"), timeout, CONFIG_STALENESS)
+}
+
 pub fn acquire_config_lock(timeout: Duration) -> Result<DirectoryLock, ClaudeLockError> {
     DirectoryLock::acquire(
         crate::paths::global_config_lock_dir(),

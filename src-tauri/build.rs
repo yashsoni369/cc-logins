@@ -7,7 +7,7 @@ fn main() {
 /// writes out when a folder is linked. See `src/windows_launcher.rs`.
 fn windows_launcher() {
     let var = |name: &str| std::env::var(name).unwrap_or_default();
-    println!("cargo:rerun-if-changed=launcher/claude.rs");
+    println!("cargo:rerun-if-changed=launcher");
     if var("CARGO_CFG_TARGET_OS") != "windows" {
         return;
     }

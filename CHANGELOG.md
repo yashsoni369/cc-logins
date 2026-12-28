@@ -11,7 +11,42 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+## [0.6.1]
+
+Linking a folder now reaches the chats you already have open, and the Folders page says when it can't.
+
+### Changed
+
+- **Linking a folder reaches the chats that are already open.** They use the folder's account from their next
+  message, and so does the name in Claude Code's status line. Until now only new terminals did. The first time you
+  link a folder, chats opened before that need one restart.
+- **Linking no longer changes your `Path` or `.bashrc` on Windows.** A small program goes beside your own `claude`
+  instead, where Windows finds it first. What version 0.6.0 added is taken away.
+- Plugins, workflows, agent memory, themes, long pastes and the rewind history of a chat are shared with linked
+  folders too. MCP servers you add later are handed on within a minute.
+- The Folders page is ready when you open it and looks for changes every 15 seconds instead of every minute.
+
+### Added
+
+- **The Folders page says when a link can't do its job.** Next to a folder you see how many open chats won't follow
+  and why, when its account is used up or signed out, and what to do. **How links work** has the rules in one place.
+- After you link a folder, a message says how many open chats change and how many won't.
+- Folders with an API key of their own can't be linked any more, and neither can any folder while Claude Code uses an
+  API key or its own `CLAUDE_CONFIG_DIR` on the whole computer. The link had no effect there.
+- **Settings → Advanced → Undo folder linking** puts the computer back as it was. The Windows uninstaller does the
+  same, also while chats are open.
+
+### Fixed
+
+- Claude asked for permission in linked folders before it read its own long outputs or saved its memory and plans.
+- `claude` started from inside a chat used that chat's account in every folder.
+- A subfolder of a linked folder was listed as not linked, though it used the linked account.
+- Linked folders did nothing in PowerShell and Command Prompt when `claude` was in the `Path` Windows keeps for the
+  whole computer.
+- A folder could show its old account for up to a minute after you linked it.
+- Folders no longer disappear from the page while a file of Claude Code can't be read for a moment.
+- The Folders page could wait up to 10 seconds while the app was busy with a sign-in.
+- Most folders that said "Not known" under "Last used" now have a date.
 
 ## [0.6.0] - 2026-12-27
 

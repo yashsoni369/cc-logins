@@ -19,6 +19,7 @@ pub mod entry_points;
 pub mod folders;
 pub mod hex;
 pub mod history;
+pub mod linked_settings;
 pub mod links;
 pub mod linux;
 pub mod locking;
@@ -379,6 +380,7 @@ pub fn run() {
             commands::resume_auto_switch,
             commands::folders,
             commands::link_folder,
+            commands::remove_links,
             commands::current_login,
             commands::data_locations,
             commands::claude_binary_status,
@@ -433,7 +435,18 @@ pub fn run() {
             // Off the UI thread: it waits on the vault lock. After the
             // single-instance check, so a rejected second launch never sweeps.
             tauri::async_runtime::spawn_blocking(sweep_orphaned_backups);
-            tauri::async_runtime::spawn_blocking(links::refresh_launcher);
+            tauri::async_runtime::spawn(async {
+                let _ = tokio::task::spawn_blocking(|| {
+                    links::refresh();
+                    // So the Folders page opens at once.
+                    let _ = folders::scan();
+                })
+                .await;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    let _ = tokio::task::spawn_blocking(links::tidy).await;
+                }
+            });
 
             // Dollar figures for API-key accounts. Independent of the quota
             // poller and its budget; the next poll publishes what this reads.

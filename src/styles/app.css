@@ -70,6 +70,24 @@ a.btn { color: inherit; text-decoration: none; }
 .link { color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
 .kbd { font-size: 12px; color: var(--mute); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); }
 
+/* A few words with an (i), and the card it opens. */
+.info { display: inline-flex; align-items: center; gap: 4px; color: var(--mute); font-size: 13px; font-weight: 560; border-radius: 8px; white-space: nowrap; }
+.info:hover { color: var(--ink); }
+.info .i { width: 15px; height: 15px; }
+.info.w { color: var(--warn); }
+.info.w:hover { text-decoration: underline; text-underline-offset: 2px; }
+.card { position: fixed; inset: auto; margin: 0; border: 0; width: 372px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; padding: 18px 20px; border-radius: 16px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-size: 14px; font-weight: 450; text-align: left; white-space: normal; }
+.card:popover-open { animation: rise 0.2s var(--ease); }
+.card h3 + * { margin-top: 8px; }
+.card p + p, .card p + div, .card div + p, .card ul + p { margin-top: 12px; }
+.card ul + h3 { margin-top: 16px; }
+.card ul { padding-left: 17px; }
+.card li + li { margin-top: 6px; }
+.card li::marker { color: var(--mute); }
+.card code { white-space: nowrap; }
+.card .copy { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 10px; background: var(--soft); }
+.card .copy code { flex: 1; font-size: 12.5px; white-space: normal; user-select: text; }
+
 .pill { font-size: 12px; font-weight: 640; padding: 2px 8px; border-radius: 99px; background: var(--soft); white-space: nowrap; }
 .pill.w { background: var(--warnbg); color: var(--warn); }
 .pill.r { background: var(--badbg); color: var(--bad); }
@@ -254,15 +272,18 @@ option { background: var(--panel); color: var(--ink); }
 .find .i { position: absolute; left: 11px; color: var(--mute); }
 .find input[type="text"] { padding-left: 36px; }
 .ft { table-layout: fixed; }
-.ft .fw-account { width: 240px; }
-.ft .fw-open { width: 90px; }
+.ft .fw-account { width: 236px; }
+.ft .fw-open { width: 144px; }
 .ft .fw-chats { width: 115px; }
 .ft .fw-used { width: 110px; }
 .flink { display: flex; align-items: center; gap: 4px; }
 .flink .pick { margin-left: 0; }
 .flink select { max-width: 150px; }
+.flink.wide select { max-width: 205px; }
 .flink + .err { margin-top: 6px; }
-.fnote + .fbar { margin-top: 20px; }
+.ft td .info { margin-top: 4px; }
+.ft .pill + .info { display: flex; }
+.fnext { margin-top: 20px; }
 .ft th button { color: inherit; font: inherit; display: inline-flex; align-items: center; gap: 3px; }
 .ft th button:hover, .ft th[aria-sort] { color: var(--ink); }
 .ft th .i { width: 14px; height: 14px; }

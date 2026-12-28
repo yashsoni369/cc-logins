@@ -146,12 +146,16 @@ export function mockFolders(now = Date.now()): FolderScan {
       lastUsed: hoursAgo === null ? null : new Date(now - hoursAgo * 3_600_000).toISOString(),
       recentChats,
       openChats,
+      stuck: path === "work/api-server" ? [{ why: "vsCode", count: 1 }] : [],
       linkedAccount: path === "work/api-server" ? 2 : null,
+      follows: null,
+      hasKey: false,
       gone: false,
       copies,
     })),
     missing: 2,
     canLink: true,
+    agents: 0,
   };
 }
 

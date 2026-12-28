@@ -316,26 +316,44 @@ next one. The others are next to it, each with what is used, the reset time and 
 
 Every folder you use Claude Code in, found automatically, with its open chats, its chats in the last
 7 days and when it was last used. Git worktrees count as their main folder. To find them the app reads
-three things Claude Code keeps on this computer: its chat files (only up to the line that names the
-folder), its list of known folders in `~/.claude.json`, and its list of running sessions. None of it
-leaves your computer. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
+four things Claude Code keeps on this computer: its chat files (only up to the line that names the
+folder), its list of known folders in `~/.claude.json`, its prompt history (only the folder and time of each
+prompt), and its list of running sessions. None of it leaves your computer, and the app keeps no list of its
+own. The page looks again every 15 seconds while it is open. Folders at network addresses (`\\server\…`) and inside WSL are not listed.
 
-You can **link a folder to one account**: pick the account next to the folder, open a new
-terminal, and `claude` uses it there, in its subfolders and in its git worktrees. Every other folder
-follows the account in use. What it does on your computer:
+You can **link a folder to one account**: pick the account next to the folder, and `claude` uses it there, in
+its subfolders and in its git worktrees. Chats that are already open change with their next message, as they do
+when you switch. Every other folder follows the account in use. What it does on your computer:
 
 - The account's sign-in moves out of the app's account vault into a Claude folder of its own, so it is
   never in two places. While a chat is open on it only Claude Code renews it; otherwise the app does, so its
   usage stays up to date. Switching and auto-switch leave that account alone.
-- Your settings, skills, commands and chats are shared with it. Plugins are not yet.
+- Your settings, skills, commands, plugins, workflows and chats are shared with it, and MCP servers you add later
+  are handed on. Servers that need a sign-in ask once more for each linked account.
+- Each folder you start a chat in gets a pointer in the app's own folder, and linking moves the pointer. Your
+  project folders, your `Path` and your `claude` stay as they are.
+- Chats are started with two options, so Claude doesn't ask before it reads its own long outputs or saves its own
+  memory: a read rule for that project's folder in `~/.claude/projects`, and where its memory is. If you pass
+  `--settings` yourself, yours are kept and win.
+- On Windows a small program, `claude.com`, goes beside your `claude.exe`, where Windows finds it first. It works
+  in PowerShell, Command Prompt and Git Bash. If Claude Code was installed with npm, only Command Prompt finds it.
 - On Mac and Linux, one line is added at the end of your shell's start file (`.zshrc`, `.bashrc` or
-  `.bash_profile`) so `claude` can check the folder first. It works in zsh and bash.
-- On Windows, a small program named `claude` is put first in your user `Path`. It picks the account and
-  starts the real Claude Code, in PowerShell, Command Prompt and Git Bash. An existing `.bashrc` gets one
-  line too. Windows only links single settings files in Developer Mode; without it they are copied
-  each time Claude starts there, and the prompt history stays separate.
-- All of it is removed when you unlink the last folder, and on Windows also when you uninstall the app. Editors and apps that start Claude Code from
-  their own copy don't follow links, and WSL doesn't either.
+  `.bash_profile`). It works in zsh and bash.
+- One link is added to your Claude folder: `~/.claude/.claude.json`, which leads to `~/.claude.json`. Windows asks
+  for permission unless Developer Mode is on; the same Yes links your settings files.
+- The Windows uninstaller takes all of it away again. On Mac and Linux, use **Settings → Advanced → Undo folder
+  linking** before you delete the app.
+
+Some chats can't follow a link. The Folders page says so next to the folder, with the reason and what to do:
+
+- Chats opened before the first link. Close them and run `claude --continue` once.
+- Apps that start their own Claude Code, such as the VS Code panel and Claude Desktop. In Orca on Windows you can
+  give it our program as the command for Claude; the page has the line to copy.
+- Background agents finish on the account they started with. `claude agents` lists them per account.
+- WSL.
+
+A link has no effect where Claude Code uses an API key or its own `CLAUDE_CONFIG_DIR`, so the page doesn't offer one
+there. It looks only at the names of settings to find out, never at a key.
 
 **Unlink** moves the sign-in back once the chats using it are closed. If you use another account switcher
 too, don't let it hold a linked account: a sign-in works in one place only.

@@ -197,12 +197,24 @@ export interface Folder {
   /** Chats written to in the last 7 days. */
   recentChats: number;
   openChats: number;
+  /** Open chats that don't change account with this folder's link. */
+  stuck: StuckChats[];
   /** The account this folder always uses. Null follows the account in use. */
   linkedAccount: number | null;
+  /** The linked folder this one is in, whose account it uses. */
+  follows: string | null;
+  /** Its own settings name an API key, which wins over any link. */
+  hasKey: boolean;
   /** A linked folder that was deleted, moved or renamed. */
   gone: boolean;
   /** Git worktrees of this folder that were used; they count as this folder. */
   copies: number;
+}
+
+/** Mirrors `folders::Stuck`: why open chats stay behind, and how many. */
+export interface StuckChats {
+  why: "older" | "agent" | "vsCode" | "desktop" | "orca" | "otherApp";
+  count: number;
 }
 
 /** Mirrors `folders::FolderScan`. */
@@ -212,6 +224,12 @@ export interface FolderScan {
   missing: number;
   /** Whether folders can be linked to an account on this system. */
   canLink: boolean;
+  /** Why no folder can be linked on this computer, as a sentence. */
+  blocked?: string;
+  /** Background agents running now, on any account. */
+  agents: number;
+  /** Windows: our program, for apps that ask which Claude to start. */
+  launcher?: string;
   /** Why linked folders don't work everywhere here, as a sentence. */
   linkProblem?: string;
 }
