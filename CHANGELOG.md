@@ -11,7 +11,9 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-## [0.6.1]
+Nothing yet.
+
+## [0.6.1] - 2026-12-28
 
 Linking a folder now reaches the chats you already have open, and the Folders page says when it can't.
 
@@ -474,7 +476,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yashsoni369/cc-logins/compare/v0.3.0...v0.4.0
