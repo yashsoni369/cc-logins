@@ -13,6 +13,16 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.6.2] - 2026-12-28
+
+Clearer steps for the first install on a Mac. The app itself works the same as 0.6.1.
+
+### Fixed
+
+- **On a Mac, the install window said to right-click the app to open it. That stopped working in macOS 15.** It now
+  shows the way that works, and the README has a one-line install from Terminal without the warning.
+- "Applications" in that window was black on black.
+
 ## [0.6.1] - 2026-12-28
 
 Linking a folder now reaches the chats you already have open, and the Folders page says when it can't.
@@ -478,7 +488,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yashsoni369/cc-logins/compare/v0.4.0...v0.5.0

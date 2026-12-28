@@ -29,6 +29,7 @@ INK_DEEP = (0x0A, 0x0B, 0x0E)
 CLOUD = (0xF6, 0xF7, 0xF8)
 BLUE = (0x6C, 0x8C, 0xFF)
 MUTED = (0x8A, 0x97, 0xA3)
+LABEL = (0x52, 0x74, 0xD6)
 
 
 def font(name, size):
@@ -132,10 +133,14 @@ def dmg():
         d.text(((660 - w) / 2, y_), text, font=f, fill=fill)
 
     centred(196, "Drag to install", font("segoeui.ttf", 12), MUTED)
-    centred(330, "This build is unsigned — macOS will ask before opening it.",
-            font("segoeui.ttf", 11), MUTED)
-    centred(348, "Right-click the app and choose Open the first time.",
-            font("segoeui.ttf", 11), BLUE)
+    # Finder writes the icon names here, in black or white. Both read on this blue.
+    for x in (180, 480):
+        d.rounded_rectangle([x - 60, 242, x + 60, 267], radius=8, fill=LABEL)
+
+    centred(300, "Blocked by macOS the first time? Click Done, then open",
+            font("segoeui.ttf", 13), CLOUD)
+    centred(321, "System Settings → Privacy & Security → Open Anyway",
+            font("segoeuib.ttf", 13), BLUE)
 
     path = os.path.join(HERE, "dmg-background.png")
     img.save(path, "PNG")
