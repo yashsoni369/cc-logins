@@ -1,49 +1,110 @@
-//! The small `claude` program that makes linked folders work on Windows.
+//! Puts the small `claude` program that makes linked folders work in front of
+//! the real Claude Code, without changing anything of the user's.
 //!
-//! PowerShell blocks start-up scripts by default and Command Prompt has none,
-//! so instead of a shell function a program named `claude` comes first in the
-//! user's `Path`. It is written when the first folder is linked and taken away
-//! with the last one. What it does is in `launcher/claude.rs`.
+//! It goes beside the real `claude.exe` as `claude.com`: in one folder Windows
+//! tries `.com` first, in Command Prompt and in PowerShell. Git Bash doesn't
+//! know `.com` and gets a short script named `claude`. Neither `Path` nor a
+//! start file is touched. What the program does is in `launcher/claude.rs`.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/claude-launcher.exe"));
-const NAME: &str = "claude.exe";
-/// A copy that was running when it had to go: Windows lets it be renamed only.
-const RETIRED: &str = "claude.exe.old-";
+const NAME: &str = "claude.com";
+/// In both files, so that somebody else's are never replaced or removed.
+const OURS: &str = "CC Logins";
+const SCRIPT_NAME: &str = "claude";
+const SCRIPT: &str = "#!/bin/sh\n# Written by CC Logins, for Git Bash: starts claude.com, which is beside it.\ncase \"$(uname -s)\" in\n  MINGW* | MSYS* | CYGWIN*) exec \"${0%/*}/claude.com\" \"$@\" ;;\nesac\necho \"claude: command not found\" >&2\nexit 127\n";
+/// Which folders it was put in, one per line.
+const PLACES: &str = "front.txt";
 
-/// Write the program, or a newer one, and put its folder first in `Path`.
-pub fn install(dir: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    sweep(dir);
+/// Put this version in front of the Claude Code a new terminal finds.
+pub fn install(homes: &Path) -> io::Result<()> {
+    let Some(dir) = claude_dirs().into_iter().next() else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Claude Code was not found on this computer",
+        ));
+    };
     let program = dir.join(NAME);
+    if program.exists() && !is_ours(&program) {
+        return Err(io::Error::other(format!(
+            "{} belongs to another program",
+            program.display()
+        )));
+    }
+    std::fs::create_dir_all(homes)?;
+    let mut places = places(homes);
+    if !places.contains(&dir) {
+        places.push(dir.clone());
+        let text: Vec<_> = places.iter().map(|dir| dir.to_string_lossy()).collect();
+        std::fs::write(homes.join(PLACES), text.join("\n"))?;
+    }
     if std::fs::read(&program).ok().as_deref() != Some(PROGRAM) {
         retire(&program)?;
         std::fs::write(&program, PROGRAM)?;
     }
-    let (path, kind) = win::user_path_raw()?;
-    if !entries(&path).any(|entry| same(entry, dir)) {
-        let first = dir.to_string_lossy();
-        let path = if path.is_empty() {
-            first.into_owned()
-        } else {
-            format!("{first};{path}")
-        };
-        win::set_user_path(&path, kind)?;
-        win::broadcast_environment_change();
+    let script = dir.join(SCRIPT_NAME);
+    if !script.exists() || is_ours(&script) {
+        std::fs::write(&script, SCRIPT)?;
+    }
+    // Claude Code moved, for example from npm to its own installer.
+    for old in places.iter().filter(|place| **place != dir) {
+        take_away(old)?;
+    }
+    remove_first_version(homes)
+}
+
+/// Where it is now, if it is.
+pub fn program(homes: &Path) -> Option<PathBuf> {
+    let files = places(homes).into_iter().map(|dir| dir.join(NAME));
+    files.rev().find(|file| is_ours(file))
+}
+
+pub fn is_installed(homes: &Path) -> bool {
+    homes.join(PLACES).exists() || homes.join("bin").exists()
+}
+
+/// Take away everything `install` made, here and in version 0.6.0.
+pub fn uninstall(homes: &Path) -> io::Result<()> {
+    for place in places(homes) {
+        take_away(&place)?;
+    }
+    let _ = std::fs::remove_file(homes.join(PLACES));
+    remove_first_version(homes)
+}
+
+fn places(homes: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(homes.join(PLACES)).unwrap_or_default();
+    text.lines().map(PathBuf::from).collect()
+}
+
+fn take_away(dir: &Path) -> io::Result<()> {
+    for name in [NAME, SCRIPT_NAME] {
+        let file = dir.join(name);
+        if is_ours(&file) {
+            retire(&file)?;
+        }
     }
     Ok(())
 }
 
-/// Take both away again, leaving the rest of `Path` as it was.
-pub fn uninstall(dir: &Path) -> io::Result<()> {
+fn is_ours(file: &Path) -> bool {
+    let bytes = std::fs::read(file).unwrap_or_default();
+    bytes
+        .windows(OURS.len())
+        .any(|part| part == OURS.as_bytes())
+}
+
+/// Version 0.6.0 put its folder first in the user's `Path`.
+fn remove_first_version(homes: &Path) -> io::Result<()> {
+    let dir = homes.join("bin");
     let (path, kind) = win::user_path_raw()?;
-    if entries(&path).any(|entry| same(entry, dir)) {
+    if entries(&path).any(|entry| same(entry, &dir)) {
         let rest = match path.split_once(';') {
-            Some((first, rest)) if same(first, dir) => rest.to_string(),
+            Some((first, rest)) if same(first, &dir) => rest.to_string(),
             _ => {
-                let kept: Vec<&str> = path.split(';').filter(|entry| !same(entry, dir)).collect();
+                let kept: Vec<&str> = path.split(';').filter(|entry| !same(entry, &dir)).collect();
                 kept.join(";")
             }
         };
@@ -54,38 +115,80 @@ pub fn uninstall(dir: &Path) -> io::Result<()> {
         }
         win::broadcast_environment_change();
     }
-    retire(&dir.join(NAME))?;
-    sweep(dir);
+    if dir.exists() {
+        for entry in std::fs::read_dir(&dir)?.flatten() {
+            retire(&entry.path())?;
+        }
+        let _ = std::fs::remove_dir(&dir);
+    }
     Ok(())
 }
 
-/// Why linked folders don't work in PowerShell and Command Prompt, if so.
-pub fn problem(dir: &Path) -> Option<String> {
-    if !dir.join(NAME).is_file() {
+/// Why linked folders don't work in some terminals here, if so.
+pub fn problem() -> Option<String> {
+    let dir = claude_dirs().into_iter().next()?;
+    if !is_ours(&dir.join(NAME)) {
         return Some(
-            "The small program that makes linked folders work is missing. An antivirus may have removed it. Unlink a folder and link it again to put it back.".into(),
+            "The small program that makes linked folders work is missing. An antivirus may have removed it. Link a folder again to put it back.".into(),
         );
     }
-    // A new terminal gets the computer's list first, then the user's.
+    let order = std::env::var("PATHEXT")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let at = |ending: &str| order.split(';').position(|entry| entry.trim() == ending);
+    if at(".exe").is_some() && at(".com").is_none_or(|com| Some(com) > at(".exe")) {
+        return Some("Linked folders don't work here, because this computer's PATHEXT setting puts .exe before .com.".into());
+    }
+    // npm writes one start file per terminal, and PowerShell prefers its own.
+    dir.join("claude.ps1").is_file().then(|| {
+        "Claude Code was installed with npm here, so linked folders work in Command Prompt only. With Claude's own installer they work in every terminal.".into()
+    })
+}
+
+/// The folders with a Claude Code in the order a new terminal looks: the
+/// computer's list, the user's, then the official install.
+fn claude_dirs() -> Vec<PathBuf> {
+    // Never the real computer's folders in a test.
+    if cfg!(any(test, debug_assertions)) {
+        if let Some(only) = std::env::var_os("CC_LOGINS_TEST_CLAUDE_DIR") {
+            return vec![only.into()];
+        }
+        if cfg!(test) {
+            return Vec::new();
+        }
+    }
     let path = format!(
         "{};{}",
         win::system_path_expanded().unwrap_or_default(),
         win::user_path_expanded().unwrap_or_default()
     );
-    let first = entries(&path).find_map(|entry| {
-        let names = ["claude.exe", "claude.cmd"];
-        let mut found = names.iter().map(|name| Path::new(entry).join(name));
-        found.find(|path| path.is_file())
-    })?;
-    let ours = first
-        .parent()
-        .is_some_and(|found| same(&found.to_string_lossy(), dir));
-    (!ours).then(|| {
-        format!(
-            "Linked folders don't work in PowerShell and Command Prompt here: {} comes first, from the Path Windows keeps for the whole computer. Take its folder out of that Path to fix it.",
-            first.display()
-        )
-    })
+    let official = crate::paths::home_dir().join(".local").join("bin");
+    entries(&path)
+        .map(PathBuf::from)
+        .chain([official])
+        .filter(|dir| !dir.ends_with(Path::new(".cc-logins").join("homes").join("bin")))
+        .filter(|dir| {
+            ["claude.exe", "claude.cmd"]
+                .iter()
+                .any(|name| dir.join(name).is_file())
+        })
+        .collect()
+}
+
+/// Make one link that Windows allows only with permission: it asks the user.
+pub fn ask_for_links(pairs: &[(PathBuf, PathBuf)]) -> bool {
+    use std::os::windows::process::CommandExt;
+    let script = "Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList ('/d /c ' + $env:CC_LOGINS_LINKS)";
+    let links: Vec<_> = pairs
+        .iter()
+        .map(|(real, link)| format!("mklink \"{}\" \"{}\"", link.display(), real.display()))
+        .collect();
+    let asked = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("CC_LOGINS_LINKS", links.join(" & "))
+        .creation_flags(crate::claude_cli::CREATE_NO_WINDOW)
+        .status();
+    asked.is_ok_and(|status| status.success())
 }
 
 fn entries(path: &str) -> impl Iterator<Item = &str> {
@@ -104,30 +207,16 @@ fn same(entry: &str, dir: &Path) -> bool {
     key(entry) == key(&dir.to_string_lossy())
 }
 
+/// Windows lets a program that is running be moved but not deleted, so it goes
+/// to the temporary folder, which Windows clears.
 fn retire(program: &Path) -> io::Result<()> {
     match std::fs::remove_file(program) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            let name = format!("{RETIRED}{}", chrono::Utc::now().timestamp_millis());
-            std::fs::rename(program, program.with_file_name(name))
+            let name = format!("cc-logins-{}.old", chrono::Utc::now().timestamp_millis());
+            std::fs::rename(program, std::env::temp_dir().join(&name))
+                .or_else(|_| std::fs::rename(program, program.with_file_name(name)))
         }
         _ => Ok(()),
-    }
-}
-
-fn sweep(dir: &Path) {
-    let old: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    for path in old {
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with(RETIRED))
-        {
-            let _ = std::fs::remove_file(path);
-        }
     }
 }
 

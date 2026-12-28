@@ -4,8 +4,10 @@
 //! Claude folder (its "home"), so one login is never in two places: renewing
 //! one copy can sign the other out. While a chat is open there only Claude
 //! renews it; otherwise the app does, like any other saved login.
-//! A `claude` function in the shell reads the list and starts Claude with
-//! `CLAUDE_CONFIG_DIR` set to that home.
+//! A chat never gets that home directly. It is started with `CLAUDE_CONFIG_DIR`
+//! set to its folder's pointer, a directory link to the Claude folder to use:
+//! the normal one, or a linked account's home. Linking moves the pointer, so
+//! chats that are already open follow, as they do when accounts are switched.
 //!
 //! Modelled on `cswap run` / `cswap map` from **claude-swap** (MIT License).
 
@@ -19,12 +21,36 @@ use crate::model::{mask_email, Account, AccountKind};
 use crate::paths;
 use crate::switcher::{self, GuiStoreHost, SwitchError};
 
+#[path = "../launcher/pointer.rs"]
+mod pointer;
+
 pub const SUPPORTED: bool = cfg!(any(unix, windows));
 
 /// Written last when a home is set up: from then on the login lives there.
 const MARKER: &str = ".cc-logins-home";
 const RC_NOTE: &str = "# Added by CC Logins for linked folders";
-const SHARED_DIRS: [&str; 5] = ["projects", "skills", "commands", "agents", "rules"];
+/// Everything a chat keeps using after its folder's pointer moved. Not `plans`:
+/// Claude asks before it saves one through a link, so they are copied instead.
+const SHARED_DIRS: [&str; 17] = [
+    "projects",
+    "skills",
+    "commands",
+    "agents",
+    "rules",
+    "hooks",
+    "output-styles",
+    "plugins",
+    "file-history",
+    "session-env",
+    "shell-snapshots",
+    "tasks",
+    "todos",
+    "workflows",
+    "agent-memory",
+    "themes",
+    "paste-cache",
+];
+const PLANS: &str = "plans";
 const SHARED_FILES: [&str; 4] = [
     "settings.json",
     "keybindings.json",
@@ -69,13 +95,24 @@ pub fn login_home(num: &str, email: &str) -> Option<PathBuf> {
     home.join(MARKER).exists().then_some(home)
 }
 
-/// Every home there is, for finding chats that are open in one.
+/// Whether `home` is a linked account's own Claude folder, and this account's.
+pub fn is_home_of(home: &Path, account: u32) -> bool {
+    let name = home
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    home.parent() == Some(&homes_dir()) && name.starts_with(&format!("{account}-"))
+}
+
+/// Every home there is, signed in or not: a chat that started in one can still
+/// be open after its folder was linked to another account.
 pub fn homes() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(homes_dir()).into_iter().flatten();
     entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.join(MARKER).exists())
+        .filter(|path| path.join(".claude.json").is_file())
         .collect()
 }
 
@@ -101,13 +138,17 @@ pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
     switcher::refuse_pending_recovery()?;
     let mut links = read_links()?;
     links.retain(|link| link.folder != folder);
+    let mut is_new = false;
     if let Some(number) = number {
         if !folder.is_dir() {
             return Err(SwitchError::InvalidInput("that folder is gone".into()));
         }
-        if cfg!(unix) && !matches!(shell().as_str(), "zsh" | "bash") {
+        if let Some(why) = blocked() {
+            return Err(SwitchError::InvalidInput(why));
+        }
+        if crate::linked_settings::folder_has_key(folder) {
             return Err(SwitchError::InvalidInput(
-                "linking folders needs zsh or bash as your shell for now".into(),
+                "this folder has its own API key in .claude/settings.json, and Claude uses that before any link".into(),
             ));
         }
         let account = switcher::read_accounts()?
@@ -126,38 +167,112 @@ pub fn set_link(folder: &Path, number: Option<u32>) -> Result<(), SwitchError> {
                 ));
             }
             move_in(&number.to_string(), &account.email)?;
+            is_new = true;
         }
         links.push(Link {
             folder: folder.to_path_buf(),
             account: number,
         });
     }
-    save(&links)?;
+    let rows = save(&links)?;
+    let had_name = names_the_same(
+        &paths::claude_config_home().join(".claude.json"),
+        &paths::global_config_path(),
+    );
+    share_name(true);
+    // Asked together with the name link when that was missing too.
+    #[cfg(windows)]
+    if is_new && had_name && !copies().is_empty() {
+        ask_for_files(None);
+    }
+    #[cfg(not(windows))]
+    let _ = (is_new, had_name);
+    let moved = point_all(&rows);
     move_out_unused(&links);
+    moved
+}
+
+/// Why no folder can be linked on this computer, as a sentence.
+pub fn blocked() -> Option<String> {
+    if cfg!(unix) && !matches!(shell().as_str(), "zsh" | "bash") {
+        return Some(format!(
+            "Your terminal uses {}. Linked folders work in zsh and bash.",
+            shell()
+        ));
+    }
+    crate::linked_settings::blocked()
+}
+
+/// Our program on Windows, written the way settings of other apps take it.
+pub fn launcher() -> Option<String> {
+    #[cfg(windows)]
+    return crate::windows_launcher::program(&homes_dir())
+        .map(|file| file.to_string_lossy().replace('\\', "/"));
+    #[cfg(not(windows))]
+    None
+}
+
+/// Whether linking has put anything on this computer.
+pub fn is_set_up() -> bool {
+    homes_dir().join("links.tsv").exists()
+}
+
+/// Undo everything this app added outside its own folder, for the uninstaller
+/// and "Remove from this computer". Chats that are open go back to the normal
+/// account; the last one to close takes its own pointer away.
+pub fn remove_all() -> Result<(), SwitchError> {
+    let _lock = crate::locking::acquire_or_err(
+        switcher::vault_lock_path(),
+        crate::locking::DEFAULT_TIMEOUT,
+    )?;
+    if !homes_dir().exists() {
+        return Ok(());
+    }
+    point_all("")?;
+    drop_pointers(|_| true);
+    save(&[])?;
+    move_out_unused(&[]);
+    #[cfg(windows)]
+    crate::windows_launcher::uninstall(&homes_dir())?;
+    set_shell_line(false)?;
+    for name in ["links.tsv", "links.json", "claude.sh"] {
+        let _ = std::fs::remove_file(homes_dir().join(name));
+    }
+    for home in homes() {
+        // Only what this app made: links into the normal Claude folder, and the
+        // account's own copy of the settings. A login still there is kept.
+        if home.join(MARKER).exists() {
+            continue;
+        }
+        bring_all(&home)?;
+        remove_home(&home)?;
+    }
+    if open_folders().is_empty() {
+        unshare_name();
+        let _ = std::fs::remove_dir(open_dir());
+        let _ = std::fs::remove_file(homes_dir().join("front").join("security"));
+        let _ = std::fs::remove_dir(homes_dir().join("front"));
+        let _ = std::fs::remove_dir(homes_dir());
+        #[cfg(all(windows, not(test)))]
+        let _ = homes_dir().parent().map(std::fs::remove_dir);
+    }
     Ok(())
 }
 
-/// Unlink every folder, for the uninstaller.
-pub fn unlink_all() {
-    let done = (|| -> Result<(), SwitchError> {
-        let _lock = crate::locking::acquire_or_err(
-            switcher::vault_lock_path(),
-            crate::locking::DEFAULT_TIMEOUT,
-        )?;
-        if !read_links()?.is_empty() {
-            save(&[])?;
+/// Links are removed as links, so nothing they lead to is touched.
+fn remove_home(home: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(home)?.flatten() {
+        let path = entry.path();
+        if pointer::target(&path).is_some() {
+            std::fs::remove_dir(&path).or_else(|_| std::fs::remove_file(&path))?;
         }
-        move_out_unused(&[]);
-        Ok(())
-    })();
-    if let Err(error) = done {
-        eprintln!("CC Logins: could not unlink the folders: {error}");
     }
+    std::fs::remove_dir_all(home)
 }
 
 /// Bring back logins whose folders are unlinked and whose chats have closed.
 pub fn tidy() {
-    if homes().is_empty() {
+    if !homes_dir().exists() {
         return;
     }
     let done = (|| -> Result<(), SwitchError> {
@@ -165,11 +280,29 @@ pub fn tidy() {
             switcher::vault_lock_path(),
             crate::locking::DEFAULT_TIMEOUT,
         )?;
-        move_out_unused(&read_links()?);
+        let links = read_links()?;
+        hand_on_all();
+        drop_pointers(|open| !open.folders.iter().any(|folder| Path::new(folder).exists()));
+        point_all(&std::fs::read_to_string(homes_dir().join("links.tsv")).unwrap_or_default())?;
+        move_out_unused(&links);
         Ok(())
     })();
     if let Err(error) = done {
         log::warn!("could not look at linked accounts: {error}");
+    }
+}
+
+/// What was added to the normal Claude folder since: skills, workflows, servers.
+fn hand_on_all() {
+    for home in homes() {
+        if let Err(error) = share(&home) {
+            log::warn!("could not share the Claude folder with a linked account: {error}");
+        }
+        if home.join(MARKER).exists() {
+            if let Err(error) = crate::linked_settings::hand_on(&home) {
+                log::warn!("a linked account has no new MCP servers yet: {error}");
+            }
+        }
     }
 }
 
@@ -213,6 +346,9 @@ fn move_in(num: &str, email: &str) -> Result<(), SwitchError> {
         ));
     }
     store.delete_vault_credentials(num, email);
+    if let Err(error) = crate::linked_settings::hand_on(&home) {
+        log::warn!("a linked account has no new MCP servers yet: {error}");
+    }
     Ok(())
 }
 
@@ -293,8 +429,20 @@ pub fn hold_for_renewal(
     Ok((!has_open_chat(home)).then(|| Box::new(locks) as Box<dyn Send>))
 }
 
-/// Whether Claude runs in this home. A file that can't be read counts as yes.
+/// Whether a chat uses the login in this home. A file that can't be read counts
+/// as yes. A chat whose folder's pointer moved away no longer does.
 pub fn has_open_chat(home: &Path) -> bool {
+    let mut elsewhere = Vec::new();
+    for open in open_folders() {
+        let (used, chats) = open.chats();
+        if pointer::target(&open.now()).as_deref() == Some(home) {
+            if used {
+                return true;
+            }
+        } else {
+            elsewhere.extend(chats);
+        }
+    }
     let entries = match std::fs::read_dir(home.join("sessions")) {
         Ok(entries) => entries,
         Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
@@ -303,17 +451,336 @@ pub fn has_open_chat(home: &Path) -> bool {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| {
+            let pid = path
+                .file_stem()
+                .and_then(|name| name.to_str()?.parse().ok());
+            !pid.is_some_and(|pid: u32| elsewhere.contains(&pid))
+        })
         .any(|path| crate::folders::session_is_open(&path).unwrap_or(true))
 }
 
+/// The process ids of open chats that follow when their folder is linked.
+pub fn following() -> Vec<u32> {
+    let chats = open_folders().into_iter().flat_map(|open| open.chats().1);
+    chats.collect()
+}
+
+fn open_dir() -> PathBuf {
+    homes_dir().join("open")
+}
+
+/// A folder that chats were started in: its pointer, and one file per chat.
+struct Open {
+    dir: PathBuf,
+    /// The folder, then the main folder if it is a git copy.
+    folders: Vec<String>,
+}
+
+fn open_folders() -> Vec<Open> {
+    let entries = std::fs::read_dir(open_dir()).into_iter().flatten();
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let text = std::fs::read_to_string(dir.join("folder")).ok()?;
+            let folders = text.lines().map(str::to_string).collect();
+            Some(Open { dir, folders })
+        })
+        .collect()
+}
+
+impl Open {
+    fn now(&self) -> PathBuf {
+        self.dir.join("now")
+    }
+
+    /// Whether anything uses the pointer, and which chats do. Clears the files
+    /// of chats that were ended the hard way.
+    fn chats(&self) -> (bool, Vec<u32>) {
+        let mut used = false;
+        let mut chats = Vec::new();
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "folder" || name == "now" || !is_live(&entry.path(), &name) {
+                continue;
+            }
+            used = true;
+            chats.extend(name.parse::<u32>());
+        }
+        (used, chats)
+    }
+}
+
+/// The launcher holds its file open, so Windows refuses to delete a live one.
+#[cfg(windows)]
+fn is_live(file: &Path, _name: &str) -> bool {
+    std::fs::remove_file(file).is_err()
+}
+
+/// The file is named after the chat's process and written just before it starts.
+#[cfg(not(windows))]
+fn is_live(file: &Path, name: &str) -> bool {
+    let written = std::fs::metadata(file).and_then(|found| found.modified());
+    let live = match (name.parse::<u32>(), written) {
+        (Ok(pid), Ok(at)) => crate::folders::is_running(pid, at.into()),
+        _ => false,
+    };
+    if !live {
+        let _ = std::fs::remove_file(file);
+    }
+    live
+}
+
+/// Take away pointers no chat has open. The others stay after the last chat has
+/// closed, because a background agent may still use them.
+fn drop_pointers(unwanted: impl Fn(&Open) -> bool) {
+    for open in open_folders() {
+        if !open.chats().0 && unwanted(&open) {
+            let now = open.now();
+            let _ = std::fs::remove_dir(&now).or_else(|_| std::fs::remove_file(&now));
+            let _ = std::fs::remove_file(open.dir.join("folder"));
+            let _ = std::fs::remove_dir(&open.dir);
+        }
+    }
+}
+
+/// Point every folder chats were started in at the login it should use now. Claude
+/// saves a renewed login through the pointer, so its own renewal locks are held
+/// while one moves; a chat then reads the new login with its next message.
+fn point_all(rows: &str) -> Result<(), SwitchError> {
+    let wait = std::time::Duration::from_secs(9);
+    let lock = |home: &Path| {
+        crate::claude_locks::acquire_home_locks(home, wait).map_err(|_| {
+            SwitchError::InvalidInput(
+                "Claude is renewing a sign-in right now; try again in a moment".into(),
+            )
+        })
+    };
+    for open in open_folders() {
+        let now = open.now();
+        let wanted = linked_home(rows, &open.folders).unwrap_or_else(paths::claude_config_home);
+        let current = pointer::target(&now);
+        if current.as_deref() == Some(wanted.as_path()) {
+            continue;
+        }
+        let from = current.filter(|home| home.is_dir());
+        let _from = from.as_deref().map(lock).transpose()?;
+        let _to = lock(&wanted)?;
+        if let Some(from) = &from {
+            bring_plans(from, &wanted, Some(WEEK));
+        }
+        pointer::set(&now, &wanted)?;
+        log::info!(
+            "an open folder now uses {}",
+            if rows.is_empty() {
+                "the normal account"
+            } else {
+                "its account"
+            }
+        );
+    }
+    Ok(())
+}
+
+/// The home for these folders, as the launcher picks it: the deepest linked
+/// folder comes first in the list.
+fn linked_home(rows: &str, folders: &[String]) -> Option<PathBuf> {
+    let slash = std::path::MAIN_SEPARATOR;
+    folders.iter().find_map(|place| {
+        let place = format!("{place}{slash}");
+        rows.lines().find_map(|row| {
+            let (folder, rest) = row.split_once('\t')?;
+            let folder = format!("{}{slash}", folder.trim_end_matches(slash));
+            place
+                .starts_with(&folder)
+                .then(|| rest.split('\t').next().unwrap_or(rest).into())
+        })
+    })
+}
+
+/// With `CLAUDE_CONFIG_DIR` set, Claude Code looks for `.claude.json` inside that
+/// folder, so the normal Claude folder gets a link to the real one. `false` when
+/// that isn't possible: chats in folders that aren't linked then start as ever.
+fn share_name(may_ask: bool) -> bool {
+    let (link, real) = (
+        paths::claude_config_home().join(".claude.json"),
+        paths::global_config_path(),
+    );
+    if real.parent() == link.parent() {
+        return true;
+    }
+    if std::fs::symlink_metadata(&link).is_ok() {
+        return names_the_same(&link, &real);
+    }
+    if !real.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&real, &link).is_ok();
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(&real, &link).is_ok()
+        || (may_ask && ask_for_files(Some((real.clone(), link.clone()))));
+    #[cfg(not(windows))]
+    let _ = may_ask;
+    if !made {
+        log::warn!("open chats can't follow a link here: the settings link was not made");
+    }
+    made
+}
+
+/// The settings files that are only copies in a linked account, because Windows
+/// wouldn't let the app link them: the real one, then the copy.
+#[cfg(windows)]
+fn copies() -> Vec<(PathBuf, PathBuf)> {
+    let lists = homes()
+        .into_iter()
+        .filter_map(|home| std::fs::read_to_string(home.join(".cc-logins-copies")).ok());
+    let mut found = Vec::new();
+    for list in lists {
+        let pairs = list.lines().filter_map(|line| line.split_once('\t'));
+        found.extend(pairs.map(|(from, to)| (PathBuf::from(from), PathBuf::from(to))));
+    }
+    found.retain(|(from, to)| {
+        from.is_file() && std::fs::symlink_metadata(to).is_ok_and(|at| !at.file_type().is_symlink())
+    });
+    found
+}
+
+/// Windows asks for permission once, for every file link that is missing. Links
+/// for copies are made beside them first, so a No leaves everything as it is.
+#[cfg(windows)]
+fn ask_for_files(name: Option<(PathBuf, PathBuf)>) -> bool {
+    let beside = |copy: &Path| copy.with_extension("cc-logins-link");
+    let copies = copies();
+    let mut pairs: Vec<_> = name.iter().cloned().collect();
+    pairs.extend(
+        copies
+            .iter()
+            .map(|(real, copy)| (real.clone(), beside(copy))),
+    );
+    let made = crate::windows_launcher::ask_for_links(&pairs);
+    for (_, copy) in &copies {
+        // The list of copies can stay: the launcher skips what is a link now.
+        let _ = std::fs::rename(beside(copy), copy);
+    }
+    made && name.is_none_or(|(_, link)| std::fs::symlink_metadata(link).is_ok())
+}
+
+fn names_the_same(link: &Path, real: &Path) -> bool {
+    let is_link = std::fs::symlink_metadata(link).is_ok_and(|found| found.file_type().is_symlink());
+    is_link
+        && matches!((std::fs::canonicalize(link), std::fs::canonicalize(real)), (Ok(a), Ok(b)) if a == b)
+}
+
+fn unshare_name() {
+    let link = paths::claude_config_home().join(".claude.json");
+    if names_the_same(&link, &paths::global_config_path()) {
+        let _ = std::fs::remove_file(link);
+    }
+}
+
+const WEEK: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+
+/// Plans go along when a chat changes account: the ones of late, or all of them.
+fn bring_plans(from: &Path, to: &Path, of_late: Option<std::time::Duration>) {
+    let (from, to) = (from.join(PLANS), to.join(PLANS));
+    let written = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|found| found.modified())
+            .ok()
+    };
+    let since = of_late.map(|time| std::time::SystemTime::now() - time);
+    for entry in std::fs::read_dir(&from).into_iter().flatten().flatten() {
+        let (plan, there) = (entry.path(), to.join(entry.file_name()));
+        if plan.is_file() && written(&plan) > since && written(&plan) > written(&there) {
+            let _ = std::fs::create_dir_all(&to);
+            let _ = std::fs::copy(&plan, &there);
+        }
+    }
+}
+
+/// The account's own plans folder. Before 0.6.1 it was a link like the others.
+fn own_plans(home: &Path) -> std::io::Result<()> {
+    let plans = home.join(PLANS);
+    if pointer::target(&plans).is_some() {
+        std::fs::remove_dir(&plans).or_else(|_| std::fs::remove_file(&plans))?;
+        bring_plans(&paths::claude_config_home(), home, Some(WEEK));
+    }
+    std::fs::create_dir_all(&plans)
+}
+
+/// Something a linked chat made before there was one to share, such as its first
+/// saved workflow, moves to the normal Claude folder. A folder moves whole or not.
+fn adopt(from: &Path, to: &Path) {
+    let is_real = std::fs::symlink_metadata(to).is_ok_and(|found| !found.file_type().is_symlink());
+    if !is_real || pointer::target(to).is_some() {
+        return;
+    }
+    if !from.exists() {
+        let _ = std::fs::rename(to, from);
+    } else if from.is_dir() && to.is_dir() {
+        let entries = || std::fs::read_dir(to).into_iter().flatten().flatten();
+        if entries().any(|entry| from.join(entry.file_name()).exists()) {
+            return;
+        }
+        for entry in entries() {
+            let _ = std::fs::rename(entry.path(), from.join(entry.file_name()));
+        }
+        // Only goes when it is empty.
+        let _ = std::fs::remove_dir(to);
+    }
+}
+
+/// What only this home has goes to the normal Claude folder before the home is
+/// deleted. Of a plan that is in both, the newer one stays.
+fn bring_all(home: &Path) -> std::io::Result<()> {
+    let base = paths::claude_config_home();
+    bring_plans(home, &base, None);
+    for name in SHARED_DIRS {
+        bring_missing(&home.join(name), &base.join(name))?;
+    }
+    let (typed, history) = (home.join("history.jsonl"), base.join("history.jsonl"));
+    if typed.is_file() && !std::fs::symlink_metadata(&typed)?.file_type().is_symlink() {
+        use std::io::Write;
+        let text = std::fs::read(&typed)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&history)?;
+        file.write_all(&text)?;
+    }
+    Ok(())
+}
+
+fn bring_missing(from: &Path, to: &Path) -> std::io::Result<()> {
+    let Ok(found) = std::fs::symlink_metadata(from) else {
+        return Ok(());
+    };
+    if found.file_type().is_symlink() || pointer::target(from).is_some() {
+        return Ok(());
+    }
+    if found.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)?.flatten() {
+            bring_missing(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if !to.exists() {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
 /// Settings, skills, chats and history are the ones in the normal Claude
-/// folder, so a linked folder feels the same. Plugins stay separate.
+/// folder, so a linked folder feels the same.
 #[cfg(unix)]
 fn share(home: &Path) -> std::io::Result<()> {
     let base = paths::claude_config_home();
     std::fs::create_dir_all(base.join("projects"))?;
+    own_plans(home)?;
     for name in SHARED_DIRS.iter().chain(&SHARED_FILES) {
         let (from, to) = (base.join(name), home.join(name));
+        adopt(&from, &to);
         if from.exists() && std::fs::symlink_metadata(&to).is_err() {
             std::os::unix::fs::symlink(&from, &to)?;
         }
@@ -328,9 +795,18 @@ fn share(home: &Path) -> std::io::Result<()> {
 fn share(home: &Path) -> std::io::Result<()> {
     let base = paths::claude_config_home();
     std::fs::create_dir_all(base.join("projects"))?;
+    own_plans(home)?;
     let mut copies = String::new();
+    let copied = std::fs::read_to_string(home.join(".cc-logins-copies")).unwrap_or_default();
     for name in SHARED_DIRS.iter().chain(&SHARED_FILES) {
         let (from, to) = (base.join(name), home.join(name));
+        // A copy of ours is no file of the user's: the real one may be deleted.
+        if !copied
+            .lines()
+            .any(|line| line.ends_with(&format!("\t{}", to.display())))
+        {
+            adopt(&from, &to);
+        }
         if !from.exists() || std::fs::symlink_metadata(&to).is_ok() {
             continue;
         }
@@ -378,29 +854,41 @@ fn share(_home: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// Where the Windows launcher lives.
-pub fn launcher_dir() -> PathBuf {
-    homes_dir().join("bin")
-}
-
 /// Why linked folders don't work everywhere on this computer, if so.
 pub fn problem(links: &[Link]) -> Option<String> {
     #[cfg(windows)]
     if !links.is_empty() {
-        return crate::windows_launcher::problem(&launcher_dir());
+        return crate::windows_launcher::problem();
     }
     let _ = links;
     None
 }
 
-/// After an update: linked folders get this version's launcher.
-pub fn refresh_launcher() {
+/// At start, for whoever linked a folder before: this version's launcher in the
+/// right place, and pointers and shared folders as they should be.
+pub fn refresh() {
+    if !homes_dir().exists() {
+        return;
+    }
+    let links = read_links().unwrap_or_default();
     #[cfg(windows)]
-    if read_links().is_ok_and(|links| !links.is_empty()) {
-        if let Err(error) = crate::windows_launcher::install(&launcher_dir()) {
+    if !links.is_empty() || crate::windows_launcher::is_installed(&homes_dir()) {
+        if let Err(error) = crate::windows_launcher::install(&homes_dir()) {
             log::warn!("could not refresh the launcher for linked folders: {error}");
         }
+        // 0.6.0 put a line in .bashrc; Git Bash finds the launcher by itself now.
+        let _ = set_shell_line(false);
+        let _ = std::fs::remove_file(homes_dir().join("claude.sh"));
+        share_name(false);
     }
+    #[cfg(unix)]
+    if !links.is_empty() {
+        share_name(false);
+        if let Err(error) = write_shell_script() {
+            log::warn!("could not refresh the shell script for linked folders: {error}");
+        }
+    }
+    tidy();
 }
 
 #[cfg(unix)]
@@ -415,7 +903,7 @@ fn private(_dir: &Path) -> std::io::Result<()> {
 }
 
 /// The list, the lookup table the shell reads, and the shell line itself.
-fn save(links: &[Link]) -> Result<(), SwitchError> {
+fn save(links: &[Link]) -> Result<String, SwitchError> {
     std::fs::create_dir_all(homes_dir())?;
     let accounts = switcher::read_accounts()?;
     let mut rows: Vec<String> = Vec::new();
@@ -443,32 +931,39 @@ fn save(links: &[Link]) -> Result<(), SwitchError> {
     }
     // The shell takes the first match, so the nearest folder comes first.
     rows.sort_by_key(|row| std::cmp::Reverse(row.find('\t')));
-    if !links.is_empty() {
-        let script = if cfg!(windows) {
-            let program = shell_quote(&launcher_dir().join("claude.exe"));
-            format!(
-                "# Written by CC Logins, for Git Bash. Other shells find this program by themselves.\nfunction claude {{\n  if [ -x {program} ]; then {program} \"$@\"; else command claude \"$@\"; fi\n}}\n"
-            )
-        } else {
-            include_str!("claude_launcher.sh")
-                .replace("@LIST@", &shell_quote(&homes_dir().join("links.tsv")))
-        };
-        switcher::atomic_write(&homes_dir().join("claude.sh"), script.as_bytes())?;
-    }
     #[cfg(windows)]
     if !links.is_empty() {
-        crate::windows_launcher::install(&launcher_dir())?;
-    } else if launcher_dir().exists() {
-        crate::windows_launcher::uninstall(&launcher_dir())?;
+        crate::windows_launcher::install(&homes_dir())?;
     }
-    set_shell_line(!links.is_empty())?;
-    switcher::atomic_write(&homes_dir().join("links.tsv"), rows.concat().as_bytes())?;
+    #[cfg(unix)]
+    if !links.is_empty() {
+        write_shell_script()?;
+        set_shell_line(true)?;
+    }
+    let rows = rows.concat();
+    switcher::atomic_write(&homes_dir().join("links.tsv"), rows.as_bytes())?;
     let file = LinkFile {
         links: links.to_vec(),
     };
     let body = serde_json::to_string_pretty(&file)?;
     switcher::atomic_write(&links_file(), body.as_bytes())?;
-    Ok(())
+    Ok(rows)
+}
+
+#[cfg(unix)]
+fn write_shell_script() -> std::io::Result<()> {
+    let script = include_str!("claude_launcher.sh").replace("@HOMES@", &shell_quote(&homes_dir()));
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let front = homes_dir().join("front");
+        std::fs::create_dir_all(&front)?;
+        let front = front.join("security");
+        std::fs::write(&front, include_str!("keychain_front.sh"))?;
+        std::fs::set_permissions(&front, std::fs::Permissions::from_mode(0o755))?;
+    }
+    switcher::atomic_write(&homes_dir().join("claude.sh"), script.as_bytes())
+        .map_err(std::io::Error::other)
 }
 
 fn shell_quote(path: &Path) -> String {

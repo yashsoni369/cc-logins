@@ -1043,15 +1043,10 @@ pub async fn current_login() -> IpcResult<Option<switcher::CurrentLogin>> {
 
 // ─── folders ─────────────────────────────────────────────────────────────────
 
-/// Folders Claude Code is used in on this computer. Also brings back logins
-/// whose folders are unlinked, once their chats have closed.
+/// Folders Claude Code is used in on this computer. Read-only.
 #[tauri::command]
 pub async fn folders() -> IpcResult<crate::folders::FolderScan> {
-    off_runtime(|| {
-        crate::links::tidy();
-        crate::folders::scan()
-    })
-    .await
+    Ok(off_runtime(crate::folders::scan).await??)
 }
 
 /// Make a folder always use one account, or (`None`) the one in use again.
@@ -1065,6 +1060,20 @@ pub async fn link_folder(
     refuse_if_recovery_required()?;
     off_runtime(move || crate::links::set_link(std::path::Path::new(&path), account_number))
         .await??;
+    let snap = snapshot_uncached(&state).await?;
+    crate::poller::publish_snapshot(&app, &snap);
+    Ok(snap)
+}
+
+/// Unlink every folder and take away all that linking added to this computer.
+/// Dragging the app to the Bin runs nothing, so a Mac needs this button.
+#[tauri::command]
+pub async fn remove_links(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> IpcResult<Snapshot> {
+    refuse_if_recovery_required()?;
+    off_runtime(crate::links::remove_all).await??;
     let snap = snapshot_uncached(&state).await?;
     crate::poller::publish_snapshot(&app, &snap);
     Ok(snap)

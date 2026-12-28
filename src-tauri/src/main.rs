@@ -4,7 +4,9 @@
 fn main() {
     // The Windows uninstaller runs this; see installer/hooks.nsh.
     if std::env::args().nth(1).as_deref() == Some("--unlink-all") {
-        cc_logins_lib::links::unlink_all();
+        if let Err(error) = cc_logins_lib::links::remove_all() {
+            eprintln!("CC Logins: could not put everything back: {error}");
+        }
         return;
     }
 

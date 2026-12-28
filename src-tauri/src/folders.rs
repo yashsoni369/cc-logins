@@ -1,22 +1,30 @@
 //! The folders Claude Code is used in on this computer, for the Folders page.
 //!
-//! Read-only, and never opens a login. Three places are read:
+//! Read-only, and never opens a login. Claude Code's own files are the store, so
+//! the app saves no list of its own: it would only go out of date. A first scan
+//! takes well under a second, and later ones reopen only what changed. When a file
+//! can't be read, what was known stays. Four places are read:
 //!
 //! - `projects/*/*.jsonl`: one file per chat; its first lines name the folder.
 //! - `.claude.json`'s `projects`: every folder Claude Code was opened in. Chat
 //!   files are deleted after a month by default, so this fills in older ones.
+//! - `history.jsonl`: dates the folders whose chat files are gone. Only the folder
+//!   and the time of each prompt are taken from it.
 //! - `sessions/*.json`: one small file per running Claude Code.
 //!
 //! Folder paths are private: they are never logged.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::switcher::SwitchError;
 
 /// How far into a chat file to look for its folder.
 const HEAD_BYTES: u64 = 1 << 20;
@@ -35,12 +43,39 @@ pub struct Folder {
     /// Chats written to in the last 7 days.
     pub recent_chats: u32,
     pub open_chats: u32,
+    /// Open chats that use another account than this folder does.
+    pub stuck: Vec<Stuck>,
     /// The account this folder always uses.
     pub linked_account: Option<u32>,
+    /// The linked folder this one is in, whose account it uses.
+    pub follows: Option<String>,
+    /// Its own settings name an API key, which wins over any link.
+    pub has_key: bool,
     /// A linked folder that was deleted, moved or renamed.
     pub gone: bool,
     /// Git worktrees of this folder that were used; they count as this folder.
     pub copies: u32,
+}
+
+/// Why open chats don't change account with a folder's link, and how many.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stuck {
+    pub why: Why,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    /// Started before the first link, or in a terminal that was open then.
+    Older,
+    /// A background agent on another account.
+    Agent,
+    VsCode,
+    Desktop,
+    Orca,
+    OtherApp,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -51,6 +86,14 @@ pub struct FolderScan {
     pub missing: u32,
     /// Whether folders can be linked to an account on this system.
     pub can_link: bool,
+    /// Why no folder can be linked on this computer, as a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// Background agents running now, on any account.
+    pub agents: u32,
+    /// Windows: our program, for apps that ask which Claude to start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<String>,
     /// Why linked folders don't work everywhere here, as a sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_problem: Option<String>,
@@ -68,7 +111,7 @@ struct Places {
 }
 
 impl Places {
-    fn here() -> Self {
+    fn here() -> Result<Self, SwitchError> {
         let home = crate::paths::home_dir();
         let mut temp = vec![std::env::temp_dir()];
         if cfg!(windows) {
@@ -85,32 +128,73 @@ impl Places {
                 .map(PathBuf::from),
             );
         }
-        Self {
+        Ok(Self {
             config_home: crate::paths::claude_config_home(),
             global_config: crate::paths::global_config_path(),
             home,
             temp,
-            links: crate::links::read_links().unwrap_or_else(|error| {
-                log::warn!("could not read linked folders: {error}");
-                Vec::new()
-            }),
+            links: crate::links::read_links()?,
             linked_homes: crate::links::homes(),
-        }
+        })
     }
 }
 
+/// What earlier scans read.
+#[derive(Default)]
+struct Seen {
+    chats: ChatFolders,
+    known: Listed,
+    prompts: Listed,
+}
+
 /// The folder each chat file started in. It never changes, so each file is
-/// opened once and later scans only look at dates.
-type ChatFolders = HashMap<PathBuf, String>;
+/// opened once; one that names no folder is opened again when it has grown.
+type ChatFolders = HashMap<PathBuf, (u64, Option<String>)>;
+
+type Dated = Vec<(String, Option<DateTime<Utc>>)>;
+
+/// The folders one file lists, read again only when the file changes.
+#[derive(Default)]
+struct Listed {
+    stamp: Option<(SystemTime, u64)>,
+    folders: Dated,
+}
+
+impl Listed {
+    /// Keeps what it had while the file can't be read or is half written.
+    fn read(&mut self, file: &Path, parse: fn(&[u8]) -> Option<Dated>) -> Vec<(String, Trace)> {
+        match std::fs::metadata(file).and_then(|meta| Ok((meta.modified()?, meta.len()))) {
+            Ok(stamp) if self.stamp != Some(stamp) => {
+                if let Some(folders) = std::fs::read(file).ok().and_then(|text| parse(&text)) {
+                    self.folders = folders;
+                    self.stamp = Some(stamp);
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => *self = Self::default(),
+            _ => {}
+        }
+        let dated = self.folders.iter().cloned();
+        dated
+            .map(|(folder, at)| {
+                let trace = Trace {
+                    at,
+                    ..Trace::default()
+                };
+                (folder, trace)
+            })
+            .collect()
+    }
+}
 
 /// Scan this computer. Blocking; the lock also keeps two scans from overlapping.
-pub fn scan() -> FolderScan {
-    static SEEN: OnceLock<Mutex<ChatFolders>> = OnceLock::new();
+/// An error means nothing can be said, not that there are no folders.
+pub fn scan() -> Result<FolderScan, SwitchError> {
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
     let mut seen = SEEN
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    scan_in(&Places::here(), &mut seen, Utc::now())
+    scan_in(&Places::here()?, &mut seen, Utc::now())
 }
 
 /// One sign that a folder was used.
@@ -119,6 +203,10 @@ struct Trace {
     at: Option<DateTime<Utc>>,
     chat: bool,
     open: bool,
+    /// What started an open chat, if that isn't our launcher.
+    by: Option<Why>,
+    /// The Claude folder it is open in.
+    home: PathBuf,
 }
 
 #[derive(Default)]
@@ -127,16 +215,39 @@ struct Found {
     last_used: Option<DateTime<Utc>>,
     recent_chats: u32,
     open_chats: u32,
+    /// What started each open chat that isn't sure to follow, and where it is open.
+    apart: Vec<(Why, PathBuf)>,
     copies: HashSet<String>,
 }
 
-fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> FolderScan {
-    let mut traces = chat_traces(&places.config_home, seen);
-    traces.extend(known_traces(&places.global_config));
-    traces.extend(open_traces(&places.config_home));
+fn scan_in(
+    places: &Places,
+    seen: &mut Seen,
+    now: DateTime<Utc>,
+) -> Result<FolderScan, SwitchError> {
+    let mut traces = chat_traces(&places.config_home, &mut seen.chats)?;
+    traces.extend(seen.known.read(&places.global_config, known_folders));
+    let prompts = places.config_home.join("history.jsonl");
+    traces.extend(seen.prompts.read(&prompts, prompt_folders));
+    // A chat that moved between accounts can have a file in more than one place.
+    let mut open: HashMap<u32, (String, Trace)> = HashMap::new();
     for home in &places.linked_homes {
-        traces.extend(open_traces(home));
+        open.extend(open_traces(home));
     }
+    for (pid, found) in open_traces(&places.config_home) {
+        open.entry(pid).or_insert(found);
+    }
+    let following = crate::links::following();
+    let agents = open
+        .values()
+        .filter(|(_, trace)| trace.by == Some(Why::Agent));
+    let agents = agents.count() as u32;
+    for (pid, (_, trace)) in &mut open {
+        if following.contains(pid) {
+            trace.by = None;
+        }
+    }
+    traces.extend(open.into_values());
     let mut linked: HashMap<String, &crate::links::Link> = places
         .links
         .iter()
@@ -187,12 +298,24 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
                 .is_some_and(|at| at >= now - Duration::days(RECENT_DAYS));
             row.recent_chats += u32::from(trace.chat && recent);
             row.open_chats += u32::from(trace.open);
+            row.apart.extend(trace.by.map(|by| (by, trace.home)));
         }
     }
 
+    // As the launcher picks it: the nearest linked folder wins.
+    let above = |path: &Path| {
+        let path = key(path);
+        let around = places
+            .links
+            .iter()
+            .filter(|link| within(&path, &key(&tidy(&link.folder))));
+        around.max_by_key(|link| link.folder.as_os_str().len())
+    };
     let mut folders: Vec<Folder> = found
         .into_values()
-        .map(|row| Folder {
+        .map(|row| (linked.remove(&key(&row.path)).map(|link| link.account), row))
+        .map(|(linked_account, row)| (linked_account, above(&row.path), row))
+        .map(|(linked_account, link, row)| Folder {
             name: row
                 .path
                 .file_name()
@@ -203,7 +326,17 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             last_used: row.last_used,
             recent_chats: row.recent_chats,
             open_chats: row.open_chats,
-            linked_account: linked.remove(&key(&row.path)).map(|link| link.account),
+            stuck: stuck(
+                &row.apart,
+                link.map(|link| link.account),
+                &places.config_home,
+            ),
+            linked_account,
+            follows: link
+                .filter(|_| linked_account.is_none())
+                .map(|link| link.folder.to_string_lossy().into_owned()),
+            has_key: !asks_first(&row.path, &home)
+                && crate::linked_settings::folder_has_key(&row.path),
             gone: false,
             copies: row.copies.len() as u32,
         })
@@ -218,7 +351,10 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             last_used: None,
             recent_chats: 0,
             open_chats: 0,
+            stuck: Vec::new(),
             linked_account: Some(link.account),
+            follows: None,
+            has_key: false,
             gone: !link.folder.is_dir(),
             copies: 0,
         }
@@ -229,15 +365,18 @@ fn scan_in(places: &Places, seen: &mut ChatFolders, now: DateTime<Utc>) -> Folde
             .then(b.last_used.cmp(&a.last_used))
             .then_with(|| a.path.cmp(&b.path))
     });
-    FolderScan {
+    Ok(FolderScan {
         folders,
         missing,
         can_link: crate::links::SUPPORTED,
+        blocked: crate::links::blocked(),
+        agents,
+        launcher: crate::links::launcher(),
         link_problem: crate::links::problem(&places.links),
-    }
+    })
 }
 
-// ─── the three sources ───────────────────────────────────────────────────────
+// ─── the four sources ────────────────────────────────────────────────────────
 
 fn files_in(dir: &Path, extension: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -250,9 +389,14 @@ fn files_in(dir: &Path, extension: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn chat_traces(config_home: &Path, seen: &mut ChatFolders) -> Vec<(String, Trace)> {
-    let Ok(projects) = std::fs::read_dir(config_home.join("projects")) else {
-        return Vec::new();
+fn chat_traces(
+    config_home: &Path,
+    seen: &mut ChatFolders,
+) -> std::io::Result<Vec<(String, Trace)>> {
+    let projects = match std::fs::read_dir(config_home.join("projects")) {
+        Ok(projects) => projects,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
     let mut out = Vec::new();
     let mut current = ChatFolders::new();
@@ -260,36 +404,39 @@ fn chat_traces(config_home: &Path, seen: &mut ChatFolders) -> Vec<(String, Trace
         .flatten()
         .flat_map(|dir| files_in(&dir.path(), "jsonl"))
     {
-        let Some(folder) = seen.remove(&file).or_else(|| chat_folder(&file)) else {
+        let Ok(meta) = std::fs::metadata(&file) else {
             continue;
         };
-        let at = std::fs::metadata(&file)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .map(DateTime::<Utc>::from);
-        out.push((
-            folder.clone(),
-            Trace {
-                at,
-                chat: true,
-                open: false,
+        let folder = match seen.remove(&file) {
+            Some((size, folder)) if folder.is_some() || size == meta.len() => folder,
+            _ => match chat_folder(&file) {
+                Ok(folder) => folder,
+                Err(_) => continue,
             },
-        ));
-        current.insert(file, folder);
+        };
+        if let Some(folder) = &folder {
+            let trace = Trace {
+                at: meta.modified().ok().map(DateTime::<Utc>::from),
+                chat: true,
+                ..Trace::default()
+            };
+            out.push((folder.clone(), trace));
+        }
+        current.insert(file, (meta.len(), folder));
     }
     *seen = current;
-    out
+    Ok(out)
 }
 
 /// The folder a chat started in: the first `cwd` in its file. A later one can
 /// differ, after a `cd` inside the chat.
-fn chat_folder(file: &Path) -> Option<String> {
-    let mut reader = BufReader::new(std::fs::File::open(file).ok()?.take(HEAD_BYTES));
+fn chat_folder(file: &Path) -> std::io::Result<Option<String>> {
+    let mut reader = BufReader::new(std::fs::File::open(file)?.take(HEAD_BYTES));
     let mut line = Vec::new();
     loop {
         line.clear();
-        if reader.read_until(b'\n', &mut line).ok()? == 0 {
-            return None;
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(None);
         }
         if !line.windows(5).any(|w| w == b"\"cwd\"") {
             continue;
@@ -298,7 +445,7 @@ fn chat_folder(file: &Path) -> Option<String> {
             .ok()
             .and_then(|entry| entry.get("cwd")?.as_str().map(str::to_string));
         if cwd.is_some() {
-            return cwd;
+            return Ok(cwd);
         }
     }
 }
@@ -311,28 +458,38 @@ fn millis(value: Option<&Value>) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(value?.as_i64()?)
 }
 
-fn known_traces(global_config: &Path) -> Vec<(String, Trace)> {
-    let config = read_json(global_config).unwrap_or_default();
-    let Some(projects) = config.get("projects").and_then(Value::as_object) else {
-        return Vec::new();
-    };
-    projects
-        .iter()
-        .map(|(path, project)| {
-            let at = millis(project.get("lastStartTime"));
-            (
-                path.clone(),
-                Trace {
-                    at,
-                    ..Trace::default()
-                },
-            )
-        })
-        .collect()
+fn known_folders(config: &[u8]) -> Option<Dated> {
+    let config: Value = serde_json::from_slice(config).ok()?;
+    let projects = config.get("projects").and_then(Value::as_object);
+    let dated = projects
+        .into_iter()
+        .flatten()
+        .map(|(path, project)| (path.clone(), millis(project.get("lastStartTime"))));
+    Some(dated.collect())
+}
+
+/// Each folder's latest prompt. A line that can't be read is left out.
+fn prompt_folders(history: &[u8]) -> Option<Dated> {
+    #[derive(Deserialize)]
+    struct Prompt {
+        project: String,
+        timestamp: i64,
+    }
+    let mut latest: HashMap<String, i64> = HashMap::new();
+    for line in history.split(|byte| *byte == b'\n') {
+        if let Ok(prompt) = serde_json::from_slice::<Prompt>(line) {
+            let at = latest.entry(prompt.project).or_insert(prompt.timestamp);
+            *at = prompt.timestamp.max(*at);
+        }
+    }
+    let dated = latest
+        .into_iter()
+        .map(|(folder, at)| (folder, DateTime::from_timestamp_millis(at)));
+    Some(dated.collect())
 }
 
 /// Running Claude Codes. Their files outlive a crash, so each one is checked.
-fn open_traces(config_home: &Path) -> Vec<(String, Trace)> {
+fn open_traces(config_home: &Path) -> HashMap<u32, (String, Trace)> {
     files_in(&config_home.join("sessions"), "json")
         .iter()
         .filter_map(|file| {
@@ -342,17 +499,58 @@ fn open_traces(config_home: &Path) -> Vec<(String, Trace)> {
             let cwd = session.get("cwd")?.as_str()?.to_string();
             is_running(pid, started).then(|| {
                 let at = millis(session.get("updatedAt")).or(Some(started));
-                (
-                    cwd,
-                    Trace {
-                        at,
-                        chat: false,
-                        open: true,
-                    },
-                )
+                let trace = Trace {
+                    at,
+                    open: true,
+                    by: Some(started_by(&session)),
+                    home: config_home.to_path_buf(),
+                    ..Trace::default()
+                };
+                (pid, (cwd, trace))
             })
         })
         .collect()
+}
+
+/// What started a running Claude Code, by the name it goes by in its own file.
+fn started_by(session: &Value) -> Why {
+    let text = |name: &str| {
+        session
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    if text("kind").starts_with("bg") {
+        return Why::Agent;
+    }
+    match text("entrypoint") {
+        "" | "cli" | "sdk-cli" => Why::Older,
+        "claude-vscode" => Why::VsCode,
+        "orca" => Why::Orca,
+        name if name.starts_with("claude-desktop") => Why::Desktop,
+        _ => Why::OtherApp,
+    }
+}
+
+/// The open chats that use another account than this folder does: `account`, or
+/// the one in use for `None`. Where a chat is open tells which one it uses.
+fn stuck(apart: &[(Why, PathBuf)], account: Option<u32>, normal: &Path) -> Vec<Stuck> {
+    let mut found: Vec<Stuck> = Vec::new();
+    for (why, home) in apart {
+        if account.map_or(home == normal, |number| {
+            crate::links::is_home_of(home, number)
+        }) {
+            continue;
+        }
+        match found.iter_mut().find(|stuck| stuck.why == *why) {
+            Some(stuck) => stuck.count += 1,
+            None => found.push(Stuck {
+                why: *why,
+                count: 1,
+            }),
+        }
+    }
+    found
 }
 
 /// Whether the chat a session file belongs to is open; `None` if it can't be read.
@@ -364,7 +562,7 @@ pub(crate) fn session_is_open(file: &Path) -> Option<bool> {
 
 /// Whether the process that wrote a session file still runs. One born after the
 /// session started is another program that was given the same number.
-fn is_running(pid: u32, started: DateTime<Utc>) -> bool {
+pub(crate) fn is_running(pid: u32, started: DateTime<Utc>) -> bool {
     born_ms(pid).is_some_and(|born| born <= started.timestamp_millis() + 2_000)
 }
 

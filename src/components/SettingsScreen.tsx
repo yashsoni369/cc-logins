@@ -19,6 +19,7 @@ import type { UseUpdateResult } from "@/lib/useUpdate";
 import { aboutClock, clockAt, OS_NAME, shownPct } from "@/lib/words";
 import { displayName, type AccountDialogStatus, type ClaudeBinaryStatus, type NotchStatus, type Settings, type Snapshot } from "@/types";
 import AboutSection from "./AboutSection";
+import RemoveLinks from "./settings/RemoveLinks";
 import { colourClass } from "./Avatar";
 import { LoadingPane } from "./Loading";
 import Toggle from "./Toggle";
@@ -613,6 +614,7 @@ export default function SettingsScreen({
                 }}
               />
             </div>
+            <RemoveLinks />
             {row("checks", "How often it checks", "About every 5 minutes, sooner when an account is nearly empty. Claude only allows about 30 checks an hour for each account.", null)}
             {row(
               "store",

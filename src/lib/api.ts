@@ -217,6 +217,12 @@ export async function linkFolder(path: string, accountNumber: number | null): Pr
   return call<Snapshot>("link_folder", { path, accountNumber });
 }
 
+/** Unlink every folder and take away all that linking added to this computer. */
+export async function removeLinks(): Promise<void> {
+  if (!hasBackend()) throw new IpcError("internal", "Not running in the desktop app, so nothing was changed.");
+  await call<Snapshot>("remove_links");
+}
+
 /** Who Claude Code is signed in as now, or null when nobody is or it can't be told. */
 export async function getCurrentLogin(): Promise<CurrentLogin | null> {
   if (!hasBackend()) return null;
