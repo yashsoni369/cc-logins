@@ -40,6 +40,8 @@ Linking a folder now reaches the chats you already have open, and the Folders pa
 
 ### Fixed
 
+- **On Linux the app could crash when you added, switched or linked an account.** Its web component crashes on the
+  animation between two states of a screen, so Linux has no such animation now.
 - Claude asked for permission in linked folders before it read its own long outputs or saved its memory and plans.
 - `claude` started from inside a chat used that chat's account in every folder.
 - A subfolder of a linked folder was listed as not linked, though it used the linked account.
