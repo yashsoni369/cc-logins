@@ -188,12 +188,22 @@ Prefer to build it yourself? See [Building from source](#building-from-source).
 They are **unsigned**, and you should know what that looks like before you download one:
 
 - **Windows** shows "Windows protected your PC". Click **More info**, then **Run anyway**.
-- **macOS** refuses to open it. Right-click the app → **Open**, or clear the quarantine flag:
+- **macOS** says "CC Logins" Not Opened, "Apple could not verify". You allow it once, and updates inside the
+  app don't ask again:
+  1. Click **Done**, not **Move to Bin**.
+  2. Drag CC Logins into **Applications** and open it there. Click **Done** again.
+  3. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway**.
+     The button is there for about an hour after you tried to open the app.
+  4. Enter your Mac password.
+
+  Right-click → **Open** only works up to macOS 14.
+
+  **Or install it from Terminal, without that message.** It is the same app. macOS only stops files a browser
+  has marked as downloaded, and Terminal doesn't mark them. If CC Logins is already in Applications, move it to
+  the Bin first.
   ```sh
-  xattr -d com.apple.quarantine /Applications/CC\ Logins.app
+  curl -fsSL https://github.com/yashsoni369/cc-logins/releases/latest/download/CC-Logins-darwin-universal.app.tar.gz | tar -xzf - -C /Applications
   ```
-  Prefer that over `xattr -cr`, which strips *every* extended attribute rather than just the
-  download flag.
 
 The reason is cost and eligibility, not evasion. Apple's certificate is an annual fee; Microsoft's
 own [Azure Artifact Signing](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options)
@@ -201,7 +211,7 @@ is unavailable to individual developers outside the USA and Canada. The remainin
 [SignPath Foundation](https://signpath.org/), which signs open-source projects for free but requires
 a project to have already shipped a release — so it became an option only with `0.1.0`.
 
-Worth knowing either way: **signing would not make the warning disappear.** Since 2024 no
+On Windows, **signing would not make the warning disappear.** Since 2024 no
 certificate grants immediate SmartScreen trust — [Microsoft removed that behaviour from EV
 certificates](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation),
 and reputation now accrues per file and per certificate through download volume. What signing buys
