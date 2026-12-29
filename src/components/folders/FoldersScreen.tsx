@@ -4,7 +4,7 @@ import { useClockFormat } from "@/lib/clockFormat";
 import { planLimits, signInOf } from "@/lib/limits";
 import { useNow, type ClockFormat } from "@/lib/time";
 import { useFolders } from "@/lib/useFolders";
-import { ago, ageSeconds, shortWhen } from "@/lib/words";
+import { ago, ageSeconds, OS_NAME, shortWhen } from "@/lib/words";
 import { displayName, isApiAccount, type Account, type Folder, type StuckChats } from "@/types";
 import Icon from "../Icon";
 import InfoCard from "../InfoCard";
@@ -56,7 +56,7 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
     );
   }
 
-  const { folders, missing, canLink, linkProblem, blocked, launcher } = scan;
+  const { folders, missing, canLink, linkProblem, blocked, launcher, needsNewTerminal } = scan;
   const open = folders.filter((f) => f.openChats > 0).length;
   const wanted = query.trim().toLowerCase();
   const rows = folders.filter((f) => f.place.toLowerCase().includes(wanted) || f.path.toLowerCase().includes(wanted));
@@ -81,7 +81,11 @@ export default function FoldersScreen({ accounts, locked, onLink, hasWsl }: Fold
         if (!before || !folder) return;
         const number = folder.linkedAccount ?? after?.find((f) => f.path === folder.follows)?.linkedAccount;
         const uses = accounts.find((a) => a.number === number);
-        toast.show({ message: whatHappened(before, folder, uses ? displayName(uses) : (inUse ?? "the account in use")) });
+        const current = inUse ?? "the account in use";
+        const done = whatHappened(before, folder, uses ? displayName(uses) : current);
+        const next = whatToDo(folder, needsNewTerminal, current);
+        // With something to do in it, it stays long enough to read twice.
+        toast.show(next ? { message: `${done} ${next}`, duration: 20_000 } : { message: done });
       })
       .catch((err: unknown) => setError({ path, message: err instanceof Error ? err.message : "Couldn't change that folder." }))
       .finally(() => setPending(null));
@@ -203,6 +207,17 @@ function whatHappened(before: Folder, folder: Folder, account: string): string {
   return `${folder.name} now uses ${account}.${parts.length > 0 ? ` ${parts.join(", ")}.` : ""}`;
 }
 
+/** What is left to do after a link, or nothing. A terminal reads links when it opens, so one from before the first link never does. */
+function whatToDo(folder: Folder, needsNewTerminal: boolean, inUse: string): string {
+  if (!isLinked(folder)) return "";
+  const older = folder.stuck.find((chats) => chats.why === "older")?.count ?? 0;
+  if (older > 0) {
+    const which = older < staying(folder) ? `${older} of them` : older === 1 ? "it" : "them";
+    return `Close ${which} and run claude --continue in a new terminal.`;
+  }
+  return needsNewTerminal ? `Open a new terminal to use it. The ones open now stay on ${inUse}.` : "";
+}
+
 function HowLinksWork({ hasWsl }: { hasWsl: boolean }) {
   return (
     <InfoCard text="How links work">
@@ -215,6 +230,7 @@ function HowLinksWork({ hasWsl }: { hasWsl: boolean }) {
       </ul>
       <h3>What doesn&apos;t follow a link</h3>
       <ul>
+        <li>Chats opened before your first link{OS_NAME === "Windows" ? "" : ", or in a terminal from before it"}. Open them again in a new terminal.</li>
         <li>Apps that start their own Claude, like the VS Code panel. A terminal inside VS Code does follow.</li>
         <li>Background agents. They finish on the account they started with, and &ldquo;claude agents&rdquo; lists them per account.</li>
         {hasWsl && <li>Claude inside WSL.</li>}

@@ -155,6 +155,7 @@ export function mockFolders(now = Date.now()): FolderScan {
     })),
     missing: 2,
     canLink: true,
+    needsNewTerminal: false,
     agents: 0,
   };
 }

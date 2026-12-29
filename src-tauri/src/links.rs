@@ -217,6 +217,12 @@ pub fn is_set_up() -> bool {
     homes_dir().join("links.tsv").exists()
 }
 
+/// Whether the next link is the first one here, so terminals that are open now
+/// haven't read our line and go on without it. Windows finds our program itself.
+pub fn needs_new_terminal() -> bool {
+    cfg!(unix) && !is_set_up()
+}
+
 /// Undo everything this app added outside its own folder, for the uninstaller
 /// and "Remove from this computer". Chats that are open go back to the normal
 /// account; the last one to close takes its own pointer away.
