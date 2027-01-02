@@ -356,7 +356,9 @@ when you switch. Every other folder follows the account in use. What it does on 
 
 Some chats can't follow a link. The Folders page says so next to the folder, with the reason and what to do:
 
-- Chats opened before the first link. Close them and run `claude --continue` once.
+- Chats opened before the first link. Close them and run `claude --continue` once, in a new terminal.
+- On Mac and Linux, new chats in a terminal that was open before the first link. A terminal reads links only when it
+  opens, so these use the account in use, and Claude Code's status line shows that account. Open a new terminal.
 - Apps that start their own Claude Code, such as the VS Code panel and Claude Desktop. In Orca on Windows you can
   give it our program as the command for Claude; the page has the line to copy.
 - Background agents finish on the account they started with. `claude agents` lists them per account.

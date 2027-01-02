@@ -89,6 +89,8 @@ pub struct FolderScan {
     /// Why no folder can be linked on this computer, as a sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// Terminals that are open now won't know the first link.
+    pub needs_new_terminal: bool,
     /// Background agents running now, on any account.
     pub agents: u32,
     /// Windows: our program, for apps that ask which Claude to start.
@@ -370,6 +372,7 @@ fn scan_in(
         missing,
         can_link: crate::links::SUPPORTED,
         blocked: crate::links::blocked(),
+        needs_new_terminal: crate::links::needs_new_terminal(),
         agents,
         launcher: crate::links::launcher(),
         link_problem: crate::links::problem(&places.links),

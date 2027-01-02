@@ -226,6 +226,8 @@ export interface FolderScan {
   canLink: boolean;
   /** Why no folder can be linked on this computer, as a sentence. */
   blocked?: string;
+  /** Mac and Linux, before the first link: terminals that are open now won't know it. */
+  needsNewTerminal: boolean;
   /** Background agents running now, on any account. */
   agents: number;
   /** Windows: our program, for apps that ask which Claude to start. */

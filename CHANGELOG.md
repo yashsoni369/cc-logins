@@ -11,7 +11,11 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **After the first link, a terminal that was already open kept using the old account, and nothing said so.** On Mac
+  and Linux a terminal reads links only when it opens. The message after you link a folder now says to open a new
+  one, and how to bring an open chat along. **How links work** and the README say it too.
 
 ## [0.6.4] - 2027-01-02
 
