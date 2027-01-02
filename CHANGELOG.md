@@ -11,6 +11,10 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+## [0.6.4] - 2027-01-02
+
+Home now shows limits the same way as the widget.
+
 ### Changed
 
 - **Home shows the limits of your other accounts as upright bars**, the same as the widget. A limit that hasn't started
