@@ -5,7 +5,7 @@ import type { ClockFormat } from "@/lib/time";
 import { dollars, endsIn, resetsText } from "@/lib/words";
 import { displayName, type Account } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
-import LimitLines from "../LimitLines";
+import LimitBars from "../LimitBars";
 
 /** Anything about the account that matters more than its numbers. */
 function statusLine(account: Account, signIn: SignIn): string | null {
@@ -37,7 +37,7 @@ function Tag({ account, signIn, next }: { account: Account; signIn: SignIn; next
   return null;
 }
 
-/** Another account, as a plain row: its limits in lines, and a switch button. */
+/** Another account, as a plain row: its limits as bars, and a switch button. */
 export default function AccountRow({
   account,
   next,
@@ -82,7 +82,7 @@ export default function AccountRow({
             <span>{name}</span> <Tag account={account} signIn={signIn} next={next} />
           </span>
           {status && <span className="sub">{status}</span>}
-          {limits.length > 0 ? <LimitLines account={account} mode={mode} clock={clock} now={now} old={old} /> : !ended && <span className="sub">{dollarLine(account, reading, now, clock)}</span>}
+          {limits.length > 0 ? <LimitBars account={account} mode={mode} clock={clock} now={now} old={old} /> : !ended && <span className="sub">{dollarLine(account, reading, now, clock)}</span>}
           {reading.kind === "credits" && (
             <span className="sub">
               {reading.money.left === null ? "Paying as you go, the plan is used up" : `${dollars(reading.money.left, reading.money.currency)} of credits left`}

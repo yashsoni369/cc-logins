@@ -312,7 +312,7 @@ describe("NotchPanel", () => {
       advance(PEEK_DELAY_MS);
 
       expect(at).toMatch(/\d\d:\d\d/);
-      expect(root().querySelector(".lb > .sr-only")).toHaveTextContent(at);
+      expect(root().querySelector(".lbar > .lbar-word")).toHaveTextContent(at);
       expect(root().textContent).not.toMatch(/updated/i);
     });
 

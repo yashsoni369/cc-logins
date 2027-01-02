@@ -11,7 +11,10 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **Home shows the limits of your other accounts as upright bars**, the same as the widget. A limit that hasn't started
+  yet says "not started" under its bar.
 
 ## [0.6.3] - 2027-01-02
 

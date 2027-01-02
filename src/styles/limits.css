@@ -1,10 +1,15 @@
-/* "5h  11%  resets 4:30 PM": the same lines in the main window, the widget and the tray panel. */
-.lls { display: grid; gap: 1px; font-size: 14px; line-height: 1.5; font-weight: 450; }
-.ll { display: grid; grid-template-columns: 48px 44px minmax(0, 1fr); align-items: baseline; }
-.ll-name, .ll-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ll b { margin-right: 12px; text-align: right; font-weight: 680; }
-.ll b.warn { color: var(--warn); }
-.ll b.bad { color: var(--bad); }
-.ll-note { color: var(--mute); }
-.ll-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.lls.old { opacity: 0.6; }
+/* An upright bar for each limit, its number, and when it refills: the same on Home, in the widget and in the tray panel.
+   --r1 to --r3 colour the bars, --track is the empty part. */
+.lbars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 5px; margin-top: 4px; }
+.lbars.old { opacity: 0.78; }
+.lbar { display: grid; grid-template-columns: 7px minmax(0, 1fr); column-gap: 7px; font-size: 12px; line-height: 1.4; }
+.lbar-bar { position: relative; grid-row: 1 / span 2; overflow: hidden; border-radius: 7px; background: var(--track); }
+.lbar-bar i { position: absolute; inset: auto 0 0; min-height: 4px; border-radius: 7px; }
+.lbar b { font-size: 15px; font-weight: 680; line-height: 1.25; }
+.lbar b.warn { color: var(--warn); }
+.lbar b.bad { color: var(--bad); }
+.lbar-name, .lbar-at { min-height: 1.4em; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Under the bar too: "Wed 10:00 AM" needs the whole column. */
+.lbar-at { grid-column: 1 / -1; margin-top: 1px; letter-spacing: -0.01em; }
+.lbar-why { grid-column: 1 / -1; font-size: 13px; color: var(--mute); }
+.lbar-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
