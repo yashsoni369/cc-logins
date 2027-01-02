@@ -16,7 +16,7 @@ const WEEK_MS = 7.5 * 86_400_000;
 /** The time alone, short enough for its column. The full words are in the tooltip and for screen readers. */
 function shortNote(note: string, resetsAt: string | undefined, clock: ClockFormat, now: number): string {
   const ms = resetsAt ? Date.parse(resetsAt) : Number.NaN;
-  if (ms > now && ms - now < WEEK_MS) return shortWhen(ms, clock, now, WEEK_MS);
+  if (ms > now && ms - now < WEEK_MS) return shortWhen(ms, clock, now, WEEK_MS).replace(",", "");
   return note === "resets any minute" ? "soon" : (/^resets\s(.*)$/.exec(note)?.[1] ?? "");
 }
 

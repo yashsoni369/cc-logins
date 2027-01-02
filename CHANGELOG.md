@@ -15,7 +15,7 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 - **The open widget and the tray panel show each limit as an upright bar**, with its number and the time it refills.
   The word "resets" is no longer on every line.
-- The small widget shows only the rings and the numbers, without "used" or "left" under them.
+- The small widget shows only the rings and the percentages, without "used" or "left" under them.
 
 ### Fixed
 

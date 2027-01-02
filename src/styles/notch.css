@@ -370,7 +370,7 @@ b.bad {
 .ntab-line {
   display: flex;
   justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
   font-size: 12.5px;
   font-weight: 650;
   line-height: 1.3;
@@ -509,9 +509,11 @@ b.bad {
 .npoint.on {
   background: var(--r1);
 }
-.nacc.off .nname,
-.nacc.off .lbs {
+.nacc.off .nname {
   opacity: 0.6;
+}
+.nacc.off .lbs {
+  opacity: 0.78;
 }
 .nacc > * {
   grid-row: 1;
@@ -568,12 +570,12 @@ b.bad {
 /* Upright bars, one per limit: what it is, how much, and when it refills. */
 .lbs {
   display: grid;
-  grid-template-columns: 68px repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 5px;
   margin-top: 4px;
 }
 .lbs.old {
-  opacity: 0.6;
+  opacity: 0.78;
 }
 .lb {
   display: grid;
@@ -584,7 +586,7 @@ b.bad {
 }
 .lb-bar {
   position: relative;
-  grid-row: 1 / span 3;
+  grid-row: 1 / span 2;
   overflow: hidden;
   border-radius: 7px;
   background: var(--track);
@@ -607,6 +609,12 @@ b.bad {
 .lb-at {
   min-height: 1.4em;
   color: var(--mute);
+}
+/* Under the bar too: "Wed 10:00 AM" needs the whole column. */
+.lb-at {
+  grid-column: 1 / -1;
+  margin-top: 1px;
+  letter-spacing: -0.01em;
 }
 .lb-why {
   grid-column: 1 / -1;
