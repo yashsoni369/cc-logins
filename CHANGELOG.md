@@ -11,6 +11,10 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+## [0.6.3] - 2027-01-02
+
+The widget no longer opens when you reach for its handle, and its list is easier to read.
+
 ### Changed
 
 - **The open widget and the tray panel show each limit as an upright bar**, with its number and the time it refills.
