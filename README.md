@@ -261,8 +261,8 @@ A small tab on the right edge of your main screen:
 
 - **Closed**, it shows the account in use: one ring and one line for each limit it has. **5h** is the
   5-hour limit, **7d** the weekly one, and **Fable** is there if your plan has it.
-- **Open**, it is one plain list of your accounts, with what is used, when it resets and a **Switch**
-  button. Point at the tab or click it. It closes by itself 2 seconds after the pointer leaves, or at once
+- **Open**, it is one plain list of your accounts, with a bar for each limit, when it resets and a **Switch**
+  button. Point at the rings, or click anywhere on the tab. It closes by itself 2 seconds after the pointer leaves, or at once
   with **Esc** or a click elsewhere. Pointing at it never switches anything.
 - When auto-switch is about to move, it opens by itself with a countdown and a **Switch now** button.
 - **⋯** has the rest: check the numbers now, open the app, settings, hide the widget and quit.

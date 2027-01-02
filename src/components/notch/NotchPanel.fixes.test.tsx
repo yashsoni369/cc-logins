@@ -411,7 +411,7 @@ describe("NotchPanel after review round 1", () => {
   });
 
   describe("reset times in the peek (M5)", () => {
-    const resetText = () => root().querySelector(".ll-note")!.textContent!;
+    const resetText = () => root().querySelector(".lb > .sr-only")!.textContent!;
 
     it("reads the clock when it opens, not at launch", async () => {
       // Resets 90 minutes after launch.

@@ -510,7 +510,7 @@ b.bad {
   background: var(--r1);
 }
 .nacc.off .nname,
-.nacc.off .lls {
+.nacc.off .lbs {
   opacity: 0.6;
 }
 .nacc > * {
@@ -562,6 +562,55 @@ b.bad {
   padding: 5px 4px;
   font-size: 13.5px;
   font-weight: 620;
+  color: var(--mute);
+}
+
+/* Upright bars, one per limit: what it is, how much, and when it refills. */
+.lbs {
+  display: grid;
+  grid-template-columns: 68px repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+.lbs.old {
+  opacity: 0.6;
+}
+.lb {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
+  column-gap: 7px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.lb-bar {
+  position: relative;
+  grid-row: 1 / span 3;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--track);
+}
+.lb-bar i {
+  position: absolute;
+  inset: auto 0 0;
+  min-height: 4px;
+  border-radius: 7px;
+}
+.lb b {
+  font-size: 15px;
+  font-weight: 680;
+  line-height: 1.25;
+}
+.lb b.warn {
+  color: var(--warn);
+}
+.lb-name,
+.lb-at {
+  min-height: 1.4em;
+  color: var(--mute);
+}
+.lb-why {
+  grid-column: 1 / -1;
+  font-size: 13px;
   color: var(--mute);
 }
 
