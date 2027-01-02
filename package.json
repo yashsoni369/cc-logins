@@ -1,7 +1,7 @@
 {
   "name": "cc-logins",
   "private": true,
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "See what's left on every Claude account, and switch in time",
   "type": "module",
   "packageManager": "pnpm@10.14.0",

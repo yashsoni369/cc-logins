@@ -11,6 +11,8 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 ## [Unreleased]
 
+Nothing yet.
+
 ## [0.6.3] - 2027-01-02
 
 The widget no longer opens when you reach for its handle, and its list is easier to read.
@@ -501,7 +503,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...v0.6.0
