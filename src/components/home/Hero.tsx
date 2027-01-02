@@ -9,7 +9,7 @@ import { ageSeconds, dollars, duration } from "@/lib/words";
 import { displayName, type Account, type Sample } from "@/types";
 import Avatar, { colourClass } from "../Avatar";
 import Icon from "../Icon";
-import { limitNote } from "../LimitLines";
+import { limitNote } from "../LimitBars";
 import Glide from "./Glide";
 import LimitGraph, { LimitBar } from "./LimitGraph";
 

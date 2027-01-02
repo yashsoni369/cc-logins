@@ -1,6 +1,6 @@
 /** One account in the widget and the tray panel, as a plain row: its name, its limits in lines, and a switch button. */
 
-import LimitBars from "@/components/notch/LimitBars";
+import LimitBars from "@/components/LimitBars";
 import type { NotchActions } from "@/components/notch/useNotchActions";
 import type { NotchData } from "@/components/notch/useNotchData";
 import { accountColour } from "@/lib/accountColour";

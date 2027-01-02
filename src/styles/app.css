@@ -221,6 +221,13 @@ button.bl:hover { filter: brightness(1.12); }
 .ac .who { min-width: 0; flex: 1; }
 .ac .nm { white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; min-height: 26px; margin-bottom: 3px; font-weight: 650; font-size: 15.5px; }
 .ac .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+/* One colour for all its bars: the paler ring shades would vanish on a light page. A narrow window puts the third bar below. */
+.ac { --r1: var(--fg); --r2: var(--fg); --r3: var(--fg); }
+.ac .lbars { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); max-width: 400px; gap: 8px 12px; margin: 5px 0 2px; }
+.ac .lbar { font-size: 13px; }
+.ac .lbar-bar { background: var(--line); background: color-mix(in oklab, var(--ink) 18%, transparent); }
+.ac .lbar-name { color: var(--ink); }
+.ac .lbar b { font-size: 16px; }
 .ac .sub { display: block; font-size: 13.5px; color: var(--mute); }
 .ac .btn { margin-top: 2px; }
 .ac .btn:not(.p) { background: var(--soft); background: color-mix(in oklab, var(--ink) 9%, transparent); }

@@ -13,6 +13,15 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.6.4] - 2027-01-02
+
+Home now shows limits the same way as the widget.
+
+### Changed
+
+- **Home shows the limits of your other accounts as upright bars**, the same as the widget. A limit that hasn't started
+  yet says "not started" under its bar.
+
 ## [0.6.3] - 2027-01-02
 
 The widget no longer opens when you reach for its handle, and its list is easier to read.
@@ -503,7 +512,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/yashsoni369/cc-logins/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...v0.6.1
