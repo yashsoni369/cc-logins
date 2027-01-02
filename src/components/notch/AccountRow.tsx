@@ -1,6 +1,6 @@
 /** One account in the widget and the tray panel, as a plain row: its name, its limits in lines, and a switch button. */
 
-import LimitLines from "@/components/LimitLines";
+import LimitBars from "@/components/notch/LimitBars";
 import type { NotchActions } from "@/components/notch/useNotchActions";
 import type { NotchData } from "@/components/notch/useNotchData";
 import { accountColour } from "@/lib/accountColour";
@@ -21,7 +21,7 @@ function dollarLine(account: Account, face: Face, data: NotchData, now: number):
   if (money.of === null) return `${amount} spent this month${money.estimated ? ", estimated" : ", no limit"}`;
   if (money.amount <= 0) return "No credit left";
   const again = money.prepaid ? null : resetsText(money.resetsAt, data.clock, now);
-  return `${amount} left of ${moneyText(money.of, money.currency)}${money.prepaid ? " prepaid" : ""}${again ? `, ${again}` : ""}`;
+  return `${amount} left of ${moneyText(money.of, money.currency)}${money.prepaid ? " prepaid" : ""}${again ? ` ${again.replace("resets", "until")}` : ""}`;
 }
 
 export interface AccountRowProps {
@@ -80,7 +80,7 @@ export default function AccountRow({ account, data, actions, now, blocked, onOpe
         </span>
         {note && <span className="sub cut">{note}</span>}
         {planLimits(account).length > 0 && (!signedOut || face.by !== null) && (
-          <LimitLines account={account} mode={data.mode} clock={data.clock} now={now} old={old || signedOut || mismatched} />
+          <LimitBars account={account} mode={data.mode} clock={data.clock} now={now} old={old || signedOut || mismatched} />
         )}
         {dollars && <span className="sub">{dollars}</span>}
       </button>

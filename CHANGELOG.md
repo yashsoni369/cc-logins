@@ -13,6 +13,21 @@ A breaking change to any of those bumps the minor version, since major is pinned
 
 Nothing yet.
 
+## [0.6.3] - 2027-01-02
+
+The widget no longer opens when you reach for its handle, and its list is easier to read.
+
+### Changed
+
+- **The open widget and the tray panel show each limit as an upright bar**, with its number and the time it refills.
+  The word "resets" is no longer on every line.
+- The small widget shows only the rings and the percentages, without "used" or "left" under them.
+
+### Fixed
+
+- **The widget opened while you reached for its handle, so you couldn't drag it.** Now only the rings open it when
+  you point at them. A click anywhere on it still does.
+
 ## [0.6.2] - 2026-12-28
 
 Clearer steps for the first install on a Mac. The app itself works the same as 0.6.1.
@@ -488,7 +503,8 @@ Claude Code, and sessions already running move to it on their next request.
   otherwise.
 - Builds are unsigned. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/yashsoni369/cc-logins/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/yashsoni369/cc-logins/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/yashsoni369/cc-logins/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/yashsoni369/cc-logins/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/yashsoni369/cc-logins/compare/v0.5.0...v0.6.0

@@ -61,12 +61,12 @@ export function refillTime(iso: string | undefined, fmt: ClockFormat, now: numbe
 }
 
 /** The day and time of an instant, exact and short: "4:30 PM" today, "Tue, 6:30 AM" within a week, "Jan 2, 1:30 PM" after. */
-export function shortWhen(ms: number, fmt: ClockFormat, now: number): string {
+export function shortWhen(ms: number, fmt: ClockFormat, now: number, weekMs = 6.5 * 86_400_000): string {
   const midnight = new Date(now);
   midnight.setHours(24, 0, 0, 0);
   const time = clockAt(ms, fmt);
   if (ms < midnight.getTime()) return time;
-  const near = ms - now < 6.5 * 86_400_000;
+  const near = ms - now < weekMs;
   const day = new Intl.DateTimeFormat(undefined, near ? { weekday: "short" } : { month: "short", day: "numeric" }).format(ms);
   return `${day}, ${time}`.replace(/ /g, "\u00a0");
 }

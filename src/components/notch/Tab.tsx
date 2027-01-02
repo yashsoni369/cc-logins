@@ -100,7 +100,6 @@ export default function Tab({ accounts, active, mode, countFable, secondsLeft, n
               </span>
             ))}
           </span>
-          {secondsLeft === null && <small>{mode}</small>}
         </>
       ) : (
         <>

@@ -784,6 +784,8 @@ export interface NotchPointer {
   inside: boolean;
   /** Inside, and within the bottom 14 logical px of the window: the drag grip. */
   overGrip: boolean;
+  /** Inside, and no lower than the collapsed notch's rings. */
+  overRings?: boolean;
 }
 
 /** Payload of `app://navigate`. */

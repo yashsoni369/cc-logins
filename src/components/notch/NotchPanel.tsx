@@ -2,6 +2,7 @@
  * The notch window: a small dock on the screen edge in three sizes.
  *
  * - collapsed (76 px, `Tab`): the account in use, one ring and line per limit.
+ *   Only the rings open it on hover, so the grip below can be reached and dragged.
  * - peek and expanded (320 px, `QuotaView`): the same plain list of accounts, shared
  *   with the tray. A hover or a planned switch opens it as the peek, which never
  *   takes the focus; a click or a key opens it expanded.
@@ -32,6 +33,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
 } from "react";
 import { flushSync } from "react-dom";
 
@@ -67,7 +69,7 @@ export const NOTCH_MIN_HEIGHT = 40;
 const GROW_TIMEOUT_MS = 250;
 
 /** Pointer on the rings this long opens the peek (O3). */
-export const PEEK_DELAY_MS = 120;
+export const PEEK_DELAY_MS = 200;
 /**
  * How often the mounted notch repeats `notchReady()` (the heartbeat, C1b). The
  * backend gives up on a notch that is silent for nine of these (90 s).
@@ -276,17 +278,17 @@ export default function NotchPanel() {
   }, [setMode]);
 
   /**
-   * The pointer is on the notch. `onGrip` is true over the drag grip, which
-   * never peeks. It only records where the pointer is: while a native menu is
+   * The pointer is on the notch. `quiet` is true over the drag grip and the
+   * numbers above it, which never peek. It only records where the pointer is: while a native menu is
    * pending or open, only that menu's own end releases the hold (R5), and the
    * recorded position is what that end reconciles with.
    */
   const pointerEnter = useCallback(
-    (onGrip: boolean) => {
+    (quiet: boolean) => {
       insideRef.current = true;
       clearCollapseTimer();
       if (draggingRef.current) return;
-      if (onGrip) {
+      if (quiet) {
         clearPeekTimer();
         return;
       }
@@ -441,10 +443,10 @@ export default function NotchPanel() {
     );
     // macOS only: a window of an inactive app gets no hover events of its own.
     listen(() =>
-      onNotchPointer(({ inside, overGrip }) => {
+      onNotchPointer(({ inside, overGrip, overRings }) => {
         if (!active) return;
-        // The grip never opens the peek, here as in the DOM events (M4).
-        if (inside) pointerEnter(overGrip === true);
+        // Only the rings open the peek, here as in the DOM events (M4).
+        if (inside) pointerEnter(overGrip || overRings === false);
         else pointerLeave();
       }),
     );
@@ -613,7 +615,11 @@ export default function NotchPanel() {
     }
   };
 
-  const hover = (event: { target: EventTarget | null }) => pointerEnter(pointerOnGrip(event.target));
+  const hover = (event: PointerEvent<HTMLDivElement>) => {
+    const rings = event.currentTarget.querySelector(".ntab > svg");
+    const below = rings !== null && event.clientY > rings.getBoundingClientRect().bottom;
+    pointerEnter(below || pointerOnGrip(event.target));
+  };
 
   const view = (size: NotchMode) => {
     if (size === "collapsed") {

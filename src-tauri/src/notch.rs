@@ -84,6 +84,10 @@ const EDGE_MARGIN: f64 = 8.0;
 /// Height of the drag grip row, in logical px. Mirrors `.ngrip { height }` in
 /// `src/styles/notch.css`; `src/lib/notchGeometry.test.ts` fails if they differ.
 const GRIP_HEIGHT: f64 = 18.0;
+/// From the shell's top to the bottom of the collapsed notch's rings. Mirrors
+/// `.ntab { padding-top }` and the 48 px dial in `Rings.tsx`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const RINGS_BOTTOM: f64 = 13.0 + 48.0;
 /// Height of the curved shell's top and bottom shoulders. Mirrors `--sh` in
 /// `notch.css`, which is the same in every size.
 const CURVED_SHOULDER: f64 = 16.0;
@@ -181,7 +185,7 @@ pub enum NudgeStep {
     End,
 }
 
-/// The `notch://pointer` payload: `{ inside, overGrip }`.
+/// The `notch://pointer` payload: `{ inside, overGrip, overRings }`.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +193,8 @@ struct PointerPayload {
     inside: bool,
     /// Inside, and within the bottom 18 logical px: the grip.
     over_grip: bool,
+    /// No lower than the collapsed notch's rings, the part that opens the peek.
+    over_rings: bool,
 }
 
 // ── Pure geometry ───────────────────────────────────────────────────────────
@@ -454,6 +460,14 @@ fn read_pointer_over_content(
 ) -> PointerReading {
     let content = content_rect(window, content_h, scale);
     read_pointer_in_shell(shape, content, work, scale, x, y)
+}
+
+/// Whether a cursor at physical `y` is no lower than the rings of a collapsed
+/// notch drawn in `window`. The shell starts as far from the top of the window
+/// as it ends from its bottom.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn over_rings(shape: NotchShape, window: PhysicalRect, scale: f64, y: f64) -> bool {
+    y <= window.y as f64 + (grip_inset(shape) + RINGS_BOTTOM) * sane_scale(scale)
 }
 
 // ── Readiness (C1) ──────────────────────────────────────────────────────────
@@ -1334,19 +1348,22 @@ fn start_pointer_watch(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut last = PointerReading::default();
+        let mut last = (PointerReading::default(), false);
         loop {
             let delay = match sample_on_main_thread(&app).await {
                 None | Some(PointerSample::Gone) => break,
                 Some(PointerSample::Idle) => {
-                    last = PointerReading::default();
+                    last = (PointerReading::default(), false);
                     POINTER_POLL_IDLE
                 }
-                Some(PointerSample::Reading(reading)) => {
-                    if reading.inside != last.inside || reading.over_grip != last.over_grip {
-                        emit_pointer(&app, reading);
+                Some(PointerSample::Reading(reading, rings)) => {
+                    if reading.inside != last.0.inside
+                        || reading.over_grip != last.0.over_grip
+                        || (reading.inside && rings != last.1)
+                    {
+                        emit_pointer(&app, reading, rings);
                     }
-                    last = reading;
+                    last = (reading, rings);
                     if pointer_poll_fast(reading.near_edge, reading.inside) {
                         POINTER_POLL_NEAR
                     } else {
@@ -1368,7 +1385,8 @@ enum PointerSample {
     Gone,
     /// Nothing to report in this mode; look again later.
     Idle,
-    Reading(PointerReading),
+    /// The second value is [`over_rings`].
+    Reading(PointerReading, bool),
 }
 
 /// Run [`sample_pointer`] on the main thread and wait for its plain result.
@@ -1403,22 +1421,19 @@ fn sample_pointer(app: &AppHandle) -> PointerSample {
     ) else {
         return PointerSample::Idle;
     };
-    PointerSample::Reading(read_pointer_over_content(
-        shell_shape(),
-        rect,
-        content_h,
-        work,
-        scale,
-        cursor.x,
-        cursor.y,
-    ))
+    let shape = shell_shape();
+    PointerSample::Reading(
+        read_pointer_over_content(shape, rect, content_h, work, scale, cursor.x, cursor.y),
+        over_rings(shape, rect, scale, cursor.y),
+    )
 }
 
 #[cfg(target_os = "macos")]
-fn emit_pointer(app: &AppHandle, reading: PointerReading) {
+fn emit_pointer(app: &AppHandle, reading: PointerReading, over_rings: bool) {
     let payload = PointerPayload {
         inside: reading.inside,
         over_grip: reading.over_grip,
+        over_rings,
     };
     if let Err(error) = app.emit_to(NOTCH_LABEL, POINTER_EVENT, payload) {
         log::warn!("notch: could not emit the pointer event: {error}");
@@ -1927,11 +1942,12 @@ mod tests {
         let payload = PointerPayload {
             inside: true,
             over_grip: false,
+            over_rings: true,
         };
 
         assert_eq!(
             serde_json::to_value(payload).unwrap(),
-            serde_json::json!({ "inside": true, "overGrip": false })
+            serde_json::json!({ "inside": true, "overGrip": false, "overRings": true })
         );
     }
 

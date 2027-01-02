@@ -182,7 +182,7 @@ describe("the notch going from loading to data", () => {
 
       expect(mode()).toBe("collapsed");
       expect(screen.queryByText("Loading")).not.toBeInTheDocument();
-      expect(root().querySelector(".ntab")).toHaveTextContent(/^5h61%used$/);
+      expect(root().querySelector(".ntab")).toHaveTextContent(/^5h61%$/);
     });
 
     it("reports the new height once, in the same mode, and no other mode", async () => {

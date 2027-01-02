@@ -183,7 +183,7 @@ describe("NotchPanel", () => {
 
       expect(mode()).toBe("collapsed");
       expect(root().querySelectorAll(".ntab svg")).toHaveLength(1);
-      expect(root().querySelector(".ntab")).toHaveTextContent(/^5h61%used$/);
+      expect(root().querySelector(".ntab")).toHaveTextContent(/^5h61%$/);
       expect(ringsButton()).toHaveAccessibleName(/naim.*61%/);
       expect(screen.getByRole("slider", { name: "Widget position" })).toBeInTheDocument();
     });
@@ -312,7 +312,7 @@ describe("NotchPanel", () => {
       advance(PEEK_DELAY_MS);
 
       expect(at).toMatch(/\d\d:\d\d/);
-      expect(root().querySelector(".ll-note")).toHaveTextContent(at);
+      expect(root().querySelector(".lb > .sr-only")).toHaveTextContent(at);
       expect(root().textContent).not.toMatch(/updated/i);
     });
 
